@@ -55,6 +55,15 @@
   register: node_resolver
   changed_when: "'changed' in node_resolver.stdout"
 
+- name: Let the metrics collector write its spool without running as root
+  ansible.builtin.raw: >
+    mkdir -p {{ edge_spool_directory }};
+    owner=$(stat -c %u {{ edge_spool_directory }});
+    if [ "${owner}" = "{{ edge_spool_owner_uid }}" ]; then echo unchanged;
+    else chown {{ edge_spool_owner_uid }}:{{ edge_spool_owner_uid }} {{ edge_spool_directory }}; echo changed; fi
+  register: spool_directory
+  changed_when: "'changed' in spool_directory.stdout"
+
 - name: Write the edgecore configuration
   ansible.builtin.raw: |
     mkdir -p /etc/kubeedge/config
