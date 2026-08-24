@@ -4,3 +4,4 @@ kind: Kustomization
 resources:
   - platform.yaml
   - workloads.yaml
+  - smoke.yaml
