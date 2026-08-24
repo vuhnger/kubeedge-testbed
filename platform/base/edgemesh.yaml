@@ -26,6 +26,9 @@ spec:
   values:
     agent:
       psk: ""
+      kubeAPIConfig:
+        metaServer:
+          server: http://127.0.0.1:10550
       modules:
         edgeDNS:
           enable: true
