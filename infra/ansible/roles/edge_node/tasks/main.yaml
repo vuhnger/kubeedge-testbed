@@ -15,54 +15,99 @@
 - name: Fail when CloudCore has not issued a token yet
   ansible.builtin.assert:
     that:
-      - join_token.stdout | length > 0
-    fail_msg: CloudCore has no tokensecret yet; wait for the cloudcore pod to be Running
+      - join_token.stdout | length > 20
+    fail_msg: CloudCore has no usable tokensecret yet; wait for the cloudcore pod to be Running
 
 - name: Resolve the CloudCore advertise address
   ansible.builtin.set_fact:
     cloudhub_address: "{{ hostvars[groups['cloud'] | first].ansible_host }}"
 
-- name: Check whether EdgeCore is already running
-  ansible.builtin.raw: >
-    if ps w | grep -q "[e]dgecore"; then echo running; else echo absent; fi
-  register: edgecore_state
+- name: Require edgecore to be present in the image
+  ansible.builtin.raw: test -x /usr/local/bin/edgecore && echo present || echo missing
+  register: edgecore_binary
   changed_when: false
+  failed_when: "'present' not in edgecore_binary.stdout"
 
-- name: Install keadm on the edge node
+- name: Point the container runtime at the OpenWrt CNI plugin directory
   ansible.builtin.raw: >
-    set -e;
-    cd /tmp;
-    curl --fail --silent --show-error --location --retry 5 --retry-delay 5 --max-time 300
-    --output keadm.tar.gz
-    {{ kubeedge_release_url }}/{{ kubeedge_version }}/keadm-{{ kubeedge_version }}-linux-amd64.tar.gz;
-    tar xzf keadm.tar.gz;
-    mkdir -p /usr/local/bin;
-    cp keadm-{{ kubeedge_version }}-linux-amd64/keadm/keadm /usr/local/bin/keadm;
-    chmod 0755 /usr/local/bin/keadm;
-    rm -rf keadm.tar.gz keadm-{{ kubeedge_version }}-linux-amd64;
-    /usr/local/bin/keadm version
-  when: "'absent' in edgecore_state.stdout"
+    mkdir -p /opt/cni /etc/cni/net.d;
+    if [ ! -e /opt/cni/bin ]; then ln -s /usr/lib/cni /opt/cni/bin; echo linked; else echo present; fi
+  register: cni_link
+  changed_when: "'linked' in cni_link.stdout"
 
-- name: Join the cluster
+- name: Write the edgecore configuration
   ansible.builtin.raw: >
-    /usr/local/bin/keadm join
-    --cloudcore-ipport={{ cloudhub_address }}:{{ cloudhub_websocket_port }}
-    --token={{ join_token.stdout | trim }}
-    --kubeedge-version={{ kubeedge_version | regex_replace('^v', '') }}
-    --edgenode-name={{ inventory_hostname }}
-    --remote-runtime-endpoint=unix:///run/containerd/containerd.sock
-    --cgroupdriver=cgroupfs
-    --labels=testbed.thesis.uio.no/role=edge
-  when: "'absent' in edgecore_state.stdout"
-  register: join_result
-  changed_when: "'KubeEdge edgecore is running' in join_result.stdout"
+    mkdir -p /etc/kubeedge/config;
+    /usr/local/bin/edgecore --minconfig > /etc/kubeedge/config/edgecore.yaml.new;
+    sed -i
+    -e 's|httpServer: https://.*:10002|httpServer: https://{{ cloudhub_address }}:10002|'
+    -e 's|server: .*:10000|server: {{ cloudhub_address }}:10000|'
+    -e 's|token: ""|token: {{ join_token.stdout | trim }}|'
+    -e 's|hostnameOverride: .*|hostnameOverride: {{ inventory_hostname }}|'
+    /etc/kubeedge/config/edgecore.yaml.new;
+    sed -i '/^  edgeHub:/,/^  edged:/ s|^    enable: false|    enable: true|'
+    /etc/kubeedge/config/edgecore.yaml.new;
+    if cmp -s /etc/kubeedge/config/edgecore.yaml.new /etc/kubeedge/config/edgecore.yaml;
+    then rm /etc/kubeedge/config/edgecore.yaml.new; echo unchanged;
+    else mv /etc/kubeedge/config/edgecore.yaml.new /etc/kubeedge/config/edgecore.yaml; echo written; fi
+  register: edgecore_config
+  changed_when: "'written' in edgecore_config.stdout"
+  no_log: true
 
-- name: Confirm EdgeCore is running
+- name: Enable and start edgecore
   ansible.builtin.raw: >
-    if ps w | grep -q "[e]dgecore"; then echo running; else echo absent; fi
-  register: edgecore_final
+    /etc/init.d/edgecore enable;
+    if ps w | grep -q "[e]dgecore"; then echo running; else /etc/init.d/edgecore start; echo started; fi
+  register: edgecore_start
+  changed_when: "'started' in edgecore_start.stdout"
+
+- name: Wait for the node to appear in the cluster
+  ansible.builtin.command:
+    cmd: k3s kubectl get node {{ inventory_hostname }} --output name
+  delegate_to: "{{ groups['cloud'] | first }}"
+  become: true
+  register: node_registered
   changed_when: false
-  retries: 6
+  retries: 12
   delay: 10
-  until: "'running' in edgecore_final.stdout"
-  failed_when: "'running' not in edgecore_final.stdout"
+  until: node_registered.rc == 0
+
+- name: Read the pod CIDR the control plane assigned
+  ansible.builtin.command:
+    cmd: k3s kubectl get node {{ inventory_hostname }} --output jsonpath={.spec.podCIDR}
+  delegate_to: "{{ groups['cloud'] | first }}"
+  become: true
+  register: assigned_pod_cidr
+  changed_when: false
+
+- name: Require a pod CIDR before writing the CNI configuration
+  ansible.builtin.assert:
+    that:
+      - assigned_pod_cidr.stdout | length > 0
+    fail_msg: >-
+      The control plane has not assigned a podCIDR to {{ inventory_hostname }}; the CNI
+      configuration cannot be written without it
+
+- name: Write the CNI configuration
+  ansible.builtin.raw: >
+    cat > /etc/cni/net.d/10-testbed-bridge.conflist <<'CNI'
+    {{ lookup('template', 'cni-bridge.conflist.j2', template_vars={'pod_cidr': assigned_pod_cidr.stdout}) }}
+    CNI
+  register: cni_written
+  changed_when: true
+
+- name: Restart edgecore so it picks up the CNI configuration
+  ansible.builtin.raw: /etc/init.d/edgecore restart
+  when: cni_written.changed or edgecore_config.changed
+
+- name: Confirm the node reports Ready
+  ansible.builtin.command:
+    cmd: >
+      k3s kubectl wait --for=condition=Ready node/{{ inventory_hostname }} --timeout=180s
+  delegate_to: "{{ groups['cloud'] | first }}"
+  become: true
+  register: node_ready
+  changed_when: false
+  retries: 3
+  delay: 20
+  until: node_ready.rc == 0
