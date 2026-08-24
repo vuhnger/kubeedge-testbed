@@ -34,7 +34,7 @@ spec:
             - event
             - LISTEN TCP 5002
             - output
-            - /var/log/mgen/receiver.log
+            - /var/lib/testbed/mgen/receiver.log
             - flush
           ports:
             - name: mgen-udp
@@ -51,11 +51,13 @@ spec:
               cpu: 300m
               memory: 128Mi
           volumeMounts:
-            - name: logs
-              mountPath: /var/log/mgen
+            - name: spool
+              mountPath: /var/lib/testbed/mgen
       volumes:
-        - name: logs
-          emptyDir: {}
+        - name: spool
+          hostPath:
+            path: /var/lib/testbed/mgen
+            type: DirectoryOrCreate
 ---
 apiVersion: v1
 kind: Service
