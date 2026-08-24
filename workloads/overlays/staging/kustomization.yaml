@@ -7,7 +7,6 @@ components:
 resources:
   - ../../base
   - generated/testbed-topology.yaml
-  - smoke/service-connectivity-job.yaml
 
 images:
   - name: ghcr.io/vuhnger/mgen

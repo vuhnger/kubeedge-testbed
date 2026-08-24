@@ -22,10 +22,13 @@ fmt:
 	cd workloads/edge-metrics-collector && gofmt -w .
 
 manifests:
-	@for overlay in clusters/*/ platform/overlays/*/ workloads/overlays/*/; do \
-		echo "building $$overlay"; \
-		kubectl kustomize "$$overlay" > /dev/null; \
-	done
+	@find clusters platform workloads -name kustomization.yaml -not -path '*/base/*' -print0 \
+		| xargs -0 -n1 dirname \
+		| sort \
+		| while read -r root; do \
+			echo "building $$root"; \
+			kubectl kustomize "$$root" > /dev/null; \
+		done
 
 openwrt-vm:
 	images/openwrt/build.sh --variant nrec-vm
