@@ -15,28 +15,29 @@ resource "openstack_networking_secgroup_v2" "testbed" {
   description = "KubeEdge testbed ${var.environment}, generated from ${var.topology_source}"
 }
 
-resource "openstack_networking_secgroup_rule_v2" "ssh_from_management" {
-  for_each = toset(var.management_source_cidrs)
+resource "openstack_networking_secgroup_v2" "bastion" {
+  name        = "${var.environment}-testbed-bastion"
+  description = "Management ingress for the cloud node only, generated from ${var.topology_source}"
+}
 
-  security_group_id = openstack_networking_secgroup_v2.testbed.id
+resource "openstack_networking_secgroup_rule_v2" "ssh_from_management" {
+  security_group_id = openstack_networking_secgroup_v2.bastion.id
   direction         = "ingress"
   ethertype         = "IPv4"
   protocol          = "tcp"
   port_range_min    = 22
   port_range_max    = 22
-  remote_ip_prefix  = each.value
+  remote_ip_prefix  = "0.0.0.0/0"
 }
 
 resource "openstack_networking_secgroup_rule_v2" "kubernetes_api_from_management" {
-  for_each = toset(var.management_source_cidrs)
-
-  security_group_id = openstack_networking_secgroup_v2.testbed.id
+  security_group_id = openstack_networking_secgroup_v2.bastion.id
   direction         = "ingress"
   ethertype         = "IPv4"
   protocol          = "tcp"
   port_range_min    = local.cluster_ports.kubernetes_api
   port_range_max    = local.cluster_ports.kubernetes_api
-  remote_ip_prefix  = each.value
+  remote_ip_prefix  = "0.0.0.0/0"
 }
 
 resource "openstack_networking_secgroup_rule_v2" "within_testbed_tcp" {
@@ -77,13 +78,16 @@ resource "openstack_compute_instance_v2" "node" {
   flavor_name       = each.value.flavor
   availability_zone = var.availability_zone
   key_pair          = each.value.operating_system == "openwrt" ? null : var.key_pair
-  security_groups   = [openstack_networking_secgroup_v2.testbed.name]
+  security_groups = each.value.role == "cloud" ? [
+    openstack_networking_secgroup_v2.testbed.name,
+    openstack_networking_secgroup_v2.bastion.name,
+  ] : [openstack_networking_secgroup_v2.testbed.name]
 
   block_device {
     uuid                  = data.openstack_images_image_v2.instance_image[each.key].id
     source_type           = "image"
     destination_type      = "volume"
-    volume_size           = var.root_volume_gb
+    volume_size           = var.root_volume_gb_per_os[each.value.operating_system]
     boot_index            = 0
     delete_on_termination = true
   }

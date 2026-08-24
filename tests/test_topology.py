@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from testbed import TopologyError, load_topology, render_all
+from testbed import TopologyError, load_topology, load_versions, render_all
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 TOPOLOGY_FILES = sorted((REPOSITORY_ROOT / "topology").glob("*.yaml"))
@@ -129,3 +129,28 @@ def test_physical_openwrt_nodes_declare_an_image_variant(path: Path) -> None:
             f"{node.name} runs OpenWrt on physical hardware but declares no "
             "placement.image_variant, so nothing says which image to flash"
         )
+
+
+def test_a_topology_with_a_sender_but_no_receiver_is_rejected(tmp_path: Path) -> None:
+    document = dict(MINIMAL_TOPOLOGY)
+    document["nodes"] = [
+        dict(MINIMAL_TOPOLOGY["nodes"][0]),
+        {**MINIMAL_TOPOLOGY["nodes"][1], "labels": {"testbed.thesis.uio.no/traffic-role": "sender"}},
+    ]
+    with pytest.raises(TopologyError, match="counterpart"):
+        load_topology(write_topology(tmp_path, document))
+
+
+@pytest.mark.parametrize("path", TOPOLOGY_FILES, ids=lambda path: path.stem)
+def test_openstack_topologies_name_an_edge_image_built_from_the_pinned_release(path: Path) -> None:
+    topology = load_topology(path)
+    if topology.provider != "openstack":
+        return
+    versions = load_versions(REPOSITORY_ROOT)
+    expected_prefix = f"openwrt-{versions.openwrt_release()}-{versions.openwrt_target().replace('/', '-')}-"
+    edge_image = topology.provider_settings.get("edge_image", "")
+    assert edge_image.startswith(expected_prefix), (
+        f"{path.name} names edge image '{edge_image}', which was not built from "
+        f"OpenWrt {versions.openwrt_release()}; publish a new image with "
+        "scripts/publish-openwrt-image.sh and update the topology"
+    )

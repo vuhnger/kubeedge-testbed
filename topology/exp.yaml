@@ -12,7 +12,7 @@ openstack:
   availability_zone: osl-default-1
   network: dualStack
   cloud_image: GOLD Debian 12
-  edge_image: openwrt-25.12.5-x86-64
+  edge_image: openwrt-25.12.5-x86-64-c7b0726ca48f
 
 cluster:
   advertise_address: ''

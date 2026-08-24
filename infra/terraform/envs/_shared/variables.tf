@@ -29,11 +29,6 @@ variable "instances" {
   }))
 }
 
-variable "management_source_cidrs" {
-  type        = list(string)
-  description = "Set in terraform.tfvars, which is not committed. Never 0.0.0.0/0."
-}
-
 variable "openstack_cloud" {
   type        = string
   default     = "nrec"
