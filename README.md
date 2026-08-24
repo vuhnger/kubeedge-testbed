@@ -75,8 +75,14 @@ State is local and gitignored. Branch protection is behind
 - Check what the quota allows before applying:
   `openstack --os-cloud nrec quota show`. The topology asks for 7 instances and 9 vCPUs on top
   of what is already running.
-- Create `infra/terraform/envs/<env>/terraform.tfvars` with `management_source_cidrs`. It is
-  gitignored and must never contain `0.0.0.0/0`.
-- Build and upload the OpenWrt image to Glance; the topology refers to it by name.
+- Only the cloud node accepts management traffic. The edge nodes are reachable through it, and
+  the generated inventory carries the jump host.
+- Publish the OpenWrt image with `make openwrt-publish QCOW2=<path>`. The name it prints carries
+  the image digest and must appear as `edge_image` in the topology.
 - Set `cluster.advertise_address` in the topology file once the cloud node has an address, then
   regenerate.
+
+## Licence
+
+MIT, see `LICENSE`. The artefacts this repository builds bundle software under
+other licences; see `THIRD-PARTY.md`.
