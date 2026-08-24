@@ -87,9 +87,15 @@ class SshNetemDriver:
 
     def _impair_then_restore(self, interface: str, impairment: Impairment, restore_after_seconds: int) -> str:
         impair = self._replace_qdisc_command(interface, impairment)
-        restore = self._clear_command(interface)
-        scheduled = shlex.quote(f"sleep {restore_after_seconds}; {restore}")
-        return f"{impair} && (setsid sh -c {scheduled} >/dev/null 2>&1 &) && echo impaired"
+        scheduled = shlex.quote(self._restore_at_a_deadline(interface, restore_after_seconds))
+        return f"{impair} && (setsid nohup sh -c {scheduled} >/dev/null 2>&1 &) && echo impaired"
+
+    def _restore_at_a_deadline(self, interface: str, restore_after_seconds: int) -> str:
+        return (
+            f"remaining={restore_after_seconds}; "
+            'while [ "$remaining" -gt 0 ]; do sleep 1; remaining=$((remaining - 1)); done; '
+            f"{self._clear_command(interface)}"
+        )
 
     def _clear_command(self, interface: str) -> str:
         return f"tc qdisc del dev {interface} root 2>/dev/null || true"
