@@ -364,3 +364,29 @@ def test_reachability_is_never_answered_by_a_multiplexed_connection(monkeypatch)
         "so the probe would report a node reachable that is not"
     )
     assert "ControlPath=none" in issued[0]
+
+
+def test_the_reachability_probe_has_its_own_short_deadline(monkeypatch) -> None:
+    from orchestrator import drivers
+
+    timeouts: list[int] = []
+
+    def record(argv: list[str], timeout_seconds: int) -> str:
+        timeouts.append(timeout_seconds)
+        return ""
+
+    monkeypatch.setattr(drivers, "run_command", record)
+    driver = drivers.SshNetemDriver(
+        ssh_user_by_node={"edge": "root"},
+        address_by_node={"edge": "10.0.0.2"},
+        jump_host="debian@10.0.0.1",
+        settle_seconds=0,
+    )
+
+    with pytest.raises(drivers.CommandFailed):
+        driver.apply("edge", "eth0", Impairment(delay_ms=0, jitter_ms=0, loss_percent=100.0), 20)
+
+    assert timeouts[-1] < 20, (
+        "ConnectTimeout only bounds the first hop, so a probe through a jump host hangs for the "
+        "whole partition and then succeeds, reporting a node reachable that was cut off"
+    )
