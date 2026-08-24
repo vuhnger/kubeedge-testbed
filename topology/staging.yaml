@@ -1,0 +1,63 @@
+environment: staging
+provider: openstack
+
+ssh:
+  key_pair: victor mac
+  user_by_os:
+    openwrt: root
+    debian: debian
+
+openstack:
+  region: osl
+  availability_zone: osl-default-1
+  network: dualStack
+  cloud_image: GOLD Debian 12
+  edge_image: openwrt-25.12.5-x86-64
+
+cluster:
+  advertise_address: ''
+  edge_node_limit: 10
+
+nodes:
+  - name: staging-cloud-1
+    role: cloud
+    os: debian
+    labels:
+      testbed.thesis.uio.no/role: cloud
+    resources:
+      cpu_millicores: 2000
+      memory_mb: 4096
+    interfaces:
+      control: ens3
+    placement:
+      flavor: c1.medium
+
+  - name: staging-edge-1
+    role: edge
+    os: openwrt
+    labels:
+      testbed.thesis.uio.no/role: edge
+      testbed.thesis.uio.no/traffic-role: sender
+    resources:
+      cpu_millicores: 1000
+      memory_mb: 4096
+    interfaces:
+      control: eth0
+      data: eth0
+    placement:
+      flavor: c1.medium
+
+  - name: staging-edge-2
+    role: edge
+    os: openwrt
+    labels:
+      testbed.thesis.uio.no/role: edge
+      testbed.thesis.uio.no/traffic-role: receiver
+    resources:
+      cpu_millicores: 1000
+      memory_mb: 4096
+    interfaces:
+      control: eth0
+      data: eth0
+    placement:
+      flavor: c1.medium

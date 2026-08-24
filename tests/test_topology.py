@@ -1,0 +1,84 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+import yaml
+
+from testbed import TopologyError, load_topology, render_all
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+TOPOLOGY_FILES = sorted((REPOSITORY_ROOT / "topology").glob("*.yaml"))
+
+MINIMAL_TOPOLOGY = {
+    "environment": "unit",
+    "provider": "physical",
+    "ssh": {"key_pair": "test", "user_by_os": {"openwrt": "root", "debian": "debian"}},
+    "nodes": [
+        {"name": "unit-cloud-1", "role": "cloud", "os": "debian", "placement": {"address": "10.0.0.1"}},
+        {"name": "unit-edge-1", "role": "edge", "os": "openwrt", "placement": {"address": "10.0.0.2"}},
+    ],
+}
+
+
+def write_topology(directory: Path, document: dict) -> Path:
+    path = directory / "unit.yaml"
+    path.write_text(yaml.safe_dump(document))
+    return path
+
+
+@pytest.mark.parametrize("path", TOPOLOGY_FILES, ids=lambda path: path.stem)
+def test_every_committed_topology_loads(path: Path) -> None:
+    topology = load_topology(path)
+    assert topology.nodes
+
+
+@pytest.mark.parametrize("path", TOPOLOGY_FILES, ids=lambda path: path.stem)
+def test_every_committed_topology_renders_to_files_on_disk(path: Path) -> None:
+    for relative_path, content in render_all(load_topology(path)).items():
+        target = REPOSITORY_ROOT / relative_path
+        assert target.exists(), f"{relative_path} is missing; run 'uv run testbed generate'"
+        assert target.read_text() == content, f"{relative_path} is stale; run 'uv run testbed generate'"
+
+
+def test_duplicate_node_names_are_rejected(tmp_path: Path) -> None:
+    document = {**MINIMAL_TOPOLOGY, "nodes": MINIMAL_TOPOLOGY["nodes"] + [MINIMAL_TOPOLOGY["nodes"][1]]}
+    with pytest.raises(TopologyError, match="appears twice"):
+        load_topology(write_topology(tmp_path, document))
+
+
+def test_a_topology_without_an_edge_node_is_rejected(tmp_path: Path) -> None:
+    document = {**MINIMAL_TOPOLOGY, "nodes": [MINIMAL_TOPOLOGY["nodes"][0]]}
+    with pytest.raises(TopologyError, match="role 'edge'"):
+        load_topology(write_topology(tmp_path, document))
+
+
+def test_two_cloud_nodes_are_rejected(tmp_path: Path) -> None:
+    second_cloud = {**MINIMAL_TOPOLOGY["nodes"][0], "name": "unit-cloud-2"}
+    document = {**MINIMAL_TOPOLOGY, "nodes": MINIMAL_TOPOLOGY["nodes"] + [second_cloud]}
+    with pytest.raises(TopologyError, match="exactly one node with role 'cloud'"):
+        load_topology(write_topology(tmp_path, document))
+
+
+def test_physical_node_without_an_address_is_rejected(tmp_path: Path) -> None:
+    edge_without_address = {"name": "unit-edge-1", "role": "edge", "os": "openwrt"}
+    document = {**MINIMAL_TOPOLOGY, "nodes": [MINIMAL_TOPOLOGY["nodes"][0], edge_without_address]}
+    with pytest.raises(TopologyError, match="placement.address"):
+        load_topology(write_topology(tmp_path, document))
+
+
+def test_openstack_node_without_a_flavor_is_rejected(tmp_path: Path) -> None:
+    document = {**MINIMAL_TOPOLOGY, "provider": "openstack"}
+    with pytest.raises(TopologyError, match="placement.flavor"):
+        load_topology(write_topology(tmp_path, document))
+
+
+def test_a_node_with_an_os_that_has_no_ssh_user_is_rejected(tmp_path: Path) -> None:
+    document = {**MINIMAL_TOPOLOGY, "ssh": {"key_pair": "test", "user_by_os": {"debian": "debian"}}}
+    with pytest.raises(TopologyError, match="no ssh user configured"):
+        load_topology(write_topology(tmp_path, document))
+
+
+def test_a_physical_topology_renders_no_terraform_variables(tmp_path: Path) -> None:
+    rendered = render_all(load_topology(write_topology(tmp_path, MINIMAL_TOPOLOGY)))
+    assert not any("terraform" in relative_path for relative_path in rendered)

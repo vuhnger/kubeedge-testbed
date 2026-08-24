@@ -1,0 +1,42 @@
+generated_by: tools/testbed from topology/exp.yaml; do not edit by hand
+all:
+  children:
+    cloud:
+      hosts:
+        exp-cloud-1:
+          ansible_user: debian
+          testbed_role: cloud
+          testbed_os: debian
+          testbed_control_interface: ens3
+          testbed_data_interface: null
+          testbed_cpu_millicores: 2000
+          testbed_memory_mb: 4096
+    edge:
+      hosts:
+        exp-edge-1:
+          ansible_user: root
+          testbed_role: edge
+          testbed_os: openwrt
+          testbed_control_interface: eth0
+          testbed_data_interface: eth0
+          testbed_cpu_millicores: 1000
+          testbed_memory_mb: 4096
+        exp-edge-2:
+          ansible_user: root
+          testbed_role: edge
+          testbed_os: openwrt
+          testbed_control_interface: eth0
+          testbed_data_interface: eth0
+          testbed_cpu_millicores: 1000
+          testbed_memory_mb: 4096
+        exp-edge-3:
+          ansible_user: root
+          testbed_role: edge
+          testbed_os: openwrt
+          testbed_control_interface: eth0
+          testbed_data_interface: eth0
+          testbed_cpu_millicores: 1000
+          testbed_memory_mb: 4096
+  vars:
+    testbed_environment: exp
+    testbed_provider: openstack

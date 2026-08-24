@@ -1,0 +1,86 @@
+name: build-images
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - workloads/mgen/image/**
+      - workloads/edge-metrics-collector/**
+      - .github/workflows/build-images.yaml
+      - versions.yaml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: build-images-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: mgen
+            context: workloads/mgen/image
+          - name: edge-metrics-collector
+            context: workloads/edge-metrics-collector
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: metadata
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/${{ matrix.name }}
+          tags: |
+            type=raw,value=main,enable={{is_default_branch}}
+            type=sha,format=short,prefix=sha-
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.metadata.outputs.tags }}
+          labels: ${{ steps.metadata.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: true
+          sbom: true
+
+  bump-staging:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: point the staging overlay at this commit
+        env:
+          IMAGE_TAG: sha-${{ github.sha }}
+        run: |
+          set -euo pipefail
+          SHORT_TAG="sha-$(echo "${GITHUB_SHA}" | cut -c1-7)"
+          sed -i -E "s/^(    newTag: ).*/\1\"${SHORT_TAG}\"/" workloads/overlays/staging/kustomization.yaml
+          if git diff --quiet; then
+            echo "staging overlay already points at ${SHORT_TAG}"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add workloads/overlays/staging/kustomization.yaml
+          git commit -m "chore(staging): deploy ${SHORT_TAG}"
+          git push

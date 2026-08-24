@@ -1,0 +1,28 @@
+generated_by: tools/testbed from topology/lab.yaml; do not edit by hand
+all:
+  children:
+    cloud:
+      hosts:
+        lab-cloud-1:
+          ansible_user: debian
+          testbed_role: cloud
+          testbed_os: debian
+          testbed_control_interface: eno1
+          testbed_data_interface: null
+          testbed_cpu_millicores: 2000
+          testbed_memory_mb: 4096
+          ansible_host: 10.10.0.10
+    edge:
+      hosts:
+        lab-edge-1:
+          ansible_user: root
+          testbed_role: edge
+          testbed_os: openwrt
+          testbed_control_interface: eth0
+          testbed_data_interface: br-lan
+          testbed_cpu_millicores: 1000
+          testbed_memory_mb: 4096
+          ansible_host: 10.10.0.11
+  vars:
+    testbed_environment: lab
+    testbed_provider: physical

@@ -1,0 +1,90 @@
+name: validate
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.5.14"
+          enable-cache: true
+      - run: uv sync --frozen
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run pytest -q
+      - name: generated files match the topology
+        run: uv run testbed check
+
+  go:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: workloads/edge-metrics-collector
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache-dependency-path: workloads/edge-metrics-collector/go.mod
+      - run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+      - run: go vet ./...
+      - run: go test ./...
+      - run: go build ./...
+
+  terraform:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.10.3"
+      - run: terraform fmt -check -recursive infra/terraform
+      - name: validate every environment
+        run: |
+          set -euo pipefail
+          for environment in infra/terraform/envs/*/; do
+            [ "$(basename "$environment")" = "_shared" ] && continue
+            terraform -chdir="$environment" init -backend=false -input=false
+            terraform -chdir="$environment" validate
+          done
+
+  manifests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-kubectl@v4
+        with:
+          version: "v1.32.13"
+      - name: install kubeconform
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz \
+            | tar --extract --gzip --directory /usr/local/bin kubeconform
+      - name: build and validate every overlay
+        run: |
+          set -euo pipefail
+          for overlay in clusters/*/ platform/overlays/*/ workloads/overlays/*/; do
+            echo "validating ${overlay}"
+            kubectl kustomize "${overlay}" \
+              | kubeconform -strict -ignore-missing-schemas -summary -
+          done
+
+  shell:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: shellcheck images/openwrt/build.sh workloads/mgen/image/wait-for-experiment

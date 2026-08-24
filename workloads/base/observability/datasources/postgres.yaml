@@ -1,0 +1,14 @@
+apiVersion: 1
+
+datasources:
+  - name: testbed
+    type: postgres
+    access: proxy
+    url: postgres.testbed-system.svc.cluster.local:5432
+    database: testbed
+    user: $POSTGRES_USER
+    secureJsonData:
+      password: $POSTGRES_PASSWORD
+    jsonData:
+      sslmode: disable
+      postgresVersion: 1700

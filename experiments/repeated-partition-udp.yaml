@@ -1,0 +1,17 @@
+name: repeated-partition-udp
+environment: exp
+repetitions: 5
+
+traffic:
+  script: constant-udp.mgn
+  protocol: UDP
+  duration_seconds: 600
+
+cycles:
+  - target_node: exp-edge-2
+    hold_seconds: 30
+    recover_seconds: 60
+    impairment:
+      delay_ms: 0
+      jitter_ms: 0
+      loss_percent: 100
