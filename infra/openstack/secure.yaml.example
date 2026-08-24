@@ -1,0 +1,4 @@
+clouds:
+  nrec:
+    auth:
+      password: replace-with-the-api-password-from-access.nrec.no

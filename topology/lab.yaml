@@ -1,0 +1,37 @@
+environment: lab
+provider: physical
+
+ssh:
+  key_pair: victor mac
+  user_by_os:
+    openwrt: root
+    debian: debian
+
+nodes:
+  - name: lab-cloud-1
+    role: cloud
+    os: debian
+    labels:
+      testbed.thesis.uio.no/role: cloud
+    resources:
+      cpu_millicores: 2000
+      memory_mb: 4096
+    interfaces:
+      control: eno1
+    placement:
+      address: 10.10.0.10
+
+  - name: lab-edge-1
+    role: edge
+    os: openwrt
+    labels:
+      testbed.thesis.uio.no/role: edge
+    resources:
+      cpu_millicores: 1000
+      memory_mb: 4096
+    interfaces:
+      control: eth0
+      data: br-lan
+    placement:
+      address: 10.10.0.11
+      image_variant: generic-squashfs-combined-efi

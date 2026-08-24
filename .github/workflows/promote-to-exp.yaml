@@ -1,0 +1,87 @@
+name: promote-to-exp
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Released version to promote, without a leading v
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  packages: write
+  pull-requests: write
+
+jobs:
+  promote:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: resolve the version being promoted
+        id: version
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          MANUAL_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          VERSION="${MANUAL_VERSION:-${RELEASE_TAG#v}}"
+          if [ -z "${VERSION}" ]; then
+            echo "no version to promote" >&2
+            exit 1
+          fi
+          echo "value=${VERSION}" >> "${GITHUB_OUTPUT}"
+
+      - name: read the tag staging is currently running
+        id: staging
+        run: |
+          set -euo pipefail
+          TAG="$(grep -m1 -E '^    newTag: ' workloads/overlays/staging/kustomization.yaml \
+            | sed -E 's/^    newTag: "?([^"]*)"?/\1/')"
+          if [ -z "${TAG}" ]; then
+            echo "could not read the staging image tag" >&2
+            exit 1
+          fi
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: tag the images staging verified with the release version
+        env:
+          OWNER: ${{ github.repository_owner }}
+          STAGING_TAG: ${{ steps.staging.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          set -euo pipefail
+          for image in mgen edge-metrics-collector; do
+            docker buildx imagetools create \
+              --tag "ghcr.io/${OWNER}/${image}:${VERSION}" \
+              "ghcr.io/${OWNER}/${image}:${STAGING_TAG}"
+          done
+
+      - name: point the exp overlay at the release version
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          set -euo pipefail
+          sed -i -E "s/^(    newTag: ).*/\1\"${VERSION}\"/" workloads/overlays/exp/kustomization.yaml
+
+      - uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          branch: promote/exp-${{ steps.version.outputs.value }}
+          base: main
+          title: "chore(exp): promote ${{ steps.version.outputs.value }} from staging"
+          commit-message: "chore(exp): promote ${{ steps.version.outputs.value }} from staging"
+          delete-branch: true
+          body: |
+            Promoterer ${{ steps.version.outputs.value }} til exp. Imagene er de samme
+            som staging har kjørt på taggen ${{ steps.staging.outputs.tag }}, retagget
+            uten ny bygging. Merge trigger Flux-reconcile mot exp-clusteret.

@@ -1,0 +1,48 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: testbed-topology
+  namespace: testbed-system
+  annotations:
+    testbed.thesis.uio.no/generated-by: tools/testbed from topology/staging.yaml; do not edit by hand
+data:
+  environment: staging
+  topology.json: |
+    {
+      "environment": "staging",
+      "nodes": [
+        {
+          "interfaces": {
+            "control": "ens3"
+          },
+          "labels": {
+            "testbed.thesis.uio.no/role": "cloud"
+          },
+          "name": "staging-cloud-1",
+          "operatingSystem": "debian",
+          "resources": {
+            "cpuMillicores": 1000,
+            "memoryMb": 2048
+          },
+          "role": "cloud"
+        },
+        {
+          "interfaces": {
+            "control": "eth0",
+            "data": "eth0"
+          },
+          "labels": {
+            "testbed.thesis.uio.no/role": "edge",
+            "testbed.thesis.uio.no/traffic-role": "sender"
+          },
+          "name": "staging-edge-1",
+          "operatingSystem": "openwrt",
+          "resources": {
+            "cpuMillicores": 1000,
+            "memoryMb": 2048
+          },
+          "role": "edge"
+        }
+      ],
+      "provider": "openstack"
+    }

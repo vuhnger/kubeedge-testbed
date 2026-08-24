@@ -1,0 +1,29 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: cloudcore
+  namespace: kubeedge
+spec:
+  interval: 30m
+  timeout: 10m
+  releaseName: cloudcore
+  chart:
+    spec:
+      chart: ./manifests/charts/cloudcore
+      sourceRef:
+        kind: GitRepository
+        name: kubeedge
+        namespace: flux-system
+  install:
+    remediation:
+      retries: 3
+  upgrade:
+    remediation:
+      retries: 3
+  values:
+    cloudCore:
+      modules:
+        cloudHub:
+          nodeLimit: 10
+      service:
+        type: NodePort

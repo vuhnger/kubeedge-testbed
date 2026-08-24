@@ -1,0 +1,12 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - postgres.yaml
+  - grafana.yaml
+
+configMapGenerator:
+  - name: grafana-datasources
+    namespace: testbed-system
+    files:
+      - datasources/postgres.yaml

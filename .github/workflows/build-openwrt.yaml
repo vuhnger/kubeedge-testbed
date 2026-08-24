@@ -1,0 +1,48 @@
+name: build-openwrt
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - images/openwrt/**
+      - versions.yaml
+      - .github/workflows/build-openwrt.yaml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [nrec-vm, router]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.5.14"
+          enable-cache: true
+
+      - name: install ImageBuilder dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            build-essential libncurses-dev zlib1g-dev gawk git gettext \
+            libssl-dev xsltproc rsync wget unzip python3 zstd qemu-utils
+
+      - run: uv sync --frozen
+
+      - run: images/openwrt/build.sh --variant ${{ matrix.variant }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openwrt-${{ matrix.variant }}
+          path: |
+            images/openwrt/out/*
+          retention-days: 30
+          if-no-files-found: error
