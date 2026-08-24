@@ -1,0 +1,42 @@
+# Changelog
+
+## [0.2.0](https://github.com/vuhnger/kubeedge-testbed/compare/v0.1.0...v0.2.0) (2026-08-24)
+
+
+### Features
+
+* bake edgecore into the OpenWrt image ([78d4ffd](https://github.com/vuhnger/kubeedge-testbed/commit/78d4ffd371036b01ef88044b4694642a61394a00))
+* build edgecore and keadm against musl with cgo ([3a52f05](https://github.com/vuhnger/kubeedge-testbed/commit/3a52f05f7f92e21f3519bb0548fd265f53631e4f))
+* configure edgecore directly instead of using keadm join ([ef09875](https://github.com/vuhnger/kubeedge-testbed/commit/ef09875d4552abfce30204416962ae705436e145))
+* experiments can actually be run, and their data survives a partition ([#20](https://github.com/vuhnger/kubeedge-testbed/issues/20)) ([556178e](https://github.com/vuhnger/kubeedge-testbed/commit/556178e4d626119352b3d7f6aa5f93443e499953))
+* manage the GitHub repository with terraform ([ed228f8](https://github.com/vuhnger/kubeedge-testbed/commit/ed228f855187013c55bbb15f06e30278c380a930))
+* testbed scaffold with topology-driven generation and GitOps pipeline ([#1](https://github.com/vuhnger/kubeedge-testbed/issues/1)) ([c87f6ab](https://github.com/vuhnger/kubeedge-testbed/commit/c87f6abeccbd071a190ab40c04fbd552c438b50c))
+
+
+### Bug Fixes
+
+* a failing smoke check no longer blocks its own fix from deploying ([#17](https://github.com/vuhnger/kubeedge-testbed/issues/17)) ([5b4f8e9](https://github.com/vuhnger/kubeedge-testbed/commit/5b4f8e95595ffe2abbf61cddf40709b7435236b6))
+* a scheduled partition lifted itself within milliseconds ([#21](https://github.com/vuhnger/kubeedge-testbed/issues/21)) ([9dfdfa2](https://github.com/vuhnger/kubeedge-testbed/commit/9dfdfa2408cc249e3aa007f43dbe7ec04f50de5f))
+* an unhealthy workload no longer blocks the revision that fixes it ([#23](https://github.com/vuhnger/kubeedge-testbed/issues/23)) ([9e4ea33](https://github.com/vuhnger/kubeedge-testbed/commit/9e4ea33f4c065582355f6a6c952d473932f4667b))
+* apply waited for a command that could only finish once the partition ended ([#25](https://github.com/vuhnger/kubeedge-testbed/issues/25)) ([7eec417](https://github.com/vuhnger/kubeedge-testbed/commit/7eec41798da534d6c5b8e9e41ccd8dda6f9e6f59))
+* drop the EdgeDNS upstream cache on OpenWrt nodes ([#11](https://github.com/vuhnger/kubeedge-testbed/issues/11)) ([5acc6cc](https://github.com/vuhnger/kubeedge-testbed/commit/5acc6cc3ba5bc8d491c59a21008b7a3517fdbfca))
+* enable EdgeDNS on the mesh agent ([#9](https://github.com/vuhnger/kubeedge-testbed/issues/9)) ([fd6373a](https://github.com/vuhnger/kubeedge-testbed/commit/fd6373a1bfefd89accb1535201587daaeaee6cac))
+* enable metaserver and dynamiccontroller, keep dnsmasq off the edgemesh address ([a29148b](https://github.com/vuhnger/kubeedge-testbed/commit/a29148ba4544419e9bf58ea229b5cae1740e4f81))
+* enlarge the OpenWrt rootfs and configure every ethernet port ([45cc959](https://github.com/vuhnger/kubeedge-testbed/commit/45cc959582d7e97c0b6401eb36359036fd261493))
+* give every edge workload a resolver that answers without the cloud ([#16](https://github.com/vuhnger/kubeedge-testbed/issues/16)) ([9184e9e](https://github.com/vuhnger/kubeedge-testbed/commit/9184e9e72111af52bb3a7e2dbe526a76ff838567))
+* give the edge node a non loopback resolver ([#12](https://github.com/vuhnger/kubeedge-testbed/issues/12)) ([c72c54e](https://github.com/vuhnger/kubeedge-testbed/commit/c72c54e3986ee58c785cebc8665c3accc3c0691c))
+* ldd exits non-zero on static binaries, which pipefail turned into a failure ([912ec2e](https://github.com/vuhnger/kubeedge-testbed/commit/912ec2e1511e1e021e291e2451b1018295ced988))
+* make lab a full environment and unblock release-please ([0fa65e1](https://github.com/vuhnger/kubeedge-testbed/commit/0fa65e1e0e045c59c78b4db62621bc7ee8c57850))
+* make the edge configuration actually take effect ([#5](https://github.com/vuhnger/kubeedge-testbed/issues/5)) ([1af6e2d](https://github.com/vuhnger/kubeedge-testbed/commit/1af6e2dd2e6ba9d1d0379132c2e2e3eb5803d072))
+* mgen ends a run with the stop command, not a STOP event ([#19](https://github.com/vuhnger/kubeedge-testbed/issues/19)) ([914e185](https://github.com/vuhnger/kubeedge-testbed/commit/914e1851457d41c9eb03b31275ddd6e93e9e6bc7))
+* mgen takes commands without a leading dash, and edge logs need the stream tunnel ([#4](https://github.com/vuhnger/kubeedge-testbed/issues/4)) ([8bea90c](https://github.com/vuhnger/kubeedge-testbed/commit/8bea90c79b8e43e648d9903a69c4ce893d64631f))
+* point the mesh agent at MetaServer so EdgeDNS can list services ([#10](https://github.com/vuhnger/kubeedge-testbed/issues/10)) ([4c058d8](https://github.com/vuhnger/kubeedge-testbed/commit/4c058d8c7b85eccaa73aeb862473e886b735b6c7))
+* staging mirrors exp, and the mgen image actually builds ([#3](https://github.com/vuhnger/kubeedge-testbed/issues/3)) ([7a76592](https://github.com/vuhnger/kubeedge-testbed/commit/7a7659298bb791d55ca43893077147cf86142036))
+* the bootstrap guard never skipped ([#13](https://github.com/vuhnger/kubeedge-testbed/issues/13)) ([f243c5a](https://github.com/vuhnger/kubeedge-testbed/commit/f243c5a7971946a94e2518ca30834f55440ba9d3))
+* the metrics collector could not write the spool it exists to write ([#18](https://github.com/vuhnger/kubeedge-testbed/issues/18)) ([5399b46](https://github.com/vuhnger/kubeedge-testbed/commit/5399b4628398d577da7cbeb29485ccc3234fd4a1))
+* the probe hung through the partition and then reported success ([#28](https://github.com/vuhnger/kubeedge-testbed/issues/28)) ([38e69ea](https://github.com/vuhnger/kubeedge-testbed/commit/38e69eab0d0efd6f952676251ce48aced8560c6a))
+* the promotion gate tested a moving tag ([#27](https://github.com/vuhnger/kubeedge-testbed/issues/27)) ([acc0135](https://github.com/vuhnger/kubeedge-testbed/commit/acc0135a8bae9202bf291ddd398910aa7eea22d9))
+* the reachability probe answered from an already open connection ([#24](https://github.com/vuhnger/kubeedge-testbed/issues/24)) ([4ca4e5b](https://github.com/vuhnger/kubeedge-testbed/commit/4ca4e5bccea2d1a67dabaaedfc9d184711926431))
+* the receiver exited a quarter second after starting ([#29](https://github.com/vuhnger/kubeedge-testbed/issues/29)) ([a7ea424](https://github.com/vuhnger/kubeedge-testbed/commit/a7ea42406870400fcce09c7dfb6a3e82a75f4224))
+* the spool lived on tmpfs and dnsmasq kept stealing the EdgeMesh address ([#22](https://github.com/vuhnger/kubeedge-testbed/issues/22)) ([406215a](https://github.com/vuhnger/kubeedge-testbed/commit/406215a7aeac794c923cc047bc3da99aa0acb1eb))
+* the traffic scripts named a placeholder mgen cannot resolve ([#26](https://github.com/vuhnger/kubeedge-testbed/issues/26)) ([256c7d0](https://github.com/vuhnger/kubeedge-testbed/commit/256c7d01dfcb6be0742d06f5d99111c9d8fd5b6c))
