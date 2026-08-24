@@ -1,0 +1,33 @@
+- name: Require a GitHub token for the Flux bootstrap
+  ansible.builtin.assert:
+    that:
+      - flux_github_token is defined
+      - flux_github_token | length > 0
+    fail_msg: >-
+      Set flux_github_token, for example with
+      -e flux_github_token=$(gh auth token). It is never stored in the repository.
+
+- name: Install the Flux CLI at the pinned version
+  ansible.builtin.shell:
+    cmd: >
+      curl --fail --silent --show-error --location --retry 5 --max-time 300 https://fluxcd.io/install.sh
+      | FLUX_VERSION={{ flux_version | regex_replace('^v', '') }} bash -
+  args:
+    executable: /bin/bash
+    creates: /usr/local/bin/flux
+
+- name: Bootstrap Flux against the environment directory
+  ansible.builtin.command:
+    cmd: >
+      flux bootstrap github
+      --owner={{ flux_github_owner }}
+      --repository={{ flux_github_repository }}
+      --branch=main
+      --path=clusters/{{ testbed_environment }}
+      --personal
+      --timeout=10m
+  environment:
+    GITHUB_TOKEN: "{{ flux_github_token }}"
+    KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+  register: bootstrap
+  changed_when: "'components are up to date' not in bootstrap.stdout"

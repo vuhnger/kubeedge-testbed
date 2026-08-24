@@ -1,0 +1,47 @@
+- name: Fail when the node has no control interface from the topology
+  ansible.builtin.assert:
+    that:
+      - testbed_control_interface is defined
+      - testbed_control_interface | length > 0
+    fail_msg: The topology must define interfaces.control for every cloud node
+
+- name: Check whether k3s is already installed at the pinned version
+  ansible.builtin.command: k3s --version
+  register: installed_k3s
+  changed_when: false
+  failed_when: false
+
+- name: Install k3s
+  ansible.builtin.shell:
+    cmd: >
+      curl --fail --silent --show-error --location --retry 5 --retry-delay 5 --max-time 300
+      https://get.k3s.io
+      | INSTALL_K3S_VERSION={{ kubernetes_version }}+k3s1
+      INSTALL_K3S_EXEC="server --disable traefik --disable servicelb --write-kubeconfig-mode 0640 --node-label testbed.thesis.uio.no/role=cloud"
+      sh -
+  args:
+    executable: /bin/bash
+  when: kubernetes_version not in (installed_k3s.stdout | default(''))
+
+- name: Wait for the node to report Ready
+  ansible.builtin.command: k3s kubectl wait --for=condition=Ready node --all --timeout=300s
+  register: node_ready
+  changed_when: false
+  retries: 3
+  delay: 20
+  until: node_ready.rc == 0
+
+- name: Read the kubeconfig
+  ansible.builtin.slurp:
+    src: /etc/rancher/k3s/k3s.yaml
+  register: kubeconfig_content
+
+- name: Write the kubeconfig to the control machine
+  ansible.builtin.copy:
+    content: >-
+      {{ kubeconfig_content.content | b64decode
+         | replace('127.0.0.1', ansible_host | default(inventory_hostname)) }}
+    dest: "{{ playbook_dir }}/kubeconfig/{{ testbed_environment }}.yaml"
+    mode: "0600"
+  delegate_to: localhost
+  become: false

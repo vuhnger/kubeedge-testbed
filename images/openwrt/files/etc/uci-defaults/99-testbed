@@ -1,19 +1,37 @@
 #!/bin/sh
 
-uci -q batch <<UCI
-delete network.lan
-delete network.wan
-delete network.wan6
-set network.wan=interface
-set network.wan.device='eth0'
-set network.wan.proto='dhcp'
-set network.wan6=interface
-set network.wan6.device='eth0'
-set network.wan6.proto='dhcpv6'
-commit network
-UCI
+configure_management_on_every_ethernet_port() {
+    uci -q delete network.lan
+    uci -q delete network.wan
+    uci -q delete network.wan6
 
-uci -q batch <<UCI
+    index=0
+    for device_path in /sys/class/net/*; do
+        device="$(basename "${device_path}")"
+        case "${device}" in
+            lo|br-*|wlan*|phy*|tun*|tap*|veth*|docker*|cni*|flannel*) continue ;;
+        esac
+        [ -e "${device_path}/device" ] || continue
+
+        interface="mgmt${index}"
+        uci -q batch <<UCI
+set network.${interface}=interface
+set network.${interface}.device='${device}'
+set network.${interface}.proto='dhcp'
+set network.${interface}6=interface
+set network.${interface}6.device='${device}'
+set network.${interface}6.proto='dhcpv6'
+UCI
+        uci -q add_list firewall.@zone[1].network="${interface}"
+        uci -q add_list firewall.@zone[1].network="${interface}6"
+        index=$((index + 1))
+    done
+
+    uci -q commit network
+}
+
+allow_management_ssh_from_wan() {
+    uci -q batch <<UCI
 add firewall rule
 set firewall.@rule[-1].name='Allow-SSH-Management'
 set firewall.@rule[-1].src='wan'
@@ -22,12 +40,19 @@ set firewall.@rule[-1].dest_port='22'
 set firewall.@rule[-1].target='ACCEPT'
 commit firewall
 UCI
+}
 
-uci -q batch <<UCI
+require_key_based_ssh() {
+    uci -q batch <<UCI
 set dropbear.@dropbear[0].PasswordAuth='off'
 set dropbear.@dropbear[0].RootPasswordAuth='off'
 commit dropbear
 UCI
+}
+
+configure_management_on_every_ethernet_port
+allow_management_ssh_from_wan
+require_key_based_ssh
 
 /etc/init.d/containerd enable
 /etc/init.d/chronyd enable

@@ -2,7 +2,7 @@ environment: exp
 provider: openstack
 
 ssh:
-  key_pair: victor mac
+  key_pair: testbed
   user_by_os:
     openwrt: root
     debian: debian
