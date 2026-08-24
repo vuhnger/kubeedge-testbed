@@ -31,11 +31,14 @@ run_requested_experiment() {
   fi
 
   log_file="${MGEN_SPOOL_DIRECTORY}/${run_id}.log"
+  resolved_script="/tmp/${run_id}.mgn"
+  sed "s|MGEN_TARGET|${MGEN_TARGET_SERVICE}|g" "${script_path}" > "${resolved_script}"
+
   echo "starting run ${run_id} from ${script_name} for ${duration_seconds}s"
 
-  MGEN_TARGET="${MGEN_TARGET_SERVICE}" timeout "${duration_seconds}" mgen \
+  timeout "${duration_seconds}" mgen \
     instance "${MGEN_INSTANCE}" \
-    input "${script_path}" \
+    input "${resolved_script}" \
     output "${log_file}" \
     flush txlog || echo "run ${run_id} ended after ${duration_seconds}s" >&2
 
