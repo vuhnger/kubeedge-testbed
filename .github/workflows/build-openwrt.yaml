@@ -13,7 +13,11 @@ permissions:
   contents: read
 
 jobs:
+  kubeedge-musl:
+    uses: ./.github/workflows/build-kubeedge-musl.yaml
+
   build:
+    needs: kubeedge-musl
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -37,7 +41,14 @@ jobs:
 
       - run: uv sync --frozen
 
-      - run: images/openwrt/build.sh --variant ${{ matrix.variant }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: kubeedge-musl-amd64
+          path: ${{ runner.temp }}/kubeedge-binaries
+
+      - env:
+          KUBEEDGE_BINARY_DIR: ${{ runner.temp }}/kubeedge-binaries
+        run: images/openwrt/build.sh --variant ${{ matrix.variant }}
 
       - uses: actions/upload-artifact@v4
         with:
