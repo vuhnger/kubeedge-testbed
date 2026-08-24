@@ -36,7 +36,7 @@ spec:
               echo "resolved ${TARGET}"
               mgen instance smoke \
                    event "ON 1 TCP DST ${TARGET}/5002 PERIODIC [10 512]" \
-                   event "3.0 OFF 1" event "4.0 STOP" output /dev/stdout flush
+                   event "3.0 OFF 1" output /dev/stdout flush stop 6
           resources:
             requests:
               cpu: 20m
