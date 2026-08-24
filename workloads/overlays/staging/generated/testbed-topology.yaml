@@ -21,8 +21,8 @@ data:
           "name": "staging-cloud-1",
           "operatingSystem": "debian",
           "resources": {
-            "cpuMillicores": 2000,
-            "memoryMb": 8192
+            "cpuMillicores": 1000,
+            "memoryMb": 2048
           },
           "role": "cloud"
         },
@@ -39,24 +39,7 @@ data:
           "operatingSystem": "openwrt",
           "resources": {
             "cpuMillicores": 1000,
-            "memoryMb": 4096
-          },
-          "role": "edge"
-        },
-        {
-          "interfaces": {
-            "control": "eth0",
-            "data": "eth0"
-          },
-          "labels": {
-            "testbed.thesis.uio.no/role": "edge",
-            "testbed.thesis.uio.no/traffic-role": "receiver"
-          },
-          "name": "staging-edge-2",
-          "operatingSystem": "openwrt",
-          "resources": {
-            "cpuMillicores": 1000,
-            "memoryMb": 4096
+            "memoryMb": 2048
           },
           "role": "edge"
         }

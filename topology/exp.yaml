@@ -25,12 +25,12 @@ nodes:
     labels:
       testbed.thesis.uio.no/role: cloud
     resources:
-      cpu_millicores: 2000
-      memory_mb: 8192
+      cpu_millicores: 1000
+      memory_mb: 4096
     interfaces:
       control: ens3
     placement:
-      flavor: m1.large
+      flavor: m1.medium
 
   - name: exp-edge-1
     role: edge
@@ -53,20 +53,6 @@ nodes:
     labels:
       testbed.thesis.uio.no/role: edge
       testbed.thesis.uio.no/traffic-role: receiver
-    resources:
-      cpu_millicores: 1000
-      memory_mb: 4096
-    interfaces:
-      control: eth0
-      data: eth0
-    placement:
-      flavor: m1.medium
-
-  - name: exp-edge-3
-    role: edge
-    os: openwrt
-    labels:
-      testbed.thesis.uio.no/role: edge
     resources:
       cpu_millicores: 1000
       memory_mb: 4096

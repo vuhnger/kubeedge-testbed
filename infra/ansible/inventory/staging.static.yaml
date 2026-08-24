@@ -9,8 +9,8 @@ all:
           testbed_os: debian
           testbed_control_interface: ens3
           testbed_data_interface: null
-          testbed_cpu_millicores: 2000
-          testbed_memory_mb: 8192
+          testbed_cpu_millicores: 1000
+          testbed_memory_mb: 2048
     edge:
       hosts:
         staging-edge-1:
@@ -20,15 +20,7 @@ all:
           testbed_control_interface: eth0
           testbed_data_interface: eth0
           testbed_cpu_millicores: 1000
-          testbed_memory_mb: 4096
-        staging-edge-2:
-          ansible_user: root
-          testbed_role: edge
-          testbed_os: openwrt
-          testbed_control_interface: eth0
-          testbed_data_interface: eth0
-          testbed_cpu_millicores: 1000
-          testbed_memory_mb: 4096
+          testbed_memory_mb: 2048
   vars:
     testbed_environment: staging
     testbed_provider: openstack

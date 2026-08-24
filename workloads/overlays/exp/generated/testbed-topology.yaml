@@ -21,8 +21,8 @@ data:
           "name": "exp-cloud-1",
           "operatingSystem": "debian",
           "resources": {
-            "cpuMillicores": 2000,
-            "memoryMb": 8192
+            "cpuMillicores": 1000,
+            "memoryMb": 4096
           },
           "role": "cloud"
         },
@@ -53,22 +53,6 @@ data:
             "testbed.thesis.uio.no/traffic-role": "receiver"
           },
           "name": "exp-edge-2",
-          "operatingSystem": "openwrt",
-          "resources": {
-            "cpuMillicores": 1000,
-            "memoryMb": 4096
-          },
-          "role": "edge"
-        },
-        {
-          "interfaces": {
-            "control": "eth0",
-            "data": "eth0"
-          },
-          "labels": {
-            "testbed.thesis.uio.no/role": "edge"
-          },
-          "name": "exp-edge-3",
           "operatingSystem": "openwrt",
           "resources": {
             "cpuMillicores": 1000,
