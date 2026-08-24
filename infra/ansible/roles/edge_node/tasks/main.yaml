@@ -120,48 +120,28 @@
       The control plane has not assigned a podCIDR to {{ inventory_hostname }}; the CNI
       configuration cannot be written without it
 
-- name: Stop dnsmasq from claiming the EdgeMesh and CNI addresses
-  ansible.builtin.raw: >
-    changed=no;
-    for device in edgemesh0 cni0; do
-      if ! uci -q show dhcp | grep -q "notinterface='${device}'"; then
-        uci add_list dhcp.@dnsmasq[0].notinterface="${device}";
-        changed=yes;
-      fi;
-    done;
-    if [ "${changed}" = yes ]; then uci commit dhcp; /etc/init.d/dnsmasq restart; echo changed; else echo unchanged; fi
+- name: Bind dnsmasq only to the management networks
+  ansible.builtin.raw: |
+    wanted=$(uci show network | sed -n "s/^network\.\(mgmt[0-9]*\)=interface$/\1/p" | tr '\n' ' ')
+    if [ -z "${wanted}" ]; then
+      echo "no mgmt network found, refusing to leave dnsmasq bound to everything" >&2
+      exit 1
+    fi
+    current=$(uci -q get dhcp.@dnsmasq[0].interface | tr '\n' ' ')
+    if [ "${current}" = "${wanted% }" ]; then
+      echo unchanged
+      exit 0
+    fi
+    uci -q delete dhcp.@dnsmasq[0].interface
+    for network in ${wanted}; do
+      uci add_list dhcp.@dnsmasq[0].interface="${network}"
+    done
+    uci set dhcp.@dnsmasq[0].nonwildcard='1'
+    uci commit dhcp
+    /etc/init.d/dnsmasq restart
+    echo changed
   register: dnsmasq_scope
   changed_when: "'changed' in dnsmasq_scope.stdout"
-
-- name: Let the OpenWrt firewall masquerade the pod network
-  ansible.builtin.raw: |
-    changed=no
-    if ! uci -q show firewall | grep -q "name='container'"; then
-      zone=$(uci add firewall zone)
-      uci set firewall.${zone}.name='container'
-      uci set firewall.${zone}.input='ACCEPT'
-      uci set firewall.${zone}.output='ACCEPT'
-      uci set firewall.${zone}.forward='ACCEPT'
-      for device in cni0 'veth+' edgemesh0 docker0; do
-        uci add_list firewall.${zone}.device="${device}"
-      done
-      changed=yes
-    fi
-    if ! uci -q show firewall | grep -q "src='container'"; then
-      forwarding=$(uci add firewall forwarding)
-      uci set firewall.${forwarding}.src='container'
-      uci set firewall.${forwarding}.dest='wan'
-      changed=yes
-    fi
-    if [ "${changed}" = yes ]; then
-      uci commit firewall
-      /etc/init.d/firewall reload
-      echo changed
-    else
-      echo unchanged
-    fi
-  register: container_firewall
-  changed_when: "'changed' in container_firewall.stdout"
 
 - name: Write the CNI configuration
   ansible.builtin.raw: |

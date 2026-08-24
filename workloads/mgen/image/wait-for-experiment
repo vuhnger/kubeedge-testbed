@@ -2,7 +2,7 @@
 set -eu
 
 : "${MGEN_TARGET_SERVICE:?MGEN_TARGET_SERVICE must be set}"
-: "${MGEN_SPOOL_DIRECTORY:=/var/lib/testbed/mgen}"
+: "${MGEN_SPOOL_DIRECTORY:=/srv/testbed/mgen}"
 : "${MGEN_INSTANCE:=sender}"
 : "${MGEN_POLL_SECONDS:=2}"
 
