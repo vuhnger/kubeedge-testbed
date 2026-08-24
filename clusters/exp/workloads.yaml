@@ -9,7 +9,7 @@ spec:
   timeout: 10m
   prune: true
   force: true
-  wait: true
+  wait: false
   dependsOn:
     - name: platform
   sourceRef:
