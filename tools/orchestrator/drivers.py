@@ -131,7 +131,7 @@ class SpooledMgenDriver:
     address_by_node: dict[str, str]
     sender_node: str
     receiver_node: str
-    spool_directory: str = "/var/lib/testbed/mgen"
+    spool_directory: str = "/srv/testbed/mgen"
     jump_host: str | None = None
     run_id: str = "run"
 
