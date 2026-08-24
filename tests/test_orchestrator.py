@@ -212,8 +212,9 @@ def test_the_impairment_schedules_its_own_restore_on_the_node(monkeypatch) -> No
     driver.apply("edge", "eth0", Impairment(delay_ms=100, jitter_ms=10, loss_percent=0.0), 45)
 
     assert "tc qdisc replace dev eth0 root netem delay 100ms 10ms" in issued[0]
-    assert "sleep 45" in issued[0]
+    assert "remaining=45" in issued[0]
     assert "tc qdisc del dev eth0 root" in issued[0]
+    assert "$(date" not in issued[0]
 
 
 def write_inventory(directory: Path) -> Path:
