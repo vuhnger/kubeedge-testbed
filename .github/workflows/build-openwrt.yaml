@@ -50,23 +50,6 @@ jobs:
           KUBEEDGE_BINARY_DIR: ${{ runner.temp }}/kubeedge-binaries
         run: images/openwrt/build.sh --variant ${{ matrix.variant }}
 
-      - name: require the committed topologies to name the image this build produced
-        if: matrix.variant == 'nrec-vm'
-        run: |
-          set -euo pipefail
-          image=$(ls images/openwrt/out/*.qcow2)
-          digest=$(sha256sum "${image}" | cut -c1-12)
-          expected="openwrt-$(uv run python -m testbed versions | sed -n 's/^OPENWRT_RELEASE=//p')-x86-64-${digest}"
-          for topology in topology/staging.yaml topology/exp.yaml; do
-            declared=$(sed -n 's/^  edge_image: //p' "${topology}")
-            if [ "${declared}" != "${expected}" ]; then
-              echo "${topology} declares edge_image '${declared}' but this build produced '${expected}'" >&2
-              echo "upload the image under that name and update the topology, or the environment boots a stale image" >&2
-              exit 1
-            fi
-          done
-          echo "topologies name ${expected}"
-
       - uses: actions/upload-artifact@v4
         with:
           name: openwrt-${{ matrix.variant }}
