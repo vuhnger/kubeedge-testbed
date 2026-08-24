@@ -120,71 +120,55 @@ class SshNetemDriver:
 
 
 @dataclass(frozen=True)
-class KubectlMgenDriver:
-    namespace: str
-    sender_selector: str
-    receiver_selector: str
-    target_service: str
-    kubeconfig: str
+class SpooledMgenDriver:
+    ssh_user_by_node: dict[str, str]
+    address_by_node: dict[str, str]
+    sender_node: str
+    receiver_node: str
+    spool_directory: str = "/var/lib/testbed/mgen"
+    jump_host: str | None = None
+    run_id: str = "run"
 
     def start(self, script_name: str, duration_seconds: int) -> None:
-        sender = self._pod_named_by(self.sender_selector)
-        command = (
-            f"mgen input /etc/mgen/{script_name} "
-            f"output /var/log/mgen/sender.log flush txlog "
-            f"stop {duration_seconds}"
+        request = f"{self.run_id}\n{script_name}\n{duration_seconds}\n"
+        self._remote(
+            self.sender_node,
+            f"cat > {self._path('request')} <<'REQUEST'\n{request}REQUEST",
         )
-        self._exec(sender, f"MGEN_TARGET={self.target_service} nohup sh -c {shlex.quote(command)} &")
 
     def stop(self) -> None:
-        sender = self._pod_named_by(self.sender_selector)
-        self._exec(sender, "pkill mgen || true")
+        self._remote(self.sender_node, "pkill -x mgen 2>/dev/null || true")
 
     def collect_logs(self, destination_directory: str) -> list[str]:
-        Path(destination_directory).mkdir(parents=True, exist_ok=True)
+        destination = Path(destination_directory)
+        destination.mkdir(parents=True, exist_ok=True)
 
         collected: list[str] = []
-        for selector, filename in (
-            (self.sender_selector, "sender.log"),
-            (self.receiver_selector, "receiver.log"),
+        for node, filename in (
+            (self.sender_node, f"{self.run_id}.log"),
+            (self.receiver_node, "receiver.log"),
         ):
-            pod = self._pod_named_by(selector)
-            destination = str(Path(destination_directory) / f"{pod}-{filename}")
-            run_command(
-                self._kubectl(["cp", f"{self.namespace}/{pod}:/var/log/mgen/{filename}", destination]),
-                LOG_COPY_TIMEOUT_SECONDS,
-            )
-            collected.append(destination)
+            local = destination / f"{node}-{filename}"
+            local.write_text(self._read_remote_file(node, self._path(filename)))
+            collected.append(str(local))
         return collected
 
-    def _pod_named_by(self, selector: str) -> str:
-        output = run_command(
-            self._kubectl(
-                [
-                    "get",
-                    "pods",
-                    "--namespace",
-                    self.namespace,
-                    "--selector",
-                    selector,
-                    "--field-selector",
-                    "status.phase=Running",
-                    "--output",
-                    "jsonpath={.items[0].metadata.name}",
-                ]
-            ),
-            COMMAND_TIMEOUT_SECONDS,
-        ).strip()
+    def _path(self, name: str) -> str:
+        return f"{self.spool_directory}/{name}"
 
-        if not output:
-            raise CommandFailed(f"no running pod matches selector '{selector}' in {self.namespace}")
-        return output
+    def _read_remote_file(self, node_name: str, path: str) -> str:
+        return self._remote(node_name, f"cat {shlex.quote(path)}", LOG_COPY_TIMEOUT_SECONDS)
 
-    def _exec(self, pod: str, command: str) -> None:
-        run_command(
-            self._kubectl(["exec", "--namespace", self.namespace, pod, "--", "sh", "-c", command]),
-            COMMAND_TIMEOUT_SECONDS,
-        )
+    def _remote(self, node_name: str, command: str, timeout_seconds: int = COMMAND_TIMEOUT_SECONDS) -> str:
+        try:
+            user = self.ssh_user_by_node[node_name]
+            address = self.address_by_node[node_name]
+        except KeyError:
+            raise CommandFailed(f"node '{node_name}' is not in the inventory") from None
 
-    def _kubectl(self, arguments: list[str]) -> list[str]:
-        return ["kubectl", "--kubeconfig", self.kubeconfig, *arguments]
+        argv = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
+        if self.jump_host:
+            argv += ["-o", f"ProxyJump={self.jump_host}"]
+        argv += [f"{user}@{address}", command]
+
+        return run_command(argv, timeout_seconds)

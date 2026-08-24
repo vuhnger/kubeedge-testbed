@@ -34,9 +34,18 @@ spec:
                 sleep 5
               done
               echo "resolved ${TARGET}"
-              mgen instance smoke \
+
+              timeout 20 mgen instance smoke \
                    event "ON 1 TCP DST ${TARGET}/5002 PERIODIC [10 512]" \
-                   event "3.0 OFF 1" output /dev/stdout flush stop 6
+                   event "3.0 OFF 1" output /dev/stdout flush > /tmp/smoke.log 2>&1 || true
+
+              cat /tmp/smoke.log
+
+              grep -q "CONNECT flow>1" /tmp/smoke.log || {
+                echo "the receiver service resolved but the connection was never established"
+                exit 1
+              }
+              echo "connected to ${TARGET} through EdgeMesh"
           resources:
             requests:
               cpu: 20m
