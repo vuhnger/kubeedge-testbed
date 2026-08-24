@@ -53,7 +53,10 @@ def main(argv: list[str] | None = None) -> int:
         print(error, file=sys.stderr)
         return 1
 
-    print(record_as_json(asdict(record)), end="")
+    manifest = log_directory / "run.json"
+    manifest.write_text(record_as_json(asdict(record) | {"run_id": run_id, "plan": plan.name}))
+
+    print(f"wrote {manifest}")
     return 0
 
 

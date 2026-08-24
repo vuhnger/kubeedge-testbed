@@ -216,28 +216,91 @@ def test_the_impairment_schedules_its_own_restore_on_the_node(monkeypatch) -> No
     assert "tc qdisc del dev eth0 root" in issued[0]
 
 
-def test_the_environment_is_wired_from_the_generated_inventory() -> None:
+def write_inventory(directory: Path) -> Path:
+    inventory = directory / "infra/ansible/inventory"
+    inventory.mkdir(parents=True)
+
+    (inventory / "unit.static.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "all": {
+                    "children": {
+                        "cloud": {
+                            "hosts": {
+                                "unit-cloud-1": {
+                                    "ansible_user": "debian",
+                                    "testbed_role": "cloud",
+                                    "testbed_labels": {},
+                                }
+                            }
+                        },
+                        "edge": {
+                            "hosts": {
+                                "unit-edge-1": {
+                                    "ansible_user": "root",
+                                    "testbed_role": "edge",
+                                    "testbed_data_interface": "eth0",
+                                    "testbed_labels": {"testbed.thesis.uio.no/traffic-role": "sender"},
+                                },
+                                "unit-edge-2": {
+                                    "ansible_user": "root",
+                                    "testbed_role": "edge",
+                                    "testbed_data_interface": "eth0",
+                                    "testbed_labels": {"testbed.thesis.uio.no/traffic-role": "receiver"},
+                                },
+                            }
+                        },
+                    }
+                }
+            }
+        )
+    )
+    (inventory / "unit.addresses.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "all": {
+                    "hosts": {
+                        "unit-cloud-1": {"ansible_host": "10.0.0.1"},
+                        "unit-edge-1": {"ansible_host": "10.0.0.2"},
+                        "unit-edge-2": {"ansible_host": "10.0.0.3"},
+                    }
+                }
+            }
+        )
+    )
+    return directory
+
+
+def test_the_environment_is_wired_from_the_generated_inventory(tmp_path: Path) -> None:
     from orchestrator.wiring import load_environment
 
-    environment = load_environment(REPOSITORY_ROOT, "staging")
+    environment = load_environment(write_inventory(tmp_path), "unit")
 
-    assert environment.cloud_node == "staging-cloud-1"
-    assert environment.data_interface_of("staging-edge-1") == "eth0"
-    assert environment.node_with_traffic_role("sender") == "staging-edge-1"
-    assert environment.node_with_traffic_role("receiver") == "staging-edge-2"
-    assert environment.jump_host.startswith("debian@")
+    assert environment.cloud_node == "unit-cloud-1"
+    assert environment.data_interface_of("unit-edge-1") == "eth0"
+    assert environment.node_with_traffic_role("sender") == "unit-edge-1"
+    assert environment.node_with_traffic_role("receiver") == "unit-edge-2"
+    assert environment.jump_host == "debian@10.0.0.1"
 
 
-def test_the_traffic_driver_reaches_the_edge_nodes_through_the_cloud_node() -> None:
+def test_the_traffic_driver_reaches_the_edge_nodes_through_the_cloud_node(tmp_path: Path) -> None:
     from orchestrator.wiring import load_environment
 
-    environment = load_environment(REPOSITORY_ROOT, "staging")
-    traffic = environment.traffic_driver("unit")
+    environment = load_environment(write_inventory(tmp_path), "unit")
+    traffic = environment.traffic_driver("unit-run")
     netem = environment.netem_driver()
 
     assert traffic.jump_host == environment.jump_host
     assert netem.jump_host == environment.jump_host
-    assert traffic.sender_node != traffic.receiver_node
+    assert traffic.sender_node == "unit-edge-1"
+    assert traffic.receiver_node == "unit-edge-2"
+
+
+def test_an_environment_without_an_address_file_says_what_to_run(tmp_path: Path) -> None:
+    from orchestrator.wiring import WiringError, load_environment
+
+    with pytest.raises(WiringError, match="testbed generate"):
+        load_environment(tmp_path, "unit")
 
 
 def test_a_missing_traffic_role_names_the_environment() -> None:
