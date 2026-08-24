@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from typing import Callable, Sequence
+from datetime import UTC, datetime
 
 from .plan import ExperimentPlan, PartitionCycle
 from .ports import ImpairmentDriver, Sleeper, TrafficDriver
@@ -97,4 +97,4 @@ class ExperimentRunner:
 
 
 def utc_now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)

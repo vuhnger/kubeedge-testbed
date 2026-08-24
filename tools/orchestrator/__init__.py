@@ -1,6 +1,6 @@
 from .plan import ExperimentPlan, Impairment, PartitionCycle, PlanError, TrafficProfile, load_plan
-from .runner import ExperimentRecord, ExperimentRunner
 from .ports import ImpairmentDriver, Sleeper, TrafficDriver
+from .runner import ExperimentRecord, ExperimentRunner
 
 __all__ = [
     "ExperimentPlan",
