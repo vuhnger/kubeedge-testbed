@@ -214,3 +214,43 @@ def test_the_impairment_schedules_its_own_restore_on_the_node(monkeypatch) -> No
     assert "tc qdisc replace dev eth0 root netem delay 100ms 10ms" in issued[0]
     assert "sleep 45" in issued[0]
     assert "tc qdisc del dev eth0 root" in issued[0]
+
+
+def test_the_environment_is_wired_from_the_generated_inventory() -> None:
+    from orchestrator.wiring import load_environment
+
+    environment = load_environment(REPOSITORY_ROOT, "staging")
+
+    assert environment.cloud_node == "staging-cloud-1"
+    assert environment.data_interface_of("staging-edge-1") == "eth0"
+    assert environment.node_with_traffic_role("sender") == "staging-edge-1"
+    assert environment.node_with_traffic_role("receiver") == "staging-edge-2"
+    assert environment.jump_host.startswith("debian@")
+
+
+def test_the_traffic_driver_reaches_the_edge_nodes_through_the_cloud_node() -> None:
+    from orchestrator.wiring import load_environment
+
+    environment = load_environment(REPOSITORY_ROOT, "staging")
+    traffic = environment.traffic_driver("unit")
+    netem = environment.netem_driver()
+
+    assert traffic.jump_host == environment.jump_host
+    assert netem.jump_host == environment.jump_host
+    assert traffic.sender_node != traffic.receiver_node
+
+
+def test_a_missing_traffic_role_names_the_environment() -> None:
+    from orchestrator.wiring import Environment, WiringError
+
+    environment = Environment(
+        name="unit",
+        ssh_user_by_node={"unit-cloud-1": "debian"},
+        address_by_node={"unit-cloud-1": "10.0.0.1"},
+        data_interface_by_node={},
+        node_by_traffic_role={"sender": "unit-edge-1"},
+        cloud_node="unit-cloud-1",
+    )
+
+    with pytest.raises(WiringError, match="unit topology declares no node"):
+        environment.node_with_traffic_role("receiver")

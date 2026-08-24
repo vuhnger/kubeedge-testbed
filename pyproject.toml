@@ -15,6 +15,7 @@ orchestrator = [
 
 [project.scripts]
 testbed = "testbed.__main__:main"
+orchestrator = "orchestrator.__main__:main"
 
 [build-system]
 requires = ["hatchling==1.25.0"]

@@ -2,10 +2,51 @@
 set -eu
 
 : "${MGEN_TARGET_SERVICE:?MGEN_TARGET_SERVICE must be set}"
+: "${MGEN_SPOOL_DIRECTORY:=/var/lib/testbed/mgen}"
+: "${MGEN_INSTANCE:=sender}"
+: "${MGEN_POLL_SECONDS:=2}"
 
-echo "mgen sender ready, target ${MGEN_TARGET_SERVICE}, waiting for the orchestrator to exec a run"
+REQUEST_FILE="${MGEN_SPOOL_DIRECTORY}/request"
+
+mkdir -p "${MGEN_SPOOL_DIRECTORY}"
+
+echo "mgen ${MGEN_INSTANCE} ready, target ${MGEN_TARGET_SERVICE}, watching ${REQUEST_FILE}"
+
+run_requested_experiment() {
+  run_id="$(sed -n '1p' "${REQUEST_FILE}")"
+  script_name="$(sed -n '2p' "${REQUEST_FILE}")"
+  duration_seconds="$(sed -n '3p' "${REQUEST_FILE}")"
+  rm -f "${REQUEST_FILE}"
+
+  if [ -z "${run_id}" ] || [ -z "${script_name}" ] || [ -z "${duration_seconds}" ]; then
+    echo "ignoring a request without a run id, a script and a duration" >&2
+    return
+  fi
+
+  script_path="/etc/mgen/${script_name}"
+  if [ ! -r "${script_path}" ]; then
+    echo "requested script ${script_name} is not mounted" >&2
+    printf 'missing script %s\n' "${script_name}" > "${MGEN_SPOOL_DIRECTORY}/${run_id}.error"
+    return
+  fi
+
+  log_file="${MGEN_SPOOL_DIRECTORY}/${run_id}.log"
+  echo "starting run ${run_id} from ${script_name} for ${duration_seconds}s"
+
+  MGEN_TARGET="${MGEN_TARGET_SERVICE}" mgen \
+    instance "${MGEN_INSTANCE}" \
+    input "${script_path}" \
+    output "${log_file}" \
+    flush txlog \
+    stop "${duration_seconds}" || echo "run ${run_id} exited non zero" >&2
+
+  printf '%s\n' "${run_id}" > "${MGEN_SPOOL_DIRECTORY}/completed"
+  echo "finished run ${run_id}, log at ${log_file}"
+}
 
 while true; do
-  sleep 3600 &
-  wait $!
+  if [ -r "${REQUEST_FILE}" ]; then
+    run_requested_experiment
+  fi
+  sleep "${MGEN_POLL_SECONDS}"
 done

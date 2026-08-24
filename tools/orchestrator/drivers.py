@@ -188,3 +188,58 @@ class KubectlMgenDriver:
 
     def _kubectl(self, arguments: list[str]) -> list[str]:
         return ["kubectl", "--kubeconfig", self.kubeconfig, *arguments]
+
+
+@dataclass(frozen=True)
+class SpooledMgenDriver:
+    ssh_user_by_node: dict[str, str]
+    address_by_node: dict[str, str]
+    sender_node: str
+    receiver_node: str
+    spool_directory: str = "/var/lib/testbed/mgen"
+    jump_host: str | None = None
+    run_id: str = "run"
+
+    def start(self, script_name: str, duration_seconds: int) -> None:
+        request = f"{self.run_id}\n{script_name}\n{duration_seconds}\n"
+        self._remote(
+            self.sender_node,
+            f"cat > {self._path('request')} <<'REQUEST'\n{request}REQUEST",
+        )
+
+    def stop(self) -> None:
+        self._remote(self.sender_node, "pkill -x mgen 2>/dev/null || true")
+
+    def collect_logs(self, destination_directory: str) -> list[str]:
+        destination = Path(destination_directory)
+        destination.mkdir(parents=True, exist_ok=True)
+
+        collected: list[str] = []
+        for node, filename in (
+            (self.sender_node, f"{self.run_id}.log"),
+            (self.receiver_node, "receiver.log"),
+        ):
+            local = destination / f"{node}-{filename}"
+            local.write_text(self._read_remote_file(node, self._path(filename)))
+            collected.append(str(local))
+        return collected
+
+    def _path(self, name: str) -> str:
+        return f"{self.spool_directory}/{name}"
+
+    def _read_remote_file(self, node_name: str, path: str) -> str:
+        return self._remote(node_name, f"cat {shlex.quote(path)}", LOG_COPY_TIMEOUT_SECONDS)
+
+    def _remote(self, node_name: str, command: str, timeout_seconds: int = COMMAND_TIMEOUT_SECONDS) -> str:
+        try:
+            user = self.ssh_user_by_node[node_name]
+            address = self.address_by_node[node_name]
+        except KeyError:
+            raise CommandFailed(f"node '{node_name}' is not in the inventory") from None
+
+        argv = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
+        if self.jump_host:
+            argv += ["-o", f"ProxyJump={self.jump_host}"]
+        argv += [f"{user}@{address}", command]
+
+        return run_command(argv, timeout_seconds)
