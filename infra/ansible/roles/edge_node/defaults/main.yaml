@@ -1,1 +1,2 @@
 edge_container_runtime_endpoint: unix:///run/containerd/containerd.sock
+edgemesh_dns_address: 169.254.96.16
