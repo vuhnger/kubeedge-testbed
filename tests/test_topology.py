@@ -184,3 +184,19 @@ def test_workloads_that_schedule_on_edge_nodes_are_labelled_for_edge_dns(path: P
                 "carries no 'testbed.thesis.uio.no/schedules-on: edge' label, so the edge-dns "
                 "component will not give it a resolver that answers without the control plane"
             )
+
+
+def test_the_metrics_collector_runs_as_the_user_that_owns_its_spool() -> None:
+    daemonset_path = REPOSITORY_ROOT / "workloads/base/edge-metrics-collector/daemonset.yaml"
+    defaults_path = REPOSITORY_ROOT / "infra/ansible/roles/edge_node/defaults/main.yaml"
+
+    daemonset = yaml.safe_load(daemonset_path.read_text())
+    container = daemonset["spec"]["template"]["spec"]["containers"][0]
+    declared_user = container["securityContext"]["runAsUser"]
+
+    expected_owner = yaml.safe_load(defaults_path.read_text())["edge_spool_owner_uid"]
+
+    assert declared_user == expected_owner, (
+        f"the collector runs as {declared_user} but the role gives its spool directory to "
+        f"{expected_owner}, so it cannot write the samples it collects"
+    )
