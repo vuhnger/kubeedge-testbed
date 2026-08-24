@@ -318,3 +318,22 @@ def test_a_missing_traffic_role_names_the_environment() -> None:
 
     with pytest.raises(WiringError, match="unit topology declares no node"):
         environment.node_with_traffic_role("receiver")
+
+
+def test_reachability_is_never_answered_by_a_multiplexed_connection(monkeypatch) -> None:
+    from orchestrator import drivers
+
+    issued: list[list[str]] = []
+    monkeypatch.setattr(drivers, "run_command", lambda argv, timeout_seconds: issued.append(argv) or "")
+    driver = drivers.SshNetemDriver(
+        ssh_user_by_node={"edge": "root"},
+        address_by_node={"edge": "10.0.0.2"},
+    )
+
+    driver.clear("edge", "eth0")
+
+    assert "ControlMaster=no" in issued[0], (
+        "an open multiplexed connection answers even while the node is partitioned, "
+        "so the probe would report a node reachable that is not"
+    )
+    assert "ControlPath=none" in issued[0]
