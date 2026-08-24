@@ -35,6 +35,26 @@
   register: cni_link
   changed_when: "'linked' in cni_link.stdout"
 
+- name: Give the node a non loopback resolver so EdgeDNS can build its corefile
+  ansible.builtin.raw: |
+    upstream=$(sed -n 's/^nameserver \(.*\)$/\1/p' /tmp/resolv.conf.d/resolv.conf.auto 2>/dev/null | grep -vE '^(127\.|::1)' | head -2)
+    if [ -z "${upstream}" ]; then
+      echo "no upstream resolver on this node" >&2
+      exit 1
+    fi
+    current=$(sed -n 's/^nameserver \(.*\)$/\1/p' /etc/resolv.conf | grep -vE '^(127\.|::1)' | head -2)
+    if [ "${current}" = "${upstream}" ]; then
+      echo unchanged
+      exit 0
+    fi
+    rm -f /etc/resolv.conf
+    for server in ${upstream}; do
+      echo "nameserver ${server}" >> /etc/resolv.conf
+    done
+    echo changed
+  register: node_resolver
+  changed_when: "'changed' in node_resolver.stdout"
+
 - name: Write the edgecore configuration
   ansible.builtin.raw: |
     mkdir -p /etc/kubeedge/config
