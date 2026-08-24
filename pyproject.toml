@@ -27,11 +27,14 @@ packages = ["tools/testbed", "tools/orchestrator"]
 line-length = 110
 target-version = "py312"
 
+[tool.ruff.lint.per-file-ignores]
+"tools/orchestrator/runner.py" = ["BLE001"]
+
 [dependency-groups]
 dev = [
-    "pytest==8.3.4",
-    "ruff==0.8.6",
-    "ansible-core==2.18.1",
+    "pytest==9.1.1",
+    "ruff==0.16.4",
+    "ansible-core==2.21.3",
 ]
 
 [tool.pytest.ini_options]

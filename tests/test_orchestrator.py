@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 import yaml
-
 from orchestrator import ExperimentRunner, PlanError, load_plan
 from orchestrator.plan import Impairment
 
@@ -59,7 +58,7 @@ class RecordingTrafficDriver:
 
 class FrozenClock:
     def __init__(self) -> None:
-        self._now = datetime(2026, 8, 24, 12, 0, tzinfo=timezone.utc)
+        self._now = datetime(2026, 8, 24, 12, 0, tzinfo=UTC)
 
     def advance(self, seconds: float) -> None:
         self._now += timedelta(seconds=seconds)
