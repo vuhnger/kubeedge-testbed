@@ -29,11 +29,9 @@ spec:
           args:
             - instance
             - receiver
-            - event
-            - LISTEN UDP 5001
-            - event
-            - LISTEN TCP 5002
-            - output
+            - input
+            - /etc/mgen/receiver.mgn
+            - log
             - /srv/testbed/mgen/receiver.log
             - flush
           ports:
@@ -53,11 +51,16 @@ spec:
           volumeMounts:
             - name: spool
               mountPath: /srv/testbed/mgen
+            - name: scripts
+              mountPath: /etc/mgen
       volumes:
         - name: spool
           hostPath:
             path: /srv/testbed/mgen
             type: DirectoryOrCreate
+        - name: scripts
+          configMap:
+            name: mgen-scripts
 ---
 apiVersion: v1
 kind: Service
