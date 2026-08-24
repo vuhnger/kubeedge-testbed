@@ -81,13 +81,14 @@ jobs:
         run: |
           set -euo pipefail
           SHORT_TAG="sha-$(echo "${GITHUB_SHA}" | cut -c1-7)"
-          sed -i -E "s/^(    newTag: ).*/\1\"${SHORT_TAG}\"/" workloads/overlays/staging/kustomization.yaml
+          find workloads/overlays/staging -name kustomization.yaml -print0 \
+            | xargs -0 sed -i -E "s/^(    newTag: ).*/\1\"${SHORT_TAG}\"/"
           if git diff --quiet; then
             echo "staging overlay already points at ${SHORT_TAG}"
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add workloads/overlays/staging/kustomization.yaml
+          git add workloads/overlays/staging
           git commit -m "chore(staging): deploy ${SHORT_TAG}"
           git push

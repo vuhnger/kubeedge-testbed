@@ -10,6 +10,6 @@ resources:
 
 images:
   - name: ghcr.io/vuhnger/mgen
-    newTag: "main"
+    newTag: "0.1.0"
   - name: ghcr.io/vuhnger/edge-metrics-collector
-    newTag: "main"
+    newTag: "0.1.0"

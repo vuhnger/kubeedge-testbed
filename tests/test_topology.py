@@ -8,6 +8,7 @@ from testbed import TopologyError, load_topology, load_versions, render_all
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 TOPOLOGY_FILES = sorted((REPOSITORY_ROOT / "topology").glob("*.yaml"))
+MOVING_IMAGE_TAGS = ("main", "latest", "")
 
 MINIMAL_TOPOLOGY = {
     "environment": "unit",
@@ -213,3 +214,18 @@ def test_the_spool_lives_outside_the_tmpfs_that_openwrt_mounts_on_var() -> None:
         "OpenWrt symlinks /var to /tmp, which is tmpfs, so a spool under /var is lost on every "
         "reboot and its ownership resets, which is exactly when the samples matter most"
     )
+
+
+@pytest.mark.parametrize(
+    "path",
+    sorted((REPOSITORY_ROOT / "workloads/overlays").rglob("kustomization.yaml")),
+    ids=lambda path: str(path.relative_to(REPOSITORY_ROOT)),
+)
+def test_every_overlay_pins_images_to_a_commit(path: Path) -> None:
+    document = yaml.safe_load(path.read_text()) or {}
+    for image in document.get("images") or []:
+        tag = image.get("newTag", "")
+        assert tag not in MOVING_IMAGE_TAGS, (
+            f"{path.name} points {image['name']} at '{tag}', which moves, so a run cannot be "
+            "reproduced and the promotion gate would not test what staging ran"
+        )
