@@ -11,3 +11,9 @@
   gather_facts: false
   roles:
     - edge_node
+
+- name: Label every node from the topology
+  hosts: all
+  gather_facts: false
+  roles:
+    - node_labels

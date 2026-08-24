@@ -1,4 +1,4 @@
-.PHONY: generate check test lint fmt manifests openwrt-vm openwrt-router
+.PHONY: generate check test lint fmt manifests openwrt-vm openwrt-router provision
 
 generate:
 	uv run testbed generate
@@ -32,3 +32,12 @@ openwrt-vm:
 
 openwrt-router:
 	images/openwrt/build.sh --variant router
+
+provision:
+	@test -n "$(ENV)" || (echo "usage: make provision ENV=staging" >&2; exit 1)
+	cd infra/ansible && ANSIBLE_CONFIG=ansible.cfg GITHUB_TOKEN=$$(gh auth token) \
+		uv run ansible-playbook site.yaml \
+		-i inventory/$(ENV).static.yaml \
+		-i inventory/$(ENV).addresses.yaml \
+		-e flux_github_owner=vuhnger \
+		-e flux_github_repository=kubeedge-testbed
