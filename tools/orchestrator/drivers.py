@@ -55,6 +55,7 @@ class SshNetemDriver:
     address_by_node: dict[str, str]
     jump_host: str | None = None
     reachability_timeout_seconds: int = 300
+    settle_seconds: int = 3
 
     def apply(
         self,
@@ -63,13 +64,7 @@ class SshNetemDriver:
         impairment: Impairment,
         restore_after_seconds: int,
     ) -> None:
-        command = self._impair_then_restore(interface, impairment, restore_after_seconds)
-        try:
-            self._remote(node_name, command)
-        except CommandFailed:
-            if not impairment.is_full_partition:
-                raise
-            logger.info("lost management to %s while impairing it, which is the point", node_name)
+        self._remote(node_name, self._schedule_on_the_node(interface, impairment, restore_after_seconds))
 
         if impairment.is_full_partition:
             self._require_unreachable(node_name)
@@ -86,6 +81,7 @@ class SshNetemDriver:
                 time.sleep(5)
 
     def _require_unreachable(self, node_name: str) -> None:
+        time.sleep(self.settle_seconds)
         try:
             self._remote(node_name, "true")
         except CommandFailed:
@@ -95,17 +91,16 @@ class SshNetemDriver:
             "so the impairment did not take effect and the measurement would be meaningless"
         )
 
-    def _impair_then_restore(self, interface: str, impairment: Impairment, restore_after_seconds: int) -> str:
-        impair = self._replace_qdisc_command(interface, impairment)
-        scheduled = shlex.quote(self._restore_at_a_deadline(interface, restore_after_seconds))
-        return f"{impair} && (setsid nohup sh -c {scheduled} >/dev/null 2>&1 &) && echo impaired"
-
-    def _restore_at_a_deadline(self, interface: str, restore_after_seconds: int) -> str:
-        return (
+    def _schedule_on_the_node(
+        self, interface: str, impairment: Impairment, restore_after_seconds: int
+    ) -> str:
+        cycle = shlex.quote(
+            f"{self._replace_qdisc_command(interface, impairment)}; "
             f"remaining={restore_after_seconds}; "
             'while [ "$remaining" -gt 0 ]; do sleep 1; remaining=$((remaining - 1)); done; '
             f"{self._clear_command(interface)}"
         )
+        return f"(setsid nohup sh -c {cycle} >/dev/null 2>&1 </dev/null &); echo scheduled"
 
     def _clear_command(self, interface: str) -> str:
         return f"tc qdisc del dev {interface} root 2>/dev/null || true"
