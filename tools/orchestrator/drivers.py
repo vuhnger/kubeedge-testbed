@@ -65,6 +65,7 @@ class SshNetemDriver:
         impairment: Impairment,
         restore_after_seconds: int,
     ) -> None:
+        self._require_no_impairment_in_flight(node_name, interface)
         self._remote(node_name, self._schedule_on_the_node(interface, impairment, restore_after_seconds))
 
         if impairment.is_full_partition:
@@ -80,6 +81,23 @@ class SshNetemDriver:
                 if time.monotonic() >= deadline:
                     raise
                 time.sleep(5)
+
+    def _require_no_impairment_in_flight(self, node_name: str, interface: str) -> None:
+        deadline = time.monotonic() + self.reachability_timeout_seconds
+        while self._qdisc_kind(node_name, interface) == "netem":
+            if time.monotonic() >= deadline:
+                raise CommandFailed(
+                    f"{node_name} is still impaired from an earlier cycle, so this one would "
+                    "have measured the tail of the previous partition"
+                )
+            time.sleep(5)
+
+    def _qdisc_kind(self, node_name: str, interface: str) -> str:
+        command = f"tc qdisc show dev {interface} | head -1 | cut -d' ' -f2"
+        try:
+            return self._read(node_name, command, self.probe_timeout_seconds)
+        except CommandFailed:
+            return "unreachable"
 
     def _require_unreachable(self, node_name: str) -> None:
         time.sleep(self.settle_seconds)
@@ -117,6 +135,9 @@ class SshNetemDriver:
         return " ".join(parts)
 
     def _remote(self, node_name: str, command: str, timeout_seconds: int = COMMAND_TIMEOUT_SECONDS) -> None:
+        self._read(node_name, command, timeout_seconds)
+
+    def _read(self, node_name: str, command: str, timeout_seconds: int = COMMAND_TIMEOUT_SECONDS) -> str:
         try:
             user = self.ssh_user_by_node[node_name]
             address = self.address_by_node[node_name]
@@ -128,7 +149,7 @@ class SshNetemDriver:
             argv += ["-o", f"ProxyJump={self.jump_host}"]
         argv += [f"{user}@{address}", command]
 
-        run_command(argv, timeout_seconds)
+        return run_command(argv, timeout_seconds).strip()
 
 
 @dataclass(frozen=True)

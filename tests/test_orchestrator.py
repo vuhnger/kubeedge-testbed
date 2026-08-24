@@ -181,7 +181,7 @@ def test_the_whole_cycle_is_scheduled_on_the_node(monkeypatch) -> None:
 
     driver.apply("edge", "eth0", Impairment(delay_ms=0, jitter_ms=0, loss_percent=50.0), 30)
 
-    scheduled = issued[0]
+    scheduled = next(command for command in issued if command.startswith("(setsid nohup"))
     assert scheduled.startswith("(setsid nohup sh -c"), (
         "the impairment must be detached before the link degrades, or the ssh call cannot "
         "return until the impairment it applied has ended"
@@ -238,10 +238,11 @@ def test_the_impairment_schedules_its_own_restore_on_the_node(monkeypatch) -> No
 
     driver.apply("edge", "eth0", Impairment(delay_ms=100, jitter_ms=10, loss_percent=0.0), 45)
 
-    assert "tc qdisc replace dev eth0 root netem delay 100ms 10ms" in issued[0]
-    assert "remaining=45" in issued[0]
-    assert "tc qdisc del dev eth0 root" in issued[0]
-    assert "$(date" not in issued[0]
+    scheduled = next(command for command in issued if command.startswith("(setsid nohup"))
+    assert "tc qdisc replace dev eth0 root netem delay 100ms 10ms" in scheduled
+    assert "remaining=45" in scheduled
+    assert "tc qdisc del dev eth0 root" in scheduled
+    assert "$(date" not in scheduled
 
 
 def write_inventory(directory: Path) -> Path:
@@ -390,3 +391,18 @@ def test_the_reachability_probe_has_its_own_short_deadline(monkeypatch) -> None:
         "ConnectTimeout only bounds the first hop, so a probe through a jump host hangs for the "
         "whole partition and then succeeds, reporting a node reachable that was cut off"
     )
+
+
+def test_a_cycle_refuses_to_start_on_a_node_that_is_still_impaired(monkeypatch) -> None:
+    from orchestrator import drivers
+
+    monkeypatch.setattr(drivers, "run_command", lambda argv, timeout_seconds: "netem\n")
+    driver = drivers.SshNetemDriver(
+        ssh_user_by_node={"edge": "root"},
+        address_by_node={"edge": "10.0.0.2"},
+        reachability_timeout_seconds=0,
+        settle_seconds=0,
+    )
+
+    with pytest.raises(drivers.CommandFailed, match="still impaired from an earlier cycle"):
+        driver.apply("edge", "eth0", Impairment(delay_ms=0, jitter_ms=0, loss_percent=100.0), 20)
