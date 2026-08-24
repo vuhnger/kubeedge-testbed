@@ -33,12 +33,11 @@ run_requested_experiment() {
   log_file="${MGEN_SPOOL_DIRECTORY}/${run_id}.log"
   echo "starting run ${run_id} from ${script_name} for ${duration_seconds}s"
 
-  MGEN_TARGET="${MGEN_TARGET_SERVICE}" mgen \
+  MGEN_TARGET="${MGEN_TARGET_SERVICE}" timeout "${duration_seconds}" mgen \
     instance "${MGEN_INSTANCE}" \
     input "${script_path}" \
     output "${log_file}" \
-    flush txlog \
-    stop "${duration_seconds}" || echo "run ${run_id} exited non zero" >&2
+    flush txlog || echo "run ${run_id} ended after ${duration_seconds}s" >&2
 
   printf '%s\n' "${run_id}" > "${MGEN_SPOOL_DIRECTORY}/completed"
   echo "finished run ${run_id}, log at ${log_file}"
