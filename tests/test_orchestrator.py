@@ -1,0 +1,143 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+import yaml
+
+from orchestrator import ExperimentRunner, PlanError, load_plan
+from orchestrator.plan import Impairment
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+EXPERIMENT_FILES = sorted((REPOSITORY_ROOT / "experiments").glob("*.yaml"))
+
+MINIMAL_PLAN = {
+    "name": "unit",
+    "environment": "staging",
+    "repetitions": 2,
+    "traffic": {"script": "constant-udp.mgn", "protocol": "UDP", "duration_seconds": 60},
+    "cycles": [
+        {
+            "target_node": "staging-edge-2",
+            "hold_seconds": 5,
+            "recover_seconds": 5,
+            "impairment": {"loss_percent": 100},
+        }
+    ],
+}
+
+
+class RecordingImpairmentDriver:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str, str]] = []
+
+    def apply(self, node_name: str, interface: str, impairment: Impairment) -> None:
+        self.calls.append(("apply", node_name, interface))
+
+    def clear(self, node_name: str, interface: str) -> None:
+        self.calls.append(("clear", node_name, interface))
+
+
+class RecordingTrafficDriver:
+    def __init__(self, fail_on_start: bool = False) -> None:
+        self.calls: list[str] = []
+        self._fail_on_start = fail_on_start
+
+    def start(self, script_name: str, duration_seconds: int) -> None:
+        self.calls.append("start")
+        if self._fail_on_start:
+            raise RuntimeError("mgen sender pod is not running")
+
+    def stop(self) -> None:
+        self.calls.append("stop")
+
+    def collect_logs(self, destination_directory: str) -> list[str]:
+        self.calls.append("collect_logs")
+        return [f"{destination_directory}/sender.log"]
+
+
+class FrozenClock:
+    def __init__(self) -> None:
+        self._now = datetime(2026, 8, 24, 12, 0, tzinfo=timezone.utc)
+
+    def advance(self, seconds: float) -> None:
+        self._now += timedelta(seconds=seconds)
+
+    def __call__(self) -> datetime:
+        return self._now
+
+
+def write_plan(directory: Path, document: dict) -> Path:
+    path = directory / "unit.yaml"
+    path.write_text(yaml.safe_dump(document))
+    return path
+
+
+def build_runner(impairment_driver, traffic_driver, clock: FrozenClock) -> ExperimentRunner:
+    return ExperimentRunner(
+        impairment_driver=impairment_driver,
+        traffic_driver=traffic_driver,
+        data_interface_of=lambda node_name: "eth0",
+        sleep=clock.advance,
+        now=clock,
+    )
+
+
+@pytest.mark.parametrize("path", EXPERIMENT_FILES, ids=lambda path: path.stem)
+def test_every_committed_experiment_plan_loads(path: Path) -> None:
+    plan = load_plan(path)
+    assert plan.cycles
+
+
+def test_runner_impairs_and_restores_once_per_repetition(tmp_path: Path) -> None:
+    impairment_driver = RecordingImpairmentDriver()
+    traffic_driver = RecordingTrafficDriver()
+    clock = FrozenClock()
+
+    plan = load_plan(write_plan(tmp_path, MINIMAL_PLAN))
+    record = build_runner(impairment_driver, traffic_driver, clock).run(plan, str(tmp_path / "logs"))
+
+    applied = [call for call in impairment_driver.calls if call[0] == "apply"]
+    assert len(applied) == plan.repetitions
+    assert len(record.cycles) == plan.repetitions
+    assert traffic_driver.calls == ["start", "stop", "collect_logs"]
+
+
+def test_runner_restores_the_node_when_a_cycle_raises(tmp_path: Path) -> None:
+    class FailingImpairmentDriver(RecordingImpairmentDriver):
+        def apply(self, node_name: str, interface: str, impairment: Impairment) -> None:
+            super().apply(node_name, interface, impairment)
+            raise RuntimeError("ssh unreachable")
+
+    impairment_driver = FailingImpairmentDriver()
+    traffic_driver = RecordingTrafficDriver()
+    plan = load_plan(write_plan(tmp_path, MINIMAL_PLAN))
+
+    with pytest.raises(RuntimeError, match="ssh unreachable"):
+        build_runner(impairment_driver, traffic_driver, FrozenClock()).run(plan, str(tmp_path))
+
+    assert "stop" in traffic_driver.calls
+
+
+def test_a_plan_without_cycles_is_rejected(tmp_path: Path) -> None:
+    document = {**MINIMAL_PLAN, "cycles": []}
+    with pytest.raises(PlanError, match="at least one entry under 'cycles'"):
+        load_plan(write_plan(tmp_path, document))
+
+
+def test_an_unsupported_protocol_is_rejected(tmp_path: Path) -> None:
+    document = {**MINIMAL_PLAN, "traffic": {**MINIMAL_PLAN["traffic"], "protocol": "SCTP"}}
+    with pytest.raises(PlanError, match="protocol 'SCTP'"):
+        load_plan(write_plan(tmp_path, document))
+
+
+def test_loss_above_one_hundred_percent_is_rejected(tmp_path: Path) -> None:
+    cycle = {**MINIMAL_PLAN["cycles"][0], "impairment": {"loss_percent": 120}}
+    with pytest.raises(PlanError, match="between 0 and 100"):
+        load_plan(write_plan(tmp_path, {**MINIMAL_PLAN, "cycles": [cycle]}))
+
+
+def test_total_seconds_covers_every_repetition(tmp_path: Path) -> None:
+    plan = load_plan(write_plan(tmp_path, MINIMAL_PLAN))
+    assert plan.total_seconds == 2 * (5 + 5)

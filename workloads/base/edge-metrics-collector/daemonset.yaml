@@ -1,0 +1,67 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: edge-metrics-collector
+  namespace: testbed-system
+  labels:
+    app.kubernetes.io/name: edge-metrics-collector
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: edge-metrics-collector
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: edge-metrics-collector
+    spec:
+      nodeSelector:
+        testbed.thesis.uio.no/role: edge
+      tolerations:
+        - key: node-role.kubernetes.io/edge
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: collector
+          image: ghcr.io/vuhnger/edge-metrics-collector
+          args:
+            - -sample-interval=5s
+            - -proc-root=/host/proc
+            - -spool-path=/var/lib/testbed/metrics.ndjson
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: TESTBED_ENVIRONMENT
+              valueFrom:
+                configMapKeyRef:
+                  name: testbed-topology
+                  key: environment
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: host-proc
+              mountPath: /host/proc
+              readOnly: true
+            - name: spool
+              mountPath: /var/lib/testbed
+      volumes:
+        - name: host-proc
+          hostPath:
+            path: /proc
+            type: Directory
+        - name: spool
+          hostPath:
+            path: /var/lib/testbed
+            type: DirectoryOrCreate

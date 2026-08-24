@@ -1,0 +1,76 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mgen-receiver
+  namespace: testbed-system
+  labels:
+    app.kubernetes.io/name: mgen-receiver
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mgen-receiver
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mgen-receiver
+    spec:
+      hostNetwork: false
+      nodeSelector:
+        testbed.thesis.uio.no/traffic-role: receiver
+      tolerations:
+        - key: node-role.kubernetes.io/edge
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: mgen
+          image: ghcr.io/vuhnger/mgen
+          args:
+            - -instance
+            - receiver
+            - -event
+            - LISTEN UDP 5001
+            - -event
+            - LISTEN TCP 5002
+            - -log
+            - /var/log/mgen/receiver.log
+            - -flush
+          ports:
+            - name: mgen-udp
+              containerPort: 5001
+              protocol: UDP
+            - name: mgen-tcp
+              containerPort: 5002
+              protocol: TCP
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              cpu: 300m
+              memory: 128Mi
+          volumeMounts:
+            - name: logs
+              mountPath: /var/log/mgen
+      volumes:
+        - name: logs
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mgen-receiver
+  namespace: testbed-system
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: mgen-receiver
+  ports:
+    - name: mgen-udp
+      port: 5001
+      targetPort: mgen-udp
+      protocol: UDP
+    - name: mgen-tcp
+      port: 5002
+      targetPort: mgen-tcp
+      protocol: TCP

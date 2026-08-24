@@ -1,0 +1,35 @@
+#!/bin/sh
+
+uci -q batch <<UCI
+delete network.lan
+delete network.wan
+delete network.wan6
+set network.wan=interface
+set network.wan.device='eth0'
+set network.wan.proto='dhcp'
+set network.wan6=interface
+set network.wan6.device='eth0'
+set network.wan6.proto='dhcpv6'
+commit network
+UCI
+
+uci -q batch <<UCI
+add firewall rule
+set firewall.@rule[-1].name='Allow-SSH-Management'
+set firewall.@rule[-1].src='wan'
+set firewall.@rule[-1].proto='tcp'
+set firewall.@rule[-1].dest_port='22'
+set firewall.@rule[-1].target='ACCEPT'
+commit firewall
+UCI
+
+uci -q batch <<UCI
+set dropbear.@dropbear[0].PasswordAuth='off'
+set dropbear.@dropbear[0].RootPasswordAuth='off'
+commit dropbear
+UCI
+
+/etc/init.d/containerd enable
+/etc/init.d/chronyd enable
+
+exit 0
