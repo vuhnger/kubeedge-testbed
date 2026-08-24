@@ -1,20 +1,30 @@
-- name: Read the join token from CloudCore
-  ansible.builtin.command:
-    cmd: keadm gettoken
-  environment:
-    KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+- name: Read the join token from the CloudCore secret
+  ansible.builtin.shell:
+    cmd: >
+      k3s kubectl get secret tokensecret --namespace kubeedge
+      --output jsonpath='{.data.tokendata}' | base64 -d
+  args:
+    executable: /bin/bash
   delegate_to: "{{ groups['cloud'] | first }}"
   become: true
   register: join_token
   changed_when: false
   run_once: true
+  no_log: true
+
+- name: Fail when CloudCore has not issued a token yet
+  ansible.builtin.assert:
+    that:
+      - join_token.stdout | length > 0
+    fail_msg: CloudCore has no tokensecret yet; wait for the cloudcore pod to be Running
 
 - name: Resolve the CloudCore advertise address
   ansible.builtin.set_fact:
     cloudhub_address: "{{ hostvars[groups['cloud'] | first].ansible_host }}"
 
 - name: Check whether EdgeCore is already running
-  ansible.builtin.raw: pgrep -f edgecore >/dev/null 2>&1 && echo running || echo absent
+  ansible.builtin.raw: >
+    if ps w | grep -q "[e]dgecore"; then echo running; else echo absent; fi
   register: edgecore_state
   changed_when: false
 
@@ -22,10 +32,13 @@
   ansible.builtin.raw: >
     set -e;
     cd /tmp;
-    wget -q -O keadm.tar.gz
+    curl --fail --silent --show-error --location --retry 5 --retry-delay 5 --max-time 300
+    --output keadm.tar.gz
     {{ kubeedge_release_url }}/{{ kubeedge_version }}/keadm-{{ kubeedge_version }}-linux-amd64.tar.gz;
     tar xzf keadm.tar.gz;
-    install -m 0755 keadm-{{ kubeedge_version }}-linux-amd64/keadm/keadm /usr/local/bin/keadm;
+    mkdir -p /usr/local/bin;
+    cp keadm-{{ kubeedge_version }}-linux-amd64/keadm/keadm /usr/local/bin/keadm;
+    chmod 0755 /usr/local/bin/keadm;
     rm -rf keadm.tar.gz keadm-{{ kubeedge_version }}-linux-amd64;
     /usr/local/bin/keadm version
   when: "'absent' in edgecore_state.stdout"
@@ -45,7 +58,11 @@
   changed_when: "'KubeEdge edgecore is running' in join_result.stdout"
 
 - name: Confirm EdgeCore is running
-  ansible.builtin.raw: pgrep -f edgecore >/dev/null 2>&1 && echo running || echo absent
+  ansible.builtin.raw: >
+    if ps w | grep -q "[e]dgecore"; then echo running; else echo absent; fi
   register: edgecore_final
   changed_when: false
+  retries: 6
+  delay: 10
+  until: "'running' in edgecore_final.stdout"
   failed_when: "'running' not in edgecore_final.stdout"

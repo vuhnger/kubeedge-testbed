@@ -92,11 +92,11 @@ resource "openstack_compute_instance_v2" "node" {
     name = var.network_name
   }
 
-  metadata = merge(each.value.labels, {
+  metadata = {
     managed_by      = "tools/testbed"
     topology_source = var.topology_source
     testbed_role    = each.value.role
-  })
+  }
 }
 
 resource "local_file" "ansible_addresses" {

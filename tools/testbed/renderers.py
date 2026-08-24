@@ -74,12 +74,12 @@ def _terraform_instance(node: Node, settings: Mapping[str, Any]) -> dict[str, An
 
 def render_ansible_inventory(topology: Topology) -> str:
     inventory = {
-        "generated_by": _generated_by(topology),
         "all": {
             "children": {
                 group: {"hosts": _inventory_hosts(topology, group)} for group in (CLOUD_ROLE, EDGE_ROLE)
             },
             "vars": {
+                "testbed_generated_by": _generated_by(topology),
                 "testbed_environment": topology.environment,
                 "testbed_provider": topology.provider,
             },
@@ -96,6 +96,7 @@ def _inventory_host(topology: Topology, node: Node) -> dict[str, Any]:
     host: dict[str, Any] = {
         "ansible_user": topology.ssh_user_for(node),
         "testbed_role": node.role,
+        "testbed_labels": dict(node.labels),
         "testbed_os": node.operating_system,
         "testbed_control_interface": node.interfaces.get("control"),
         "testbed_data_interface": node.interfaces.get("data"),

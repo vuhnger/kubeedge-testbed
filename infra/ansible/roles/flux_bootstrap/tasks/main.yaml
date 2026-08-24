@@ -1,11 +1,15 @@
+- name: Read the GitHub token from the environment
+  ansible.builtin.set_fact:
+    flux_github_token: "{{ lookup('env', 'GITHUB_TOKEN') }}"
+  no_log: true
+
 - name: Require a GitHub token for the Flux bootstrap
   ansible.builtin.assert:
     that:
-      - flux_github_token is defined
       - flux_github_token | length > 0
     fail_msg: >-
-      Set flux_github_token, for example with
-      -e flux_github_token=$(gh auth token). It is never stored in the repository.
+      Export GITHUB_TOKEN before running this playbook, for example
+      GITHUB_TOKEN=$(gh auth token). Passing it with -e leaks it into the process list.
 
 - name: Install the Flux CLI at the pinned version
   ansible.builtin.shell:
@@ -31,3 +35,4 @@
     KUBECONFIG: /etc/rancher/k3s/k3s.yaml
   register: bootstrap
   changed_when: "'components are up to date' not in bootstrap.stdout"
+  no_log: true
