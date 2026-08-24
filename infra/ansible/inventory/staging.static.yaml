@@ -36,6 +36,8 @@ all:
           testbed_data_interface: eth0
           testbed_cpu_millicores: 1000
           testbed_memory_mb: 2048
+      vars:
+        ansible_ssh_common_args: -o ProxyJump=debian@{{ hostvars['staging-cloud-1'].ansible_host }} -o StrictHostKeyChecking=accept-new
   vars:
     testbed_generated_by: tools/testbed from topology/staging.yaml; do not edit by hand
     testbed_environment: staging

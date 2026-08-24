@@ -2,9 +2,9 @@ workload_namespace: testbed-system
 
 workload_credentials:
   - name: postgres-credentials
-    keys:
+    literals:
       username: testbed
       password: ''
   - name: grafana-credentials
-    keys:
+    literals:
       admin-password: ''

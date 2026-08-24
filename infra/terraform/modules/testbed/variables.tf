@@ -35,21 +35,6 @@ variable "instances" {
   description = "Instances to create, generated from the topology file by tools/testbed."
 }
 
-variable "management_source_cidrs" {
-  type        = list(string)
-  description = "Source CIDRs allowed to reach SSH and the Kubernetes API. Never set this to 0.0.0.0/0."
-
-  validation {
-    condition     = !contains(var.management_source_cidrs, "0.0.0.0/0")
-    error_message = "management_source_cidrs must not contain 0.0.0.0/0; list the networks you administer from."
-  }
-
-  validation {
-    condition     = length(var.management_source_cidrs) > 0
-    error_message = "management_source_cidrs must list at least one network, otherwise the instances are unreachable."
-  }
-}
-
 variable "root_volume_gb_per_os" {
   type        = map(number)
   default     = { debian = 20, openwrt = 8 }
