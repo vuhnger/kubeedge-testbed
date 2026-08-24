@@ -4,6 +4,7 @@
   gather_facts: true
   roles:
     - k3s_server
+    - workload_secrets
     - flux_bootstrap
 
 - name: Join the edge nodes

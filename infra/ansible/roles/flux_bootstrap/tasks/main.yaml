@@ -20,7 +20,17 @@
     executable: /bin/bash
     creates: /usr/local/bin/flux
 
+- name: Check whether Flux is already reconciling this repository
+  ansible.builtin.command:
+    cmd: >
+      k3s kubectl get gitrepository flux-system --namespace flux-system
+      --output jsonpath={.status.conditions[?(@.type=="Ready")].status}
+  register: flux_source_ready
+  changed_when: false
+  failed_when: false
+
 - name: Bootstrap Flux against the environment directory
+  when: flux_source_ready.stdout != "True"
   ansible.builtin.command:
     cmd: >
       flux bootstrap github

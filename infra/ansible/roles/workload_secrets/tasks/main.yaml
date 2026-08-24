@@ -1,0 +1,47 @@
+- name: Ensure the workload namespace exists
+  ansible.builtin.command:
+    cmd: >
+      k3s kubectl create namespace {{ workload_namespace }}
+      --dry-run=client --output=yaml
+  register: namespace_manifest
+  changed_when: false
+
+- name: Apply the workload namespace
+  ansible.builtin.shell:
+    cmd: k3s kubectl apply --filename -
+    stdin: "{{ namespace_manifest.stdout }}"
+  args:
+    executable: /bin/bash
+  register: namespace_applied
+  changed_when: "'created' in namespace_applied.stdout"
+
+- name: Read which credential secrets already exist
+  ansible.builtin.command:
+    cmd: >
+      k3s kubectl get secret --namespace {{ workload_namespace }}
+      --output jsonpath={.items[*].metadata.name}
+  register: existing_secrets
+  changed_when: false
+
+- name: Generate a password for every missing credential secret
+  ansible.builtin.set_fact:
+    missing_credentials: >-
+      {{ workload_credentials
+         | rejectattr('name', 'in', existing_secrets.stdout.split())
+         | list }}
+
+- name: Create the missing credential secrets
+  ansible.builtin.shell:
+    cmd: >
+      k3s kubectl create secret generic {{ item.name }}
+      --namespace {{ workload_namespace }}
+      {% for key, value in item.keys.items() %}
+      --from-literal={{ key }}={{ value if value else lookup('password', '/dev/null', length=32, chars=['ascii_letters', 'digits']) }}
+      {% endfor %}
+  args:
+    executable: /bin/bash
+  loop: "{{ missing_credentials }}"
+  loop_control:
+    label: "{{ item.name }}"
+  no_log: true
+  changed_when: true
