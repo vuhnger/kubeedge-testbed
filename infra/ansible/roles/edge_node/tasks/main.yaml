@@ -59,7 +59,7 @@
 - name: Enable and start edgecore
   ansible.builtin.raw: >
     /etc/init.d/edgecore enable;
-    if ps w | grep -q "[e]dgecore"; then echo running; else /etc/init.d/edgecore start; echo started; fi
+    if pidof edgecore > /dev/null; then echo running; else /etc/init.d/edgecore start; echo started; fi
   register: edgecore_start
   changed_when: "'started' in edgecore_start.stdout"
 
@@ -104,7 +104,7 @@
   changed_when: "'changed' in dnsmasq_scope.stdout"
 
 - name: Write the CNI configuration
-  ansible.builtin.raw: >
+  ansible.builtin.raw: |
     cat > /etc/cni/net.d/10-testbed-bridge.conflist <<'CNI'
     {{ lookup('template', 'cni-bridge.conflist.j2', template_vars={'pod_cidr': assigned_pod_cidr.stdout}) }}
     CNI
