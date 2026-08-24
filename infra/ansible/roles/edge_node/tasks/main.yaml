@@ -1,0 +1,51 @@
+- name: Read the join token from CloudCore
+  ansible.builtin.command:
+    cmd: keadm gettoken
+  environment:
+    KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+  delegate_to: "{{ groups['cloud'] | first }}"
+  become: true
+  register: join_token
+  changed_when: false
+  run_once: true
+
+- name: Resolve the CloudCore advertise address
+  ansible.builtin.set_fact:
+    cloudhub_address: "{{ hostvars[groups['cloud'] | first].ansible_host }}"
+
+- name: Check whether EdgeCore is already running
+  ansible.builtin.raw: pgrep -f edgecore >/dev/null 2>&1 && echo running || echo absent
+  register: edgecore_state
+  changed_when: false
+
+- name: Install keadm on the edge node
+  ansible.builtin.raw: >
+    set -e;
+    cd /tmp;
+    wget -q -O keadm.tar.gz
+    {{ kubeedge_release_url }}/{{ kubeedge_version }}/keadm-{{ kubeedge_version }}-linux-amd64.tar.gz;
+    tar xzf keadm.tar.gz;
+    install -m 0755 keadm-{{ kubeedge_version }}-linux-amd64/keadm/keadm /usr/local/bin/keadm;
+    rm -rf keadm.tar.gz keadm-{{ kubeedge_version }}-linux-amd64;
+    /usr/local/bin/keadm version
+  when: "'absent' in edgecore_state.stdout"
+
+- name: Join the cluster
+  ansible.builtin.raw: >
+    /usr/local/bin/keadm join
+    --cloudcore-ipport={{ cloudhub_address }}:{{ cloudhub_websocket_port }}
+    --token={{ join_token.stdout | trim }}
+    --kubeedge-version={{ kubeedge_version | regex_replace('^v', '') }}
+    --edgenode-name={{ inventory_hostname }}
+    --remote-runtime-endpoint=unix:///run/containerd/containerd.sock
+    --cgroupdriver=cgroupfs
+    --labels=testbed.thesis.uio.no/role=edge
+  when: "'absent' in edgecore_state.stdout"
+  register: join_result
+  changed_when: "'KubeEdge edgecore is running' in join_result.stdout"
+
+- name: Confirm EdgeCore is running
+  ansible.builtin.raw: pgrep -f edgecore >/dev/null 2>&1 && echo running || echo absent
+  register: edgecore_final
+  changed_when: false
+  failed_when: "'running' not in edgecore_final.stdout"

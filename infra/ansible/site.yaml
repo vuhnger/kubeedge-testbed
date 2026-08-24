@@ -1,0 +1,13 @@
+- name: Prepare the cloud node
+  hosts: cloud
+  become: true
+  gather_facts: true
+  roles:
+    - k3s_server
+    - flux_bootstrap
+
+- name: Join the edge nodes
+  hosts: edge
+  gather_facts: false
+  roles:
+    - edge_node
