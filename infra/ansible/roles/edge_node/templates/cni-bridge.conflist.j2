@@ -7,12 +7,11 @@
       "bridge": "cni0",
       "isDefaultGateway": true,
       "forceAddress": false,
-      "ipMasq": true,
+      "ipMasq": false,
       "hairpinMode": true,
       "ipam": {
         "type": "host-local",
-        "ranges": [[{ "subnet": "{{ pod_cidr }}" }]],
-        "routes": [{ "dst": "0.0.0.0/0" }]
+        "ranges": [[{ "subnet": "{{ pod_cidr }}" }]]
       }
     },
     { "type": "portmap", "capabilities": { "portMappings": true } }

@@ -103,6 +103,36 @@
   register: dnsmasq_scope
   changed_when: "'changed' in dnsmasq_scope.stdout"
 
+- name: Let the OpenWrt firewall masquerade the pod network
+  ansible.builtin.raw: |
+    changed=no
+    if ! uci -q show firewall | grep -q "name='container'"; then
+      zone=$(uci add firewall zone)
+      uci set firewall.${zone}.name='container'
+      uci set firewall.${zone}.input='ACCEPT'
+      uci set firewall.${zone}.output='ACCEPT'
+      uci set firewall.${zone}.forward='ACCEPT'
+      for device in cni0 'veth+' edgemesh0 docker0; do
+        uci add_list firewall.${zone}.device="${device}"
+      done
+      changed=yes
+    fi
+    if ! uci -q show firewall | grep -q "src='container'"; then
+      forwarding=$(uci add firewall forwarding)
+      uci set firewall.${forwarding}.src='container'
+      uci set firewall.${forwarding}.dest='wan'
+      changed=yes
+    fi
+    if [ "${changed}" = yes ]; then
+      uci commit firewall
+      /etc/init.d/firewall reload
+      echo changed
+    else
+      echo unchanged
+    fi
+  register: container_firewall
+  changed_when: "'changed' in container_firewall.stdout"
+
 - name: Write the CNI configuration
   ansible.builtin.raw: |
     cat > /etc/cni/net.d/10-testbed-bridge.conflist <<'CNI'
