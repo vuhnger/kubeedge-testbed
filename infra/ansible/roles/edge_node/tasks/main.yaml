@@ -49,6 +49,10 @@
     /etc/kubeedge/config/edgecore.yaml.new;
     sed -i '/^    metaServer:/,/^    remoteQueryTimeout:/ s|^      enable: false|      enable: true|'
     /etc/kubeedge/config/edgecore.yaml.new;
+    sed -i '/^  edgeStream:/,/^  edged:/ s|^    enable: false|    enable: true|'
+    /etc/kubeedge/config/edgecore.yaml.new;
+    sed -i 's|^    server: .*:10004|    server: {{ cloudhub_address }}:10004|'
+    /etc/kubeedge/config/edgecore.yaml.new;
     if cmp -s /etc/kubeedge/config/edgecore.yaml.new /etc/kubeedge/config/edgecore.yaml;
     then rm /etc/kubeedge/config/edgecore.yaml.new; echo unchanged;
     else mv /etc/kubeedge/config/edgecore.yaml.new /etc/kubeedge/config/edgecore.yaml; echo written; fi

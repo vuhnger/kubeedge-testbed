@@ -26,15 +26,15 @@ spec:
         - name: mgen
           image: ghcr.io/vuhnger/mgen
           args:
-            - -instance
+            - instance
             - receiver
-            - -event
+            - event
             - LISTEN UDP 5001
-            - -event
+            - event
             - LISTEN TCP 5002
-            - -log
+            - output
             - /var/log/mgen/receiver.log
-            - -flush
+            - flush
           ports:
             - name: mgen-udp
               containerPort: 5001
