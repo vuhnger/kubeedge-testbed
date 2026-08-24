@@ -32,8 +32,9 @@ spec:
                 sleep 5
               done
               echo "resolved ${TARGET}"
-              mgen -instance smoke -event "ON 1 TCP DST ${TARGET}/5002 PERIODIC [10 512]" \
-                   -event "3.0 OFF 1" -log /dev/stdout -flush
+              mgen instance smoke \
+                   event "ON 1 TCP DST ${TARGET}/5002 PERIODIC [10 512]" \
+                   event "3.0 OFF 1" output /dev/stdout flush
           resources:
             requests:
               cpu: 20m

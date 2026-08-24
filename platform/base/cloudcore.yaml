@@ -27,5 +27,7 @@ spec:
           nodeLimit: 10
         dynamicController:
           enable: true
+        cloudStream:
+          enable: true
       service:
         type: NodePort
