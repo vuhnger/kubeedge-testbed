@@ -36,26 +36,18 @@
   changed_when: "'linked' in cni_link.stdout"
 
 - name: Write the edgecore configuration
-  ansible.builtin.raw: >
-    mkdir -p /etc/kubeedge/config;
-    /usr/local/bin/edgecore --minconfig > /etc/kubeedge/config/edgecore.yaml.new;
-    sed -i
-    -e 's|httpServer: https://.*:10002|httpServer: https://{{ cloudhub_address }}:10002|'
-    -e 's|server: .*:10000|server: {{ cloudhub_address }}:10000|'
-    -e 's|token: ""|token: {{ join_token.stdout | trim }}|'
-    -e 's|hostnameOverride: .*|hostnameOverride: {{ inventory_hostname }}|'
-    /etc/kubeedge/config/edgecore.yaml.new;
-    sed -i '/^  edgeHub:/,/^  edged:/ s|^    enable: false|    enable: true|'
-    /etc/kubeedge/config/edgecore.yaml.new;
-    sed -i '/^    metaServer:/,/^    remoteQueryTimeout:/ s|^      enable: false|      enable: true|'
-    /etc/kubeedge/config/edgecore.yaml.new;
-    sed -i '/^  edgeStream:/,/^  edged:/ s|^    enable: false|    enable: true|'
-    /etc/kubeedge/config/edgecore.yaml.new;
-    sed -i 's|^    server: .*:10004|    server: {{ cloudhub_address }}:10004|'
-    /etc/kubeedge/config/edgecore.yaml.new;
-    if cmp -s /etc/kubeedge/config/edgecore.yaml.new /etc/kubeedge/config/edgecore.yaml;
-    then rm /etc/kubeedge/config/edgecore.yaml.new; echo unchanged;
-    else mv /etc/kubeedge/config/edgecore.yaml.new /etc/kubeedge/config/edgecore.yaml; echo written; fi
+  ansible.builtin.raw: |
+    mkdir -p /etc/kubeedge/config
+    cat > /etc/kubeedge/config/edgecore.yaml.new <<'EDGECORE'
+    {{ lookup('template', 'edgecore.yaml.j2', template_vars={'cloudhub_address': cloudhub_address, 'join_token': join_token.stdout | trim}) }}
+    EDGECORE
+    if cmp -s /etc/kubeedge/config/edgecore.yaml.new /etc/kubeedge/config/edgecore.yaml; then
+      rm /etc/kubeedge/config/edgecore.yaml.new
+      echo unchanged
+    else
+      mv /etc/kubeedge/config/edgecore.yaml.new /etc/kubeedge/config/edgecore.yaml
+      echo written
+    fi
   register: edgecore_config
   changed_when: "'written' in edgecore_config.stdout"
   no_log: true
@@ -160,3 +152,20 @@
   retries: 3
   delay: 20
   until: node_ready.rc == 0
+
+- name: Read a log line from a pod on this node through the stream tunnel
+  ansible.builtin.shell:
+    cmd: >
+      k3s kubectl logs --namespace kubeedge --tail 1
+      $(k3s kubectl get pod --namespace kubeedge
+      --field-selector spec.nodeName={{ inventory_hostname }}
+      --selector k8s-app=eclipse-mosquitto --output name | head -1)
+  args:
+    executable: /bin/bash
+  delegate_to: "{{ groups['cloud'] | first }}"
+  become: true
+  register: edge_logs
+  changed_when: false
+  retries: 6
+  delay: 20
+  until: edge_logs.rc == 0
