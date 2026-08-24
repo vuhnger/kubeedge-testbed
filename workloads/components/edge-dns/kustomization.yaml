@@ -1,0 +1,22 @@
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+patches:
+  - target:
+      labelSelector: testbed.thesis.uio.no/schedules-on=edge
+    patch: |
+      - op: replace
+        path: /spec/template/spec/dnsPolicy
+        value: None
+      - op: add
+        path: /spec/template/spec/dnsConfig
+        value:
+          nameservers:
+            - 169.254.96.16
+          searches:
+            - testbed-system.svc.cluster.local
+            - svc.cluster.local
+            - cluster.local
+          options:
+            - name: ndots
+              value: "3"
