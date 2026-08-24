@@ -10,4 +10,5 @@ configMapGenerator:
     namespace: testbed-system
     files:
       - scripts/constant-udp.mgn
+      - scripts/receiver.mgn
       - scripts/bursty-udp.mgn
