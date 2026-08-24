@@ -1,4 +1,4 @@
-.PHONY: generate check test lint fmt manifests openwrt-vm openwrt-router provision
+.PHONY: generate check test lint fmt manifests openwrt-vm openwrt-router openwrt-publish provision
 
 generate:
 	uv run testbed generate
@@ -32,6 +32,10 @@ openwrt-vm:
 
 openwrt-router:
 	images/openwrt/build.sh --variant router
+
+openwrt-publish:
+	@test -n "$(QCOW2)" || (echo "usage: make openwrt-publish QCOW2=path/to/image.qcow2" >&2; exit 1)
+	scripts/publish-openwrt-image.sh "$(QCOW2)"
 
 provision:
 	@test -n "$(ENV)" || (echo "usage: make provision ENV=staging" >&2; exit 1)

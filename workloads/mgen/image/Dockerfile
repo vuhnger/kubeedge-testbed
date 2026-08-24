@@ -4,7 +4,7 @@ ARG MGEN_REF=V5.1.1
 
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends \
-        build-essential ca-certificates git \
+        build-essential ca-certificates git libpcap-dev \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src
@@ -15,7 +15,7 @@ RUN make -C makefiles -f Makefile.linux mgen
 FROM debian:12-slim
 
 RUN apt-get update \
-    && apt-get install --yes --no-install-recommends ca-certificates iproute2 \
+    && apt-get install --yes --no-install-recommends ca-certificates iproute2 libpcap0.8 \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=build /src/makefiles/mgen /usr/local/bin/mgen

@@ -20,14 +20,13 @@ provider "openstack" {
 module "testbed" {
   source = "../../modules/testbed"
 
-  environment             = var.environment
-  topology_source         = var.topology_source
-  availability_zone       = var.availability_zone
-  network_name            = var.network_name
-  key_pair                = var.key_pair
-  instances               = var.instances
-  management_source_cidrs = var.management_source_cidrs
-  inventory_output_path   = "${path.root}/../../../ansible/inventory/${var.environment}.addresses.yaml"
+  environment           = var.environment
+  topology_source       = var.topology_source
+  availability_zone     = var.availability_zone
+  network_name          = var.network_name
+  key_pair              = var.key_pair
+  instances             = var.instances
+  inventory_output_path = "${path.root}/../../../ansible/inventory/${var.environment}.addresses.yaml"
 }
 
 output "node_addresses" {

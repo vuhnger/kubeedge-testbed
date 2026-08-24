@@ -14,6 +14,8 @@ SUPPORTED_PROVIDERS = ("openstack", "physical")
 SUPPORTED_OPERATING_SYSTEMS = ("openwrt", "debian")
 TOPOLOGY_DIRECTORY_NAME = "topology"
 SUPPORTED_IMAGE_VARIANTS = ("nrec-vm", "router")
+TRAFFIC_ROLE_LABEL = "testbed.thesis.uio.no/traffic-role"
+TRAFFIC_ROLES_THAT_MUST_APPEAR_TOGETHER = ("sender", "receiver")
 
 REQUIRED_PLACEMENT_KEY_PER_PROVIDER = {
     "openstack": "flavor",
@@ -95,6 +97,7 @@ def load_topology(path: Path) -> Topology:
     _reject_duplicate_names(topology)
     _require_exactly_one_cloud_node(topology)
     _require_at_least_one_edge_node(topology)
+    _require_every_traffic_role_to_have_its_counterpart(topology)
     for node in topology.nodes:
         topology.ssh_user_for(node)
 
@@ -182,3 +185,16 @@ def _require_exactly_one_cloud_node(topology: Topology) -> None:
 def _require_at_least_one_edge_node(topology: Topology) -> None:
     if not topology.nodes_with_role(EDGE_ROLE):
         raise TopologyError(f"{topology.source_path}: expected at least one node with role '{EDGE_ROLE}'")
+
+
+def _require_every_traffic_role_to_have_its_counterpart(topology: Topology) -> None:
+    declared = {node.labels.get(TRAFFIC_ROLE_LABEL) for node in topology.nodes}
+    missing = [role for role in TRAFFIC_ROLES_THAT_MUST_APPEAR_TOGETHER if role not in declared]
+    if len(missing) == len(TRAFFIC_ROLES_THAT_MUST_APPEAR_TOGETHER):
+        return
+    if missing:
+        raise TopologyError(
+            f"{topology.source_path}: '{TRAFFIC_ROLE_LABEL}' declares "
+            f"{sorted(role for role in declared if role)} but never {missing}; "
+            "traffic cannot flow between pods that have no counterpart to schedule against"
+        )

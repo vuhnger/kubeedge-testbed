@@ -77,7 +77,11 @@ def render_ansible_inventory(topology: Topology) -> str:
     inventory = {
         "all": {
             "children": {
-                group: {"hosts": _inventory_hosts(topology, group)} for group in (CLOUD_ROLE, EDGE_ROLE)
+                CLOUD_ROLE: {"hosts": _inventory_hosts(topology, CLOUD_ROLE)},
+                EDGE_ROLE: {
+                    "hosts": _inventory_hosts(topology, EDGE_ROLE),
+                    "vars": _edge_connection_vars(topology),
+                },
             },
             "vars": {
                 "testbed_generated_by": _generated_by(topology),
@@ -87,6 +91,19 @@ def render_ansible_inventory(topology: Topology) -> str:
         },
     }
     return _to_yaml(inventory)
+
+
+def _edge_connection_vars(topology: Topology) -> dict[str, Any]:
+    cloud_nodes = topology.nodes_with_role(CLOUD_ROLE)
+    if not cloud_nodes:
+        return {}
+    jump_user = topology.ssh_user_for(cloud_nodes[0])
+    jump_host = "{{ hostvars['" + cloud_nodes[0].name + "'].ansible_host }}"
+    return {
+        "ansible_ssh_common_args": (
+            f"-o ProxyJump={jump_user}@{jump_host} -o StrictHostKeyChecking=accept-new"
+        ),
+    }
 
 
 def _inventory_hosts(topology: Topology, role: str) -> dict[str, dict[str, Any]]:

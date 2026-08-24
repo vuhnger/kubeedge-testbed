@@ -24,7 +24,7 @@
   when: kubernetes_version not in (installed_k3s.stdout | default(''))
 
 - name: Wait for the node to report Ready
-  ansible.builtin.command: k3s kubectl wait --for=condition=Ready node --all --timeout=300s
+  ansible.builtin.command: k3s kubectl wait --for=condition=Ready node/{{ inventory_hostname }} --timeout=120s
   register: node_ready
   changed_when: false
   retries: 3

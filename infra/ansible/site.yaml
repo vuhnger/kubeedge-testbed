@@ -3,7 +3,9 @@
   become: true
   gather_facts: true
   roles:
+    - bastion_hardening
     - k3s_server
+    - workload_secrets
     - flux_bootstrap
 
 - name: Join the edge nodes
