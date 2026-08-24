@@ -15,7 +15,7 @@ reconciled from Git by Flux.
 | `versions.yaml` | Pinned versions of OpenWrt, Kubernetes, KubeEdge, EdgeMesh, Flux and MGEN. |
 | `tools/testbed/` | Generator that turns a topology file into Terraform variables, an Ansible inventory, a cluster ConfigMap and the CloudCore values patch. |
 | `tools/orchestrator/` | Runs an experiment: injects `tc netem` impairment, drives MGEN traffic, collects logs. |
-| `infra/terraform/` | NREC (OpenStack) instances for each environment. |
+| `infra/terraform/` | NREC (OpenStack) instances for each environment, and the GitHub repository settings under `github/`. |
 | `infra/ansible/` | Node preparation and inventories. |
 | `images/openwrt/` | ImageBuilder recipe producing one qcow2 for NREC and one flashable image for the physical routers. |
 | `platform/` | CloudCore and EdgeMesh, pinned by Git tag, as Flux HelmReleases. |
@@ -47,12 +47,22 @@ Nothing under `infra/terraform/envs/*/topology.auto.tfvars.json`,
 
 No step rebuilds an image between staging and exp: the same digest is promoted.
 
-## Repository settings CI depends on
+## Repository settings
 
-- Actions must be allowed to create pull requests, otherwise release-please and the
-  promotion workflow fail: `gh api -X PUT repos/<owner>/<repo>/actions/permissions/workflow
-  -F can_approve_pull_request_reviews=true`.
-- `version.txt` holds the version release-please manages. Do not edit it by hand.
+The GitHub repository is managed by `infra/terraform/github`, so merge settings,
+workflow permissions and vulnerability alerts are versioned rather than clicked.
+Actions must be allowed to create pull requests or release-please and the promotion
+workflow fail; that is `github_workflow_repository_permissions` in that stack.
+
+```sh
+cd infra/terraform/github
+GITHUB_TOKEN=$(gh auth token) GITHUB_OWNER=vuhnger terraform apply
+```
+
+State is local and gitignored. Branch protection is behind
+`enable_branch_protection` because it needs a paid plan on a private repository.
+
+`version.txt` holds the version release-please manages. Do not edit it by hand.
 
 ## Before the first apply
 

@@ -52,13 +52,14 @@ jobs:
         with:
           terraform_version: "1.10.3"
       - run: terraform fmt -check -recursive infra/terraform
-      - name: validate every environment
+      - name: validate every stack
         run: |
           set -euo pipefail
-          for environment in infra/terraform/envs/*/; do
-            [ "$(basename "$environment")" = "_shared" ] && continue
-            terraform -chdir="$environment" init -backend=false -input=false
-            terraform -chdir="$environment" validate
+          for stack in infra/terraform/envs/*/ infra/terraform/github/; do
+            [ "$(basename "$stack")" = "_shared" ] && continue
+            echo "validating ${stack}"
+            terraform -chdir="$stack" init -backend=false -input=false
+            terraform -chdir="$stack" validate
           done
 
   manifests:
