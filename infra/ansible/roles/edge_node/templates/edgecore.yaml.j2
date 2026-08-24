@@ -24,6 +24,8 @@ modules:
       cgroupDriver: cgroupfs
       containerRuntimeEndpoint: {{ edge_container_runtime_endpoint }}
       clusterDomain: cluster.local
+      clusterDNS:
+        - {{ edgemesh_dns_address }}
   edgeStream:
     enable: true
     handshakeTimeout: 30
