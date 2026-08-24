@@ -82,3 +82,51 @@ def test_a_node_with_an_os_that_has_no_ssh_user_is_rejected(tmp_path: Path) -> N
 def test_a_physical_topology_renders_no_terraform_variables(tmp_path: Path) -> None:
     rendered = render_all(load_topology(write_topology(tmp_path, MINIMAL_TOPOLOGY)))
     assert not any("terraform" in relative_path for relative_path in rendered)
+
+
+ENVIRONMENT_DIRECTORIES = (
+    "clusters/{environment}",
+    "platform/overlays/{environment}",
+    "workloads/overlays/{environment}",
+)
+
+
+@pytest.mark.parametrize("path", TOPOLOGY_FILES, ids=lambda path: path.stem)
+def test_a_topology_that_declares_a_cluster_has_every_overlay(path: Path) -> None:
+    topology = load_topology(path)
+    if not topology.cluster:
+        pytest.skip(f"{path.stem} declares no cluster section")
+
+    for template in ENVIRONMENT_DIRECTORIES:
+        directory = REPOSITORY_ROOT / template.format(environment=topology.environment)
+        kustomization = directory / "kustomization.yaml"
+        assert kustomization.exists(), (
+            f"{topology.environment} declares a cluster but {kustomization.relative_to(REPOSITORY_ROOT)} "
+            "is missing, so Flux cannot deploy it"
+        )
+
+
+def test_the_image_builder_knows_every_supported_variant() -> None:
+    from testbed import SUPPORTED_IMAGE_VARIANTS
+
+    build_script = (REPOSITORY_ROOT / "images" / "openwrt" / "build.sh").read_text()
+    for variant in SUPPORTED_IMAGE_VARIANTS:
+        assert f"  {variant})" in build_script, (
+            f"images/openwrt/build.sh has no case branch for the '{variant}' variant, "
+            "so a topology can reference an image nothing builds"
+        )
+
+
+@pytest.mark.parametrize("path", TOPOLOGY_FILES, ids=lambda path: path.stem)
+def test_physical_openwrt_nodes_declare_an_image_variant(path: Path) -> None:
+    topology = load_topology(path)
+    if topology.provider != "physical":
+        pytest.skip(f"{path.stem} is not a physical environment")
+
+    for node in topology.nodes:
+        if node.operating_system != "openwrt":
+            continue
+        assert node.placement.get("image_variant"), (
+            f"{node.name} runs OpenWrt on physical hardware but declares no "
+            "placement.image_variant, so nothing says which image to flash"
+        )

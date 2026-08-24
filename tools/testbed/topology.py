@@ -12,6 +12,7 @@ SUPPORTED_ROLES = (CLOUD_ROLE, EDGE_ROLE)
 SUPPORTED_PROVIDERS = ("openstack", "physical")
 SUPPORTED_OPERATING_SYSTEMS = ("openwrt", "debian")
 TOPOLOGY_DIRECTORY_NAME = "topology"
+SUPPORTED_IMAGE_VARIANTS = ("nrec-vm", "router")
 
 REQUIRED_PLACEMENT_KEY_PER_PROVIDER = {
     "openstack": "flavor",
@@ -129,6 +130,13 @@ def _parse_node(entry: Any, provider: str, path: Path) -> Node:
         raise TopologyError(
             f"{path}: node '{name}' is missing placement.{required_placement_key}, "
             f"which provider '{provider}' requires"
+        )
+
+    image_variant = placement.get("image_variant")
+    if image_variant is not None and image_variant not in SUPPORTED_IMAGE_VARIANTS:
+        raise TopologyError(
+            f"{path}: node '{name}' has placement.image_variant '{image_variant}', "
+            f"expected one of {SUPPORTED_IMAGE_VARIANTS}"
         )
 
     resources = entry.get("resources") or {}
