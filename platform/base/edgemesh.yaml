@@ -32,9 +32,6 @@ spec:
       modules:
         edgeDNS:
           enable: true
-          cacheDNS:
-            enable: true
-            autoDetect: true
         edgeProxy:
           enable: true
         edgeTunnel:
