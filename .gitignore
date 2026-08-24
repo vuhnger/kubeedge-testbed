@@ -17,3 +17,6 @@ infra/ansible/inventory/*.addresses.yaml
 
 experiments/results/
 *.log
+
+clouds.yaml
+secure.yaml

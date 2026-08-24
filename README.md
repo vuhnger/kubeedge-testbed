@@ -49,8 +49,15 @@ No step rebuilds an image between staging and exp: the same digest is promoted.
 
 ## Before the first apply
 
-- Fetch NREC API credentials: dashboard.nrec.no, Identity, Application Credentials, Create.
-  Save `clouds.yaml` as `~/.config/openstack/clouds.yaml` with the cloud named `nrec`.
+- Get an NREC API password at https://access.nrec.no, "Reset API password". NREC
+  authenticates with your Feide username and that password; it has no application credentials.
+  Copy `infra/openstack/clouds.yaml.example` to `~/.config/openstack/clouds.yaml` and
+  `secure.yaml.example` to `~/.config/openstack/secure.yaml`, put the password in `secure.yaml`
+  only, and `chmod 600` both. Pick `PRIVATE-victou.uio.no` as the project: resources in the
+  DEMO project can be terminated at any time.
+- Check what the quota allows before applying:
+  `openstack --os-cloud nrec quota show`. The topology asks for 7 instances and 9 vCPUs on top
+  of what is already running.
 - Create `infra/terraform/envs/<env>/terraform.tfvars` with `management_source_cidrs`. It is
   gitignored and must never contain `0.0.0.0/0`.
 - Build and upload the OpenWrt image to Glance; the topology refers to it by name.

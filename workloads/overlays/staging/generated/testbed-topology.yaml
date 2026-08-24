@@ -22,7 +22,7 @@ data:
           "operatingSystem": "debian",
           "resources": {
             "cpuMillicores": 2000,
-            "memoryMb": 4096
+            "memoryMb": 8192
           },
           "role": "cloud"
         },
