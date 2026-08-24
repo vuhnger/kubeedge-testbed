@@ -7,6 +7,10 @@ ssh:
     openwrt: root
     debian: debian
 
+cluster:
+  advertise_address: 10.10.0.10
+  edge_node_limit: 10
+
 nodes:
   - name: lab-cloud-1
     role: cloud
@@ -26,6 +30,7 @@ nodes:
     os: openwrt
     labels:
       testbed.thesis.uio.no/role: edge
+      testbed.thesis.uio.no/traffic-role: sender
     resources:
       cpu_millicores: 1000
       memory_mb: 4096
@@ -34,4 +39,20 @@ nodes:
       data: br-lan
     placement:
       address: 10.10.0.11
-      image_variant: generic-squashfs-combined-efi
+      image_variant: router
+
+  - name: lab-edge-2
+    role: edge
+    os: openwrt
+    labels:
+      testbed.thesis.uio.no/role: edge
+      testbed.thesis.uio.no/traffic-role: receiver
+    resources:
+      cpu_millicores: 1000
+      memory_mb: 4096
+    interfaces:
+      control: eth0
+      data: br-lan
+    placement:
+      address: 10.10.0.12
+      image_variant: router

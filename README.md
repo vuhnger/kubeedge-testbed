@@ -47,6 +47,13 @@ Nothing under `infra/terraform/envs/*/topology.auto.tfvars.json`,
 
 No step rebuilds an image between staging and exp: the same digest is promoted.
 
+## Repository settings CI depends on
+
+- Actions must be allowed to create pull requests, otherwise release-please and the
+  promotion workflow fail: `gh api -X PUT repos/<owner>/<repo>/actions/permissions/workflow
+  -F can_approve_pull_request_reviews=true`.
+- `version.txt` holds the version release-please manages. Do not edit it by hand.
+
 ## Before the first apply
 
 - Get an NREC API password at https://access.nrec.no, "Reset API password". NREC
