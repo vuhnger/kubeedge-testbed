@@ -69,7 +69,7 @@ class ExperimentRunner:
             interface = self._data_interface_of(cycle.target_node)
 
             logger.info("impairing %s on %s", cycle.target_node, interface)
-            self._impairment_driver.apply(cycle.target_node, interface, cycle.impairment)
+            self._impairment_driver.apply(cycle.target_node, interface, cycle.impairment, cycle.hold_seconds)
             impaired_at = self._now()
             self._sleep(cycle.hold_seconds)
 

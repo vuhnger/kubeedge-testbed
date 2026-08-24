@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import shlex
 import subprocess
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -42,12 +43,56 @@ def run_command(argv: list[str], timeout_seconds: int) -> str:
 class SshNetemDriver:
     ssh_user_by_node: dict[str, str]
     address_by_node: dict[str, str]
+    jump_host: str | None = None
+    reachability_timeout_seconds: int = 300
 
-    def apply(self, node_name: str, interface: str, impairment: Impairment) -> None:
-        self._remote(node_name, self._replace_qdisc_command(interface, impairment))
+    def apply(
+        self,
+        node_name: str,
+        interface: str,
+        impairment: Impairment,
+        restore_after_seconds: int,
+    ) -> None:
+        command = self._impair_then_restore(interface, impairment, restore_after_seconds)
+        try:
+            self._remote(node_name, command)
+        except CommandFailed:
+            if not impairment.is_full_partition:
+                raise
+            logger.info("lost management to %s while impairing it, which is the point", node_name)
+
+        if impairment.is_full_partition:
+            self._require_unreachable(node_name)
 
     def clear(self, node_name: str, interface: str) -> None:
-        self._remote(node_name, f"tc qdisc del dev {interface} root || true")
+        deadline = time.monotonic() + self.reachability_timeout_seconds
+        while True:
+            try:
+                self._remote(node_name, self._clear_command(interface))
+                return
+            except CommandFailed:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(5)
+
+    def _require_unreachable(self, node_name: str) -> None:
+        try:
+            self._remote(node_name, "true")
+        except CommandFailed:
+            return
+        raise CommandFailed(
+            f"{node_name} still answers management traffic after a full partition was applied, "
+            "so the impairment did not take effect and the measurement would be meaningless"
+        )
+
+    def _impair_then_restore(self, interface: str, impairment: Impairment, restore_after_seconds: int) -> str:
+        impair = self._replace_qdisc_command(interface, impairment)
+        restore = self._clear_command(interface)
+        scheduled = shlex.quote(f"sleep {restore_after_seconds}; {restore}")
+        return f"{impair} && (setsid sh -c {scheduled} >/dev/null 2>&1 &) && echo impaired"
+
+    def _clear_command(self, interface: str) -> str:
+        return f"tc qdisc del dev {interface} root 2>/dev/null || true"
 
     def _replace_qdisc_command(self, interface: str, impairment: Impairment) -> str:
         parts = ["tc", "qdisc", "replace", "dev", interface, "root", "netem"]
@@ -66,18 +111,12 @@ class SshNetemDriver:
         except KeyError:
             raise CommandFailed(f"node '{node_name}' is not in the inventory") from None
 
-        run_command(
-            [
-                "ssh",
-                "-o",
-                "BatchMode=yes",
-                "-o",
-                "ConnectTimeout=10",
-                f"{user}@{address}",
-                command,
-            ],
-            COMMAND_TIMEOUT_SECONDS,
-        )
+        argv = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
+        if self.jump_host:
+            argv += ["-o", f"ProxyJump={self.jump_host}"]
+        argv += [f"{user}@{address}", command]
+
+        run_command(argv, COMMAND_TIMEOUT_SECONDS)
 
 
 @dataclass(frozen=True)
