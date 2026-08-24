@@ -4,6 +4,7 @@ metadata:
   name: edge-metrics-collector
   namespace: testbed-system
   labels:
+    testbed.thesis.uio.no/schedules-on: edge
     app.kubernetes.io/name: edge-metrics-collector
 spec:
   selector:
