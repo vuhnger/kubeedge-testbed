@@ -83,7 +83,7 @@ resource "openstack_compute_instance_v2" "node" {
     uuid                  = data.openstack_images_image_v2.instance_image[each.key].id
     source_type           = "image"
     destination_type      = "volume"
-    volume_size           = var.root_volume_gb
+    volume_size           = var.root_volume_gb_per_os[each.value.operating_system]
     boot_index            = 0
     delete_on_termination = true
   }

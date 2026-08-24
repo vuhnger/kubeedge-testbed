@@ -46,3 +46,18 @@ nodes:
       data: eth0
     placement:
       flavor: m1.small
+
+  - name: staging-edge-2
+    role: edge
+    os: openwrt
+    labels:
+      testbed.thesis.uio.no/role: edge
+      testbed.thesis.uio.no/traffic-role: receiver
+    resources:
+      cpu_millicores: 1000
+      memory_mb: 2048
+    interfaces:
+      control: eth0
+      data: eth0
+    placement:
+      flavor: m1.small

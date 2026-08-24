@@ -129,3 +129,13 @@ def test_physical_openwrt_nodes_declare_an_image_variant(path: Path) -> None:
             f"{node.name} runs OpenWrt on physical hardware but declares no "
             "placement.image_variant, so nothing says which image to flash"
         )
+
+
+def test_a_topology_with_a_sender_but_no_receiver_is_rejected(tmp_path: Path) -> None:
+    document = dict(MINIMAL_TOPOLOGY)
+    document["nodes"] = [
+        dict(MINIMAL_TOPOLOGY["nodes"][0]),
+        {**MINIMAL_TOPOLOGY["nodes"][1], "labels": {"testbed.thesis.uio.no/traffic-role": "sender"}},
+    ]
+    with pytest.raises(TopologyError, match="counterpart"):
+        load_topology(write_topology(tmp_path, document))

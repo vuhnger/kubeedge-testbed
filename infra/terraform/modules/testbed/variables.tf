@@ -50,10 +50,10 @@ variable "management_source_cidrs" {
   }
 }
 
-variable "root_volume_gb" {
-  type        = number
-  default     = 20
-  description = "Size of the root volume created for each instance."
+variable "root_volume_gb_per_os" {
+  type        = map(number)
+  default     = { debian = 20, openwrt = 8 }
+  description = "Size of the root volume created for each instance, keyed by operating system."
 }
 
 variable "inventory_output_path" {
