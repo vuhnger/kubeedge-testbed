@@ -3,8 +3,8 @@ blockd
 ca-bundle
 chrony
 cni-plugins
-containerd
 conntrack
+containerd
 coreutils
 coreutils-nohup
 curl
@@ -33,6 +33,7 @@ kmod-sched-core
 kmod-tun
 kmod-veth
 losetup
+openssh-sftp-server
 runc
 socat
 tc-full

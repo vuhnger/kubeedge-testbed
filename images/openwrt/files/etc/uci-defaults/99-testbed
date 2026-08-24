@@ -50,8 +50,26 @@ commit dropbear
 UCI
 }
 
+allow_container_traffic() {
+    uci -q show firewall | grep -q "name='container'" && return 0
+
+    uci -q batch <<UCI
+add firewall zone
+set firewall.@zone[-1].name='container'
+set firewall.@zone[-1].input='ACCEPT'
+set firewall.@zone[-1].output='ACCEPT'
+set firewall.@zone[-1].forward='ACCEPT'
+add_list firewall.@zone[-1].device='cni0'
+add_list firewall.@zone[-1].device='veth+'
+add_list firewall.@zone[-1].device='edgemesh0'
+add_list firewall.@zone[-1].device='docker0'
+commit firewall
+UCI
+}
+
 configure_management_on_every_ethernet_port
 allow_management_ssh_from_wan
+allow_container_traffic
 require_key_based_ssh
 
 enable_service_or_fail() {

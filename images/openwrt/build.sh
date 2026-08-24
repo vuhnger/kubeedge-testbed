@@ -60,10 +60,28 @@ fi
 
 PACKAGES="$(tr '\n' ' ' < "${IMAGE_DIRECTORY}/packages.txt")"
 
+OVERLAY_DIRECTORY="${WORK_DIRECTORY}/files"
+rm -rf "${OVERLAY_DIRECTORY}"
+cp -r "${IMAGE_DIRECTORY}/files" "${OVERLAY_DIRECTORY}"
+
+if [[ -n "${KUBEEDGE_BINARY_DIR:-}" ]]; then
+  for binary in edgecore keadm; do
+    source_path="${KUBEEDGE_BINARY_DIR}/${binary}"
+    if [[ ! -f "${source_path}" ]]; then
+      echo "KUBEEDGE_BINARY_DIR is set but ${source_path} is missing" >&2
+      exit 1
+    fi
+    install -D -m 0755 "${source_path}" "${OVERLAY_DIRECTORY}/usr/local/bin/${binary}"
+  done
+  echo "baked edgecore and keadm into the image from ${KUBEEDGE_BINARY_DIR}"
+else
+  echo "KUBEEDGE_BINARY_DIR is not set; the image will ship without edgecore" >&2
+fi
+
 make --directory "${IMAGEBUILDER_DIRECTORY}" image \
   PROFILE="generic" \
   PACKAGES="${PACKAGES}" \
-  FILES="${IMAGE_DIRECTORY}/files" \
+  FILES="${OVERLAY_DIRECTORY}" \
   ROOTFS_PARTSIZE="${ROOTFS_PARTSIZE_MB}" \
   BIN_DIR="${WORK_DIRECTORY}/bin"
 
