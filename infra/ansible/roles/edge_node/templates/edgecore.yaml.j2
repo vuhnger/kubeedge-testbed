@@ -1,0 +1,42 @@
+apiVersion: edgecore.config.kubeedge.io/v1alpha2
+kind: EdgeCore
+database:
+  dataSource: /var/lib/kubeedge/edgecore.db
+modules:
+  edgeHub:
+    enable: true
+    heartbeat: 15
+    httpServer: https://{{ cloudhub_address }}:10002
+    token: {{ join_token }}
+    tlsCaFile: /etc/kubeedge/ca/rootCA.crt
+    tlsCertFile: /etc/kubeedge/certs/server.crt
+    tlsPrivateKeyFile: /etc/kubeedge/certs/server.key
+    websocket:
+      enable: true
+      handshakeTimeout: 30
+      readDeadline: 15
+      server: {{ cloudhub_address }}:10000
+      writeDeadline: 15
+  edged:
+    enable: true
+    hostnameOverride: {{ inventory_hostname }}
+    tailoredKubeletConfig:
+      cgroupDriver: cgroupfs
+      containerRuntimeEndpoint: {{ edge_container_runtime_endpoint }}
+      clusterDomain: cluster.local
+  edgeStream:
+    enable: true
+    handshakeTimeout: 30
+    readDeadline: 15
+    server: {{ cloudhub_address }}:10004
+    tlsTunnelCAFile: /etc/kubeedge/ca/rootCA.crt
+    tlsTunnelCertFile: /etc/kubeedge/certs/server.crt
+    tlsTunnelPrivateKeyFile: /etc/kubeedge/certs/server.key
+    writeDeadline: 15
+  metaManager:
+    enable: true
+    metaServer:
+      enable: true
+  eventBus:
+    enable: true
+    mqttMode: 2
