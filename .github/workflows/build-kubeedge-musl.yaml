@@ -67,11 +67,18 @@ jobs:
         run: |
           set -euo pipefail
           for binary in out/edgecore out/keadm; do
-            file "${binary}"
-            file "${binary}" | grep -q "statically linked" \
-              || { echo "${binary} is not static" >&2; exit 1; }
-            ldd "${binary}" 2>&1 | grep -q "not a dynamic executable" \
-              || { echo "${binary} still has dynamic dependencies" >&2; ldd "${binary}"; exit 1; }
+            description="$(file "${binary}")"
+            echo "${description}"
+            case "${description}" in
+              *"statically linked"*) ;;
+              *) echo "${binary} is not statically linked" >&2; exit 1 ;;
+            esac
+
+            linkage="$(ldd "${binary}" 2>&1 || true)"
+            case "${linkage}" in
+              *"not a dynamic executable"*|*"statically linked"*) ;;
+              *) echo "${binary} still has dynamic dependencies: ${linkage}" >&2; exit 1 ;;
+            esac
           done
           sha256sum out/* > out/SHA256SUMS
           cat out/SHA256SUMS
