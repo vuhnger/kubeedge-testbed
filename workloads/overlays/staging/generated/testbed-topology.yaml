@@ -21,8 +21,8 @@ data:
           "name": "staging-cloud-1",
           "operatingSystem": "debian",
           "resources": {
-            "cpuMillicores": 1000,
-            "memoryMb": 2048
+            "cpuMillicores": 2000,
+            "memoryMb": 4096
           },
           "role": "cloud"
         },

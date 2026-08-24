@@ -25,12 +25,12 @@ nodes:
     labels:
       testbed.thesis.uio.no/role: cloud
     resources:
-      cpu_millicores: 1000
-      memory_mb: 2048
+      cpu_millicores: 2000
+      memory_mb: 4096
     interfaces:
       control: ens3
     placement:
-      flavor: m1.small
+      flavor: c1.large
 
   - name: staging-edge-1
     role: edge

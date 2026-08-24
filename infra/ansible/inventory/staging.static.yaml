@@ -10,8 +10,8 @@ all:
           testbed_os: debian
           testbed_control_interface: ens3
           testbed_data_interface: null
-          testbed_cpu_millicores: 1000
-          testbed_memory_mb: 2048
+          testbed_cpu_millicores: 2000
+          testbed_memory_mb: 4096
     edge:
       hosts:
         staging-edge-1:

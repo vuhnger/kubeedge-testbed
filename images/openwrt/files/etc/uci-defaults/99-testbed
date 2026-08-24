@@ -67,10 +67,21 @@ commit firewall
 UCI
 }
 
+provide_localtime_as_a_file() {
+    [ -f /etc/localtime ] && return 0
+    rm -rf /etc/localtime
+    if [ -f /usr/share/zoneinfo/UTC ]; then
+        cp /usr/share/zoneinfo/UTC /etc/localtime
+    else
+        : > /etc/localtime
+    fi
+}
+
 configure_management_on_every_ethernet_port
 allow_management_ssh_from_wan
 allow_container_traffic
 require_key_based_ssh
+provide_localtime_as_a_file
 
 enable_service_or_fail() {
     script="/etc/init.d/$1"

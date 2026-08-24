@@ -47,6 +47,8 @@
     /etc/kubeedge/config/edgecore.yaml.new;
     sed -i '/^  edgeHub:/,/^  edged:/ s|^    enable: false|    enable: true|'
     /etc/kubeedge/config/edgecore.yaml.new;
+    sed -i '/^    metaServer:/,/^    remoteQueryTimeout:/ s|^      enable: false|      enable: true|'
+    /etc/kubeedge/config/edgecore.yaml.new;
     if cmp -s /etc/kubeedge/config/edgecore.yaml.new /etc/kubeedge/config/edgecore.yaml;
     then rm /etc/kubeedge/config/edgecore.yaml.new; echo unchanged;
     else mv /etc/kubeedge/config/edgecore.yaml.new /etc/kubeedge/config/edgecore.yaml; echo written; fi
@@ -87,6 +89,19 @@
     fail_msg: >-
       The control plane has not assigned a podCIDR to {{ inventory_hostname }}; the CNI
       configuration cannot be written without it
+
+- name: Stop dnsmasq from claiming the EdgeMesh and CNI addresses
+  ansible.builtin.raw: >
+    changed=no;
+    for device in edgemesh0 cni0; do
+      if ! uci -q show dhcp | grep -q "notinterface='${device}'"; then
+        uci add_list dhcp.@dnsmasq[0].notinterface="${device}";
+        changed=yes;
+      fi;
+    done;
+    if [ "${changed}" = yes ]; then uci commit dhcp; /etc/init.d/dnsmasq restart; echo changed; else echo unchanged; fi
+  register: dnsmasq_scope
+  changed_when: "'changed' in dnsmasq_scope.stdout"
 
 - name: Write the CNI configuration
   ansible.builtin.raw: >
