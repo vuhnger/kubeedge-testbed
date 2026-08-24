@@ -21,7 +21,7 @@ data:
           "name": "exp-cloud-1",
           "operatingSystem": "debian",
           "resources": {
-            "cpuMillicores": 1000,
+            "cpuMillicores": 2000,
             "memoryMb": 4096
           },
           "role": "cloud"
@@ -39,7 +39,7 @@ data:
           "operatingSystem": "openwrt",
           "resources": {
             "cpuMillicores": 1000,
-            "memoryMb": 4096
+            "memoryMb": 2048
           },
           "role": "edge"
         },
@@ -56,7 +56,7 @@ data:
           "operatingSystem": "openwrt",
           "resources": {
             "cpuMillicores": 1000,
-            "memoryMb": 4096
+            "memoryMb": 2048
           },
           "role": "edge"
         }

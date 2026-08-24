@@ -21,10 +21,14 @@ kmod-fs-ext4
 kmod-ikconfig
 kmod-ipt-conntrack
 kmod-ipt-core
+kmod-ipt-extra
+kmod-ipt-filter
 kmod-ipt-ipset
 kmod-ipt-nat
+kmod-ipt-raw
 kmod-netem
 kmod-nf-conntrack
+kmod-nf-nat
 kmod-nfnetlink
 kmod-nft-core
 kmod-nft-nat
@@ -38,4 +42,5 @@ runc
 socat
 tc-full
 tcpdump
+zoneinfo-core
 zstd

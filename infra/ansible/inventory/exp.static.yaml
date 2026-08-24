@@ -10,7 +10,7 @@ all:
           testbed_os: debian
           testbed_control_interface: ens3
           testbed_data_interface: null
-          testbed_cpu_millicores: 1000
+          testbed_cpu_millicores: 2000
           testbed_memory_mb: 4096
     edge:
       hosts:
@@ -24,7 +24,7 @@ all:
           testbed_control_interface: eth0
           testbed_data_interface: eth0
           testbed_cpu_millicores: 1000
-          testbed_memory_mb: 4096
+          testbed_memory_mb: 2048
         exp-edge-2:
           ansible_user: root
           testbed_role: edge
@@ -35,7 +35,7 @@ all:
           testbed_control_interface: eth0
           testbed_data_interface: eth0
           testbed_cpu_millicores: 1000
-          testbed_memory_mb: 4096
+          testbed_memory_mb: 2048
   vars:
     testbed_generated_by: tools/testbed from topology/exp.yaml; do not edit by hand
     testbed_environment: exp
