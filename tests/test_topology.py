@@ -154,3 +154,33 @@ def test_openstack_topologies_name_an_edge_image_built_from_the_pinned_release(p
         f"OpenWrt {versions.openwrt_release()}; publish a new image with "
         "scripts/publish-openwrt-image.sh and update the topology"
     )
+
+
+def _pod_specs_in(document: dict) -> list[dict]:
+    template = (document.get("spec") or {}).get("template") or {}
+    spec = template.get("spec")
+    return [spec] if isinstance(spec, dict) else []
+
+
+@pytest.mark.parametrize(
+    "path",
+    sorted((REPOSITORY_ROOT / "workloads").rglob("*.yaml")),
+    ids=lambda path: str(path.relative_to(REPOSITORY_ROOT)),
+)
+def test_workloads_that_schedule_on_edge_nodes_are_labelled_for_edge_dns(path: Path) -> None:
+    for document in yaml.safe_load_all(path.read_text()):
+        if not isinstance(document, dict):
+            continue
+        for pod_spec in _pod_specs_in(document):
+            selector = pod_spec.get("nodeSelector") or {}
+            selects_edge = selector.get("testbed.thesis.uio.no/role") == "edge" or any(
+                key == "testbed.thesis.uio.no/traffic-role" for key in selector
+            )
+            if not selects_edge:
+                continue
+            labels = (document.get("metadata") or {}).get("labels") or {}
+            assert labels.get("testbed.thesis.uio.no/schedules-on") == "edge", (
+                f"{document.get('kind')}/{document['metadata']['name']} selects an edge node but "
+                "carries no 'testbed.thesis.uio.no/schedules-on: edge' label, so the edge-dns "
+                "component will not give it a resolver that answers without the control plane"
+            )

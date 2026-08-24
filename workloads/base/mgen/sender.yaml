@@ -4,6 +4,7 @@ metadata:
   name: mgen-sender
   namespace: testbed-system
   labels:
+    testbed.thesis.uio.no/schedules-on: edge
     app.kubernetes.io/name: mgen-sender
 spec:
   replicas: 1

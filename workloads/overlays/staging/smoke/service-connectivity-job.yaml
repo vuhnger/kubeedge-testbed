@@ -3,6 +3,8 @@ kind: Job
 metadata:
   name: service-connectivity-smoke
   namespace: testbed-system
+  labels:
+    testbed.thesis.uio.no/schedules-on: edge
 spec:
   backoffLimit: 3
   ttlSecondsAfterFinished: 3600
