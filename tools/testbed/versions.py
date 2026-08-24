@@ -40,6 +40,7 @@ class Versions:
             "KUBEEDGE_VERSION": self._require("kubeedge", "version"),
             "EDGEMESH_VERSION": self._require("edgemesh", "version"),
             "FLUX_VERSION": self._require("flux", "version"),
+            "MGEN_REF": self._require("mgen", "ref"),
             "REGISTRY_HOST": self._require("registry", "host"),
             "REGISTRY_NAMESPACE": self._require("registry", "namespace"),
         }
