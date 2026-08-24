@@ -12,6 +12,16 @@ from .plan import Impairment
 logger = logging.getLogger(__name__)
 
 COMMAND_TIMEOUT_SECONDS = 60
+SSH_OPTIONS = [
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "ConnectTimeout=10",
+    "-o",
+    "ControlMaster=no",
+    "-o",
+    "ControlPath=none",
+]
 LOG_COPY_TIMEOUT_SECONDS = 300
 
 
@@ -117,7 +127,7 @@ class SshNetemDriver:
         except KeyError:
             raise CommandFailed(f"node '{node_name}' is not in the inventory") from None
 
-        argv = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
+        argv = ["ssh", *SSH_OPTIONS]
         if self.jump_host:
             argv += ["-o", f"ProxyJump={self.jump_host}"]
         argv += [f"{user}@{address}", command]
@@ -172,7 +182,7 @@ class SpooledMgenDriver:
         except KeyError:
             raise CommandFailed(f"node '{node_name}' is not in the inventory") from None
 
-        argv = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
+        argv = ["ssh", *SSH_OPTIONS]
         if self.jump_host:
             argv += ["-o", f"ProxyJump={self.jump_host}"]
         argv += [f"{user}@{address}", command]
