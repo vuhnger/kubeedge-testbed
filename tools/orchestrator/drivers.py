@@ -56,6 +56,7 @@ class SshNetemDriver:
     jump_host: str | None = None
     reachability_timeout_seconds: int = 300
     settle_seconds: int = 3
+    probe_timeout_seconds: int = 8
 
     def apply(
         self,
@@ -83,7 +84,7 @@ class SshNetemDriver:
     def _require_unreachable(self, node_name: str) -> None:
         time.sleep(self.settle_seconds)
         try:
-            self._remote(node_name, "true")
+            self._remote(node_name, "true", self.probe_timeout_seconds)
         except CommandFailed:
             return
         raise CommandFailed(
@@ -115,7 +116,7 @@ class SshNetemDriver:
             parts += ["loss", f"{impairment.loss_percent}%"]
         return " ".join(parts)
 
-    def _remote(self, node_name: str, command: str) -> None:
+    def _remote(self, node_name: str, command: str, timeout_seconds: int = COMMAND_TIMEOUT_SECONDS) -> None:
         try:
             user = self.ssh_user_by_node[node_name]
             address = self.address_by_node[node_name]
@@ -127,7 +128,7 @@ class SshNetemDriver:
             argv += ["-o", f"ProxyJump={self.jump_host}"]
         argv += [f"{user}@{address}", command]
 
-        run_command(argv, COMMAND_TIMEOUT_SECONDS)
+        run_command(argv, timeout_seconds)
 
 
 @dataclass(frozen=True)
