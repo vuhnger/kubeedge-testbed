@@ -41,13 +41,13 @@ spec:
               memory: 128Mi
           volumeMounts:
             - name: spool
-              mountPath: /var/lib/testbed/mgen
+              mountPath: /srv/testbed/mgen
             - name: scripts
               mountPath: /etc/mgen
       volumes:
         - name: spool
           hostPath:
-            path: /var/lib/testbed/mgen
+            path: /srv/testbed/mgen
             type: DirectoryOrCreate
         - name: scripts
           configMap:

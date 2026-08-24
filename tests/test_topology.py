@@ -200,3 +200,16 @@ def test_the_metrics_collector_runs_as_the_user_that_owns_its_spool() -> None:
         f"the collector runs as {declared_user} but the role gives its spool directory to "
         f"{expected_owner}, so it cannot write the samples it collects"
     )
+
+
+def test_the_spool_lives_outside_the_tmpfs_that_openwrt_mounts_on_var() -> None:
+    daemonset = yaml.safe_load(
+        (REPOSITORY_ROOT / "workloads/base/edge-metrics-collector/daemonset.yaml").read_text()
+    )
+    volumes = daemonset["spec"]["template"]["spec"]["volumes"]
+    spool = next(volume for volume in volumes if volume["name"] == "spool")
+
+    assert not spool["hostPath"]["path"].startswith("/var/"), (
+        "OpenWrt symlinks /var to /tmp, which is tmpfs, so a spool under /var is lost on every "
+        "reboot and its ownership resets, which is exactly when the samples matter most"
+    )

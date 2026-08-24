@@ -14,7 +14,7 @@ import (
 const (
 	defaultSampleInterval = 5 * time.Second
 	defaultProcRoot       = "/host/proc"
-	defaultSpoolPath      = "/var/lib/testbed/metrics.ndjson"
+	defaultSpoolPath      = "/srv/testbed/metrics.ndjson"
 )
 
 func main() {
