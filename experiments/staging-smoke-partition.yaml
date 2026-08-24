@@ -1,0 +1,17 @@
+name: staging-smoke-partition
+environment: staging
+repetitions: 1
+
+traffic:
+  script: constant-udp.mgn
+  protocol: UDP
+  duration_seconds: 90
+
+cycles:
+  - target_node: staging-edge-2
+    hold_seconds: 20
+    recover_seconds: 20
+    impairment:
+      delay_ms: 0
+      jitter_ms: 0
+      loss_percent: 100
