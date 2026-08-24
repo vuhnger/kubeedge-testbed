@@ -31,7 +31,13 @@ class RecordingImpairmentDriver:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str, str]] = []
 
-    def apply(self, node_name: str, interface: str, impairment: Impairment) -> None:
+    def apply(
+        self,
+        node_name: str,
+        interface: str,
+        impairment: Impairment,
+        restore_after_seconds: int,
+    ) -> None:
         self.calls.append(("apply", node_name, interface))
 
     def clear(self, node_name: str, interface: str) -> None:
@@ -105,8 +111,14 @@ def test_runner_impairs_and_restores_once_per_repetition(tmp_path: Path) -> None
 
 def test_runner_restores_the_node_when_a_cycle_raises(tmp_path: Path) -> None:
     class FailingImpairmentDriver(RecordingImpairmentDriver):
-        def apply(self, node_name: str, interface: str, impairment: Impairment) -> None:
-            super().apply(node_name, interface, impairment)
+        def apply(
+            self,
+            node_name: str,
+            interface: str,
+            impairment: Impairment,
+            restore_after_seconds: int,
+        ) -> None:
+            super().apply(node_name, interface, impairment, restore_after_seconds)
             raise RuntimeError("ssh unreachable")
 
     impairment_driver = FailingImpairmentDriver()
@@ -140,3 +152,65 @@ def test_loss_above_one_hundred_percent_is_rejected(tmp_path: Path) -> None:
 def test_total_seconds_covers_every_repetition(tmp_path: Path) -> None:
     plan = load_plan(write_plan(tmp_path, MINIMAL_PLAN))
     assert plan.total_seconds == 2 * (5 + 5)
+
+
+def test_a_full_partition_that_leaves_the_node_reachable_is_a_failure(monkeypatch) -> None:
+    from orchestrator import drivers
+
+    monkeypatch.setattr(drivers, "run_command", lambda argv, timeout_seconds: "impaired\n")
+    driver = drivers.SshNetemDriver(
+        ssh_user_by_node={"edge": "root"},
+        address_by_node={"edge": "10.0.0.2"},
+    )
+
+    with pytest.raises(drivers.CommandFailed, match="still answers management traffic"):
+        driver.apply("edge", "eth0", Impairment(delay_ms=0, jitter_ms=0, loss_percent=100.0), 30)
+
+
+def test_losing_management_while_partitioning_is_the_expected_outcome(monkeypatch) -> None:
+    from orchestrator import drivers
+
+    def always_fails(argv: list[str], timeout_seconds: int) -> str:
+        raise drivers.CommandFailed("connection closed")
+
+    monkeypatch.setattr(drivers, "run_command", always_fails)
+    driver = drivers.SshNetemDriver(
+        ssh_user_by_node={"edge": "root"},
+        address_by_node={"edge": "10.0.0.2"},
+    )
+
+    driver.apply("edge", "eth0", Impairment(delay_ms=0, jitter_ms=0, loss_percent=100.0), 30)
+
+
+def test_a_partial_impairment_that_cannot_be_applied_is_reported(monkeypatch) -> None:
+    from orchestrator import drivers
+
+    def always_fails(argv: list[str], timeout_seconds: int) -> str:
+        raise drivers.CommandFailed("no route to host")
+
+    monkeypatch.setattr(drivers, "run_command", always_fails)
+    driver = drivers.SshNetemDriver(
+        ssh_user_by_node={"edge": "root"},
+        address_by_node={"edge": "10.0.0.2"},
+    )
+
+    with pytest.raises(drivers.CommandFailed, match="no route to host"):
+        driver.apply("edge", "eth0", Impairment(delay_ms=50, jitter_ms=5, loss_percent=1.0), 30)
+
+
+def test_the_impairment_schedules_its_own_restore_on_the_node(monkeypatch) -> None:
+    from orchestrator import drivers
+
+    issued: list[str] = []
+    monkeypatch.setattr(drivers, "run_command", lambda argv, timeout_seconds: issued.append(argv[-1]) or "")
+    driver = drivers.SshNetemDriver(
+        ssh_user_by_node={"edge": "root"},
+        address_by_node={"edge": "10.0.0.2"},
+        jump_host="debian@10.0.0.1",
+    )
+
+    driver.apply("edge", "eth0", Impairment(delay_ms=100, jitter_ms=10, loss_percent=0.0), 45)
+
+    assert "tc qdisc replace dev eth0 root netem delay 100ms 10ms" in issued[0]
+    assert "sleep 45" in issued[0]
+    assert "tc qdisc del dev eth0 root" in issued[0]

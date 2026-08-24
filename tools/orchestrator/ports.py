@@ -6,7 +6,13 @@ from .plan import Impairment
 
 
 class ImpairmentDriver(Protocol):
-    def apply(self, node_name: str, interface: str, impairment: Impairment) -> None: ...
+    def apply(
+        self,
+        node_name: str,
+        interface: str,
+        impairment: Impairment,
+        restore_after_seconds: int,
+    ) -> None: ...
 
     def clear(self, node_name: str, interface: str) -> None: ...
 
