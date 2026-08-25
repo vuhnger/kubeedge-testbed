@@ -25,8 +25,17 @@ SSH_OPTIONS = [
 LOG_COPY_TIMEOUT_SECONDS = 300
 
 
+SSH_TRANSPORT_FAILURE_EXIT_CODE = 255
+
+
 class CommandFailed(RuntimeError):
-    pass
+    def __init__(self, message: str, exit_code: int | None = None) -> None:
+        super().__init__(message)
+        self.exit_code = exit_code
+
+    @property
+    def was_answered_by_the_node(self) -> bool:
+        return self.exit_code not in (None, SSH_TRANSPORT_FAILURE_EXIT_CODE)
 
 
 def run_command(argv: list[str], timeout_seconds: int) -> str:
@@ -44,9 +53,21 @@ def run_command(argv: list[str], timeout_seconds: int) -> str:
 
     if completed.returncode != 0:
         raise CommandFailed(
-            f"{shlex.join(argv)} exited with {completed.returncode}: {completed.stderr.strip()}"
+            f"{shlex.join(argv)} exited with {completed.returncode}: {completed.stderr.strip()}",
+            exit_code=completed.returncode,
         )
     return completed.stdout
+
+
+def _netem_arguments(impairment: Impairment) -> list[str]:
+    arguments: list[str] = []
+    if impairment.delay_ms > 0:
+        arguments += ["delay", f"{impairment.delay_ms}ms"]
+        if impairment.jitter_ms > 0:
+            arguments += [f"{impairment.jitter_ms}ms"]
+    if impairment.loss_percent > 0:
+        arguments += ["loss", f"{impairment.loss_percent}%"]
+    return arguments
 
 
 @dataclass(frozen=True)
@@ -55,8 +76,11 @@ class SshNetemDriver:
     address_by_node: dict[str, str]
     jump_host: str | None = None
     reachability_timeout_seconds: int = 300
-    settle_seconds: int = 3
+    settle_seconds: int = 1
     probe_timeout_seconds: int = 8
+    schedule_timeout_seconds: int = 15
+    partition_confirmation_seconds: int = 5
+    hold_program: str = "/usr/local/bin/netem-hold"
 
     def apply(
         self,
@@ -66,10 +90,43 @@ class SshNetemDriver:
         restore_after_seconds: int,
     ) -> None:
         self._require_no_impairment_in_flight(node_name, interface)
-        self._remote(node_name, self._schedule_on_the_node(interface, impairment, restore_after_seconds))
 
-        if impairment.is_full_partition:
-            self._require_unreachable(node_name)
+        command = self._impair_and_schedule_restore(interface, impairment, restore_after_seconds)
+        if not impairment.is_full_partition:
+            self._remote(node_name, command, self.schedule_timeout_seconds)
+            logger.info("%s accepted the impairment and stayed reachable", node_name)
+            return
+
+        self._require_room_to_confirm_the_partition(restore_after_seconds)
+        try:
+            self._remote(node_name, command, self.partition_confirmation_seconds)
+            logger.info("%s still answered while a full partition was applied to it", node_name)
+        except CommandFailed as error:
+            if error.was_answered_by_the_node:
+                raise
+            logger.info("lost management to %s while impairing it, which is the point", node_name)
+
+        self._require_unreachable(node_name)
+
+    def _require_room_to_confirm_the_partition(self, restore_after_seconds: int) -> None:
+        seconds_needed = (
+            self.partition_confirmation_seconds + self.settle_seconds + self.probe_timeout_seconds
+        )
+        if restore_after_seconds > seconds_needed:
+            return
+        raise CommandFailed(
+            f"a {restore_after_seconds}s partition leaves no room to confirm itself: confirming it "
+            f"takes up to {seconds_needed}s, so the probe would land after the node on which the "
+            "impairment expires had already recovered, and a recovered node looks exactly like an "
+            "impairment that never took effect"
+        )
+
+    def _impair_and_schedule_restore(
+        self, interface: str, impairment: Impairment, restore_after_seconds: int
+    ) -> str:
+        return " ".join(
+            [self.hold_program, interface, str(restore_after_seconds), *_netem_arguments(impairment)]
+        )
 
     def clear(self, node_name: str, interface: str) -> None:
         deadline = time.monotonic() + self.reachability_timeout_seconds
@@ -101,38 +158,29 @@ class SshNetemDriver:
 
     def _require_unreachable(self, node_name: str) -> None:
         time.sleep(self.settle_seconds)
+        started = time.monotonic()
         try:
             self._remote(node_name, "true", self.probe_timeout_seconds)
         except CommandFailed:
+            logger.info(
+                "%s stopped answering after %.1fs, the partition is in effect",
+                node_name,
+                time.monotonic() - started,
+            )
             return
+        logger.error(
+            "%s answered in %.1fs, %.0fs after the impairment was scheduled",
+            node_name,
+            time.monotonic() - started,
+            self.settle_seconds + time.monotonic() - started,
+        )
         raise CommandFailed(
             f"{node_name} still answers management traffic after a full partition was applied, "
             "so the impairment did not take effect and the measurement would be meaningless"
         )
 
-    def _schedule_on_the_node(
-        self, interface: str, impairment: Impairment, restore_after_seconds: int
-    ) -> str:
-        cycle = shlex.quote(
-            f"{self._replace_qdisc_command(interface, impairment)}; "
-            f"remaining={restore_after_seconds}; "
-            'while [ "$remaining" -gt 0 ]; do sleep 1; remaining=$((remaining - 1)); done; '
-            f"{self._clear_command(interface)}"
-        )
-        return f"(setsid nohup sh -c {cycle} >/dev/null 2>&1 </dev/null &); echo scheduled"
-
     def _clear_command(self, interface: str) -> str:
         return f"tc qdisc del dev {interface} root 2>/dev/null || true"
-
-    def _replace_qdisc_command(self, interface: str, impairment: Impairment) -> str:
-        parts = ["tc", "qdisc", "replace", "dev", interface, "root", "netem"]
-        if impairment.delay_ms > 0:
-            parts += ["delay", f"{impairment.delay_ms}ms"]
-            if impairment.jitter_ms > 0:
-                parts += [f"{impairment.jitter_ms}ms"]
-        if impairment.loss_percent > 0:
-            parts += ["loss", f"{impairment.loss_percent}%"]
-        return " ".join(parts)
 
     def _remote(self, node_name: str, command: str, timeout_seconds: int = COMMAND_TIMEOUT_SECONDS) -> None:
         self._read(node_name, command, timeout_seconds)
@@ -171,6 +219,13 @@ class SpooledMgenDriver:
 
     def stop(self) -> None:
         self._remote(self.sender_node, "pkill -x mgen 2>/dev/null || true")
+
+    def packets_received(self) -> int:
+        counted = self._remote(
+            self.receiver_node,
+            f"grep -c RECV {shlex.quote(self._path('receiver.log'))} 2>/dev/null || true",
+        )
+        return int(counted.strip() or 0)
 
     def collect_logs(self, destination_directory: str) -> list[str]:
         destination = Path(destination_directory)
