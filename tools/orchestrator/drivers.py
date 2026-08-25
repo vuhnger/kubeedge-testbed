@@ -49,6 +49,17 @@ def run_command(argv: list[str], timeout_seconds: int) -> str:
     return completed.stdout
 
 
+def _netem_arguments(impairment: Impairment) -> list[str]:
+    arguments: list[str] = []
+    if impairment.delay_ms > 0:
+        arguments += ["delay", f"{impairment.delay_ms}ms"]
+        if impairment.jitter_ms > 0:
+            arguments += [f"{impairment.jitter_ms}ms"]
+    if impairment.loss_percent > 0:
+        arguments += ["loss", f"{impairment.loss_percent}%"]
+    return arguments
+
+
 @dataclass(frozen=True)
 class SshNetemDriver:
     ssh_user_by_node: dict[str, str]
@@ -58,7 +69,7 @@ class SshNetemDriver:
     settle_seconds: int = 3
     probe_timeout_seconds: int = 8
     schedule_timeout_seconds: int = 15
-    deadline_directory: str = "/srv/testbed/netem"
+    hold_program: str = "netem-hold"
 
     def apply(
         self,
@@ -84,13 +95,8 @@ class SshNetemDriver:
     def _impair_and_schedule_restore(
         self, interface: str, impairment: Impairment, restore_after_seconds: int
     ) -> str:
-        deadline_file = f"{self.deadline_directory}/{interface}.deadline"
-        return (
-            f"mkdir -p {self.deadline_directory} && "
-            "now=$(date +%s) && "
-            f"deadline=$((now + {restore_after_seconds})) && "
-            f'printf "%s" "$deadline" > {deadline_file} && '
-            f"{self._replace_qdisc_command(interface, impairment)} && echo impaired"
+        return " ".join(
+            [self.hold_program, interface, str(restore_after_seconds), *_netem_arguments(impairment)]
         )
 
     def clear(self, node_name: str, interface: str) -> None:
@@ -146,16 +152,6 @@ class SshNetemDriver:
 
     def _clear_command(self, interface: str) -> str:
         return f"tc qdisc del dev {interface} root 2>/dev/null || true"
-
-    def _replace_qdisc_command(self, interface: str, impairment: Impairment) -> str:
-        parts = ["tc", "qdisc", "replace", "dev", interface, "root", "netem"]
-        if impairment.delay_ms > 0:
-            parts += ["delay", f"{impairment.delay_ms}ms"]
-            if impairment.jitter_ms > 0:
-                parts += [f"{impairment.jitter_ms}ms"]
-        if impairment.loss_percent > 0:
-            parts += ["loss", f"{impairment.loss_percent}%"]
-        return " ".join(parts)
 
     def _remote(self, node_name: str, command: str, timeout_seconds: int = COMMAND_TIMEOUT_SECONDS) -> None:
         self._read(node_name, command, timeout_seconds)

@@ -3,9 +3,19 @@ set -u
 
 DEADLINE_DIRECTORY="${NETEM_DEADLINE_DIRECTORY:-/srv/testbed/netem}"
 POLL_SECONDS="${NETEM_POLL_SECONDS:-1}"
+MAX_HOLD_SECONDS="${NETEM_MAX_HOLD_SECONDS:-600}"
 
 mkdir -p "${DEADLINE_DIRECTORY}"
 logger -t netem-warden "watching ${DEADLINE_DIRECTORY} for expired impairments"
+
+seconds_since_boot() {
+    sed 's/[.].*//' /proc/uptime
+}
+
+discard_deadline() {
+    logger -t netem-warden "$2"
+    rm -f "$1"
+}
 
 restore_if_expired() {
     deadline_file="$1"
@@ -13,13 +23,18 @@ restore_if_expired() {
 
     case "${deadline}" in
         '' | *[!0-9]*)
-            logger -t netem-warden "discarding unreadable deadline in ${deadline_file}"
-            rm -f "${deadline_file}"
+            discard_deadline "${deadline_file}" "discarding unreadable deadline in ${deadline_file}"
             return
             ;;
     esac
 
-    [ "$(date +%s)" -lt "${deadline}" ] && return
+    now="$(seconds_since_boot)"
+    if [ "$((deadline - now))" -gt "${MAX_HOLD_SECONDS}" ]; then
+        discard_deadline "${deadline_file}" "discarding ${deadline_file}, it outlives the longest hold this testbed asks for"
+        return
+    fi
+
+    [ "${now}" -lt "${deadline}" ] && return
 
     interface="$(basename "${deadline_file}" .deadline)"
     tc qdisc del dev "${interface}" root 2>/dev/null

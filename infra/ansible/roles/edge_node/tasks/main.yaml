@@ -69,19 +69,23 @@
   register: spool_directory
   changed_when: "'changed' in spool_directory.stdout"
 
-- name: Install the warden that restores an expired impairment
+- name: Install the programs that impair a link and restore it again
   ansible.builtin.raw: |
     mkdir -p /srv/testbed/netem /usr/local/bin
     cat > /usr/local/bin/netem-warden.new <<'WARDEN'
     {{ lookup('file', edge_warden_program) }}
     WARDEN
     chmod 0755 /usr/local/bin/netem-warden.new
+    cat > /usr/local/bin/netem-hold.new <<'HOLD'
+    {{ lookup('file', edge_hold_program) }}
+    HOLD
+    chmod 0755 /usr/local/bin/netem-hold.new
     cat > /etc/init.d/netem-warden.new <<'INIT'
     {{ lookup('file', edge_warden_service) }}
     INIT
     chmod 0755 /etc/init.d/netem-warden.new
     changed=no
-    for target in /usr/local/bin/netem-warden /etc/init.d/netem-warden; do
+    for target in /usr/local/bin/netem-warden /usr/local/bin/netem-hold /etc/init.d/netem-warden; do
       if ! cmp -s "${target}.new" "${target}"; then
         mv "${target}.new" "${target}"
         changed=yes

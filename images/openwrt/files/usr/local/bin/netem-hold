@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+
+INTERFACE="${1:?usage: netem-hold <interface> <hold-seconds> [netem arguments]}"
+HOLD_SECONDS="${2:?usage: netem-hold <interface> <hold-seconds> [netem arguments]}"
+shift 2
+
+DEADLINE_DIRECTORY="${NETEM_DEADLINE_DIRECTORY:-/srv/testbed/netem}"
+
+seconds_since_boot() {
+    sed 's/[.].*//' /proc/uptime
+}
+
+mkdir -p "${DEADLINE_DIRECTORY}"
+boot_seconds="$(seconds_since_boot)"
+printf '%s' "$((boot_seconds + HOLD_SECONDS))" > "${DEADLINE_DIRECTORY}/${INTERFACE}.deadline"
+
+tc qdisc replace dev "${INTERFACE}" root netem "$@"
+echo impaired

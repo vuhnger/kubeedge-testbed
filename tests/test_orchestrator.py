@@ -181,20 +181,18 @@ def test_the_deadline_reaches_the_node_before_the_link_degrades(monkeypatch) -> 
 
     driver.apply("edge", "eth0", Impairment(delay_ms=0, jitter_ms=0, loss_percent=50.0), 30)
 
-    scheduled = next(command for command in issued if "tc qdisc replace" in command)
-    assert scheduled.index("eth0.deadline") < scheduled.index("tc qdisc replace"), (
-        "the deadline must be on disk before the link degrades, because the warden on the node "
-        "is what lifts the partition once the ssh session is gone"
+    scheduled = next(command for command in issued if "netem-hold" in command)
+    assert scheduled == "netem-hold eth0 30 loss 50.0%", (
+        "the node owns both the deadline and the qdisc, so the orchestrator only names the "
+        "interface, the hold and the impairment"
     )
-    assert "tc qdisc replace dev eth0 root netem loss 50.0%" in scheduled
-    assert "deadline=$((now + 30))" in scheduled
 
 
 def test_failing_to_impair_a_reachable_node_is_reported(monkeypatch) -> None:
     from orchestrator import drivers
 
     def fails_once_impairing(argv: list[str], timeout_seconds: int) -> str:
-        if "tc qdisc replace" in argv[-1]:
+        if "netem-hold" in argv[-1]:
             raise drivers.CommandFailed("no route to host")
         return "fq_codel"
 
@@ -239,11 +237,12 @@ def test_the_impairment_schedules_its_own_restore_on_the_node(monkeypatch) -> No
 
     driver.apply("edge", "eth0", Impairment(delay_ms=100, jitter_ms=10, loss_percent=0.0), 45)
 
-    scheduled = next(command for command in issued if "tc qdisc replace" in command)
-    assert "tc qdisc replace dev eth0 root netem delay 100ms 10ms" in scheduled
-    assert "deadline=$((now + 45))" in scheduled
-    assert "/srv/testbed/netem/eth0.deadline" in scheduled
-    assert "$(( $(date" not in scheduled
+    scheduled = next(command for command in issued if "netem-hold" in command)
+    assert scheduled == "netem-hold eth0 45 delay 100ms 10ms"
+    assert "date" not in scheduled, (
+        "a deadline read off the wall clock expires early when sysntpd steps a clock that "
+        "started without a battery-backed time source"
+    )
 
 
 def write_inventory(directory: Path) -> Path:
