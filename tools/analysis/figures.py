@@ -90,25 +90,32 @@ def delivery_ratio_per_phase(analysis: RunAnalysis):
     values: list[float] = []
     colours: list[str] = []
 
-    for window in analysis.windows:
-        for phase, delivery in (
-            ("before", window.before),
-            ("link down", window.during),
-            ("after", window.after),
-        ):
-            ratio = delivery.delivery_ratio
-            if ratio is None:
-                continue
-            labels.append(f"{window.repetition}\n{phase}")
-            values.append(ratio * 100)
-            colours.append(PARTITION if phase == "link down" else DELIVERED)
+    def add(label: str, delivery, colour: str) -> None:
+        ratio = delivery.delivery_ratio
+        if ratio is None:
+            return
+        labels.append(label)
+        values.append(ratio * 100)
+        colours.append(colour)
+
+    for position, window in enumerate(analysis.windows):
+        if position == 0:
+            add("baseline", window.before, DELIVERED)
+        add(f"link down\n{window.repetition}", window.during, PARTITION)
+        add(_span_after(window, position, len(analysis.windows)), window.after, DELIVERED)
 
     figure, axes = _blank_axes()
     _labelled_bars(axes, labels, values, colours, "{:.1f}")
     axes.set_ylabel("packets delivered, per cent of sent")
     axes.set_ylim(0, 105)
-    axes.set_title("Delivery in each phase of every repetition")
+    axes.set_title("Delivery in every span of the run, in order")
     return figure
+
+
+def _span_after(window: WindowOutcome, position: int, total: int) -> str:
+    if position + 1 == total:
+        return "tail"
+    return f"between\n{window.repetition}-{window.repetition + 1}"
 
 
 def cpu_per_node(costs: Sequence[NodeCost]):
