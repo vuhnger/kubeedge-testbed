@@ -9,4 +9,4 @@ resources:
 
 images:
   - name: ghcr.io/vuhnger/mgen
-    newTag: "sha-94b23a0"
+    newTag: "sha-7f4b4f6"
