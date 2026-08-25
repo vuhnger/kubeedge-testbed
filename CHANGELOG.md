@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.1](https://github.com/vuhnger/kubeedge-testbed/compare/v0.7.0...v0.7.1) (2026-08-25)
+
+
+### Bug Fixes
+
+* **analysis:** say that the storage slope belongs to the traffic generator ([#51](https://github.com/vuhnger/kubeedge-testbed/issues/51)) ([a20d1ac](https://github.com/vuhnger/kubeedge-testbed/commit/a20d1ac68ce3b848b9282165823b9d0ce664c36d))
+
 ## [0.7.0](https://github.com/vuhnger/kubeedge-testbed/compare/v0.6.0...v0.7.0) (2026-08-25)
 
 
