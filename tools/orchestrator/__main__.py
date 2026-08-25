@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import functools
 import logging
 import sys
 import time
@@ -12,6 +13,8 @@ from .drivers import CommandFailed
 from .plan import PlanError, load_plan
 from .runner import ExperimentRunner, MeasuredTestbed, utc_now
 from .wiring import WiringError, load_environment, record_as_json
+
+INVENTORY_TIMEOUT_SECONDS = 300
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -56,6 +59,11 @@ def _figure_arguments(command: argparse.ArgumentParser) -> None:
 
 def _no_arguments(command: argparse.ArgumentParser) -> None:
     return None
+
+
+def _inventory_arguments(command: argparse.ArgumentParser) -> None:
+    command.add_argument("--environment", required=True)
+    command.add_argument("--into", type=Path, required=True)
 
 
 def _run(arguments: argparse.Namespace) -> int:
@@ -166,6 +174,36 @@ def _figures(arguments: argparse.Namespace) -> int:
     return 0
 
 
+def _inventory(arguments: argparse.Namespace) -> int:
+    from analysis.installation import as_markdown, write_installation_figures
+    from testbed.installation import InventoryError, as_json
+
+    from .inventory import collect_inventory
+
+    try:
+        environment = load_environment(arguments.repository_root.resolve(), arguments.environment)
+        shell = environment.remote_shell()
+        read = functools.partial(_read_for_the_inventory, shell)
+        inventories = [collect_inventory(node, read) for node in environment.edge_nodes]
+    except (WiringError, CommandFailed, InventoryError) as error:
+        return _report(error)
+
+    destination = arguments.into.expanduser()
+    destination.mkdir(parents=True, exist_ok=True)
+    written = [destination / "inventory.json", destination / "installation.md"]
+    written[0].write_text(as_json(inventories))
+    written[1].write_text(as_markdown(inventories))
+    written += write_installation_figures(inventories, destination)
+
+    for path in written:
+        sys.stdout.write(f"wrote {path}\n")
+    return 0
+
+
+def _read_for_the_inventory(shell, node: str, command: str) -> str:
+    return shell.read(node, command, timeout_seconds=INVENTORY_TIMEOUT_SECONDS)
+
+
 def _report(error: Exception) -> int:
     sys.stderr.write(f"{error}\n")
     return 1
@@ -181,6 +219,7 @@ COMMANDS: tuple[tuple[str, Handler, Describe], ...] = (
     ("ingest", _ingest, _results_arguments),
     ("analyse", _analyse, _run_id_arguments),
     ("figures", _figures, _figure_arguments),
+    ("inventory", _inventory, _inventory_arguments),
 )
 
 
