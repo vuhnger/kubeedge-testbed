@@ -83,6 +83,7 @@ class NodeCost:
     intervals: int
     cpu_busy_fraction: Distribution | None
     memory_used_bytes: Distribution | None
+    memory_total_bytes: int | None = None
 
 
 @dataclass(frozen=True)
@@ -324,6 +325,7 @@ def node_costs_in(resources: Sequence[ResourceSample]) -> list[NodeCost]:
                 memory_used_bytes=describe(
                     [float(sample.memory_total_bytes - sample.memory_available_bytes) for sample in ordered]
                 ),
+                memory_total_bytes=max((sample.memory_total_bytes for sample in ordered), default=None),
             )
         )
     return costs

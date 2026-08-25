@@ -358,6 +358,7 @@ def test_every_figure_is_written_as_its_own_file(tmp_path) -> None:
         "unit-run-delivery-per-phase.png",
         "unit-run-cpu-per-node.png",
         "unit-run-memory-per-node.png",
+        "README.md",
     ]
     assert all(path.stat().st_size > 0 for path in written)
 
@@ -407,3 +408,23 @@ def test_the_phase_before_a_partition_excludes_the_previous_partition() -> None:
         "second window's baseline, which reads as a service that degrades with every cycle"
     )
     assert second.before.sent > 0
+
+
+def test_the_context_file_says_why_the_service_path_needs_edgemesh() -> None:
+    from analysis.figures import context_of
+
+    observations = RunObservations(
+        run_id="unit",
+        plan="unit",
+        environment="unit",
+        started_at=START,
+        sent=sent_every_tenth_of_a_second(10),
+    )
+
+    context = context_of(analyse(observations))
+
+    assert "no kube-proxy" in context, (
+        "a figure of a delivery ratio means nothing to a reader who does not know that the "
+        "service name only resolves because EdgeMesh proxies it"
+    )
+    assert "netem loss 100%" in context
