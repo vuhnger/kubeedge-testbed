@@ -4,6 +4,7 @@ import argparse
 import sys
 from pathlib import Path
 
+from .diagram import as_excalidraw_scene
 from .renderers import render_all
 from .topology import TopologyError, load_topology
 from .versions import VersionsError, load_versions
@@ -13,9 +14,10 @@ TOPOLOGY_DIRECTORY = Path("topology")
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="testbed")
-    parser.add_argument("command", choices=("generate", "check", "versions"))
+    parser.add_argument("command", choices=("generate", "check", "versions", "diagram"))
     parser.add_argument("--environment", action="append", dest="environments", default=None)
     parser.add_argument("--repository-root", type=Path, default=Path.cwd())
+    parser.add_argument("--into", type=Path, default=None)
     arguments = parser.parse_args(argv)
 
     repository_root = arguments.repository_root.resolve()
@@ -28,6 +30,9 @@ def main(argv: list[str] | None = None) -> int:
         print("no topology files found under topology/", file=sys.stderr)
         return 1
 
+    if arguments.command == "diagram":
+        return _write_diagrams(sources, arguments.into)
+
     try:
         rendered = _render_every_topology(repository_root, sources)
     except TopologyError as error:
@@ -37,6 +42,25 @@ def main(argv: list[str] | None = None) -> int:
     if arguments.command == "generate":
         return _write_files(repository_root, rendered)
     return _report_drift(repository_root, rendered)
+
+
+def _write_diagrams(sources: list[Path], into: Path | None) -> int:
+    if into is None:
+        print("'diagram' needs --into <directory> to write the scenes to", file=sys.stderr)
+        return 1
+
+    destination = into.expanduser()
+    destination.mkdir(parents=True, exist_ok=True)
+    for source in sources:
+        try:
+            topology = load_topology(source)
+        except TopologyError as error:
+            print(f"invalid topology: {error}", file=sys.stderr)
+            return 1
+        scene = destination / f"{topology.environment}-cluster.excalidraw"
+        scene.write_text(as_excalidraw_scene(topology))
+        print(f"wrote {scene}")
+    return 0
 
 
 def _print_versions(repository_root: Path) -> int:
