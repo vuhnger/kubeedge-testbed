@@ -32,7 +32,15 @@ run_requested_experiment() {
 
   log_file="${MGEN_SPOOL_DIRECTORY}/${run_id}.log"
   resolved_script="/tmp/${run_id}.mgn"
-  sed "s|MGEN_TARGET|${MGEN_TARGET_SERVICE}|g" "${script_path}" > "${resolved_script}"
+  sed -e "s|MGEN_TARGET|${MGEN_TARGET_SERVICE}|g" \
+      -e "s|MGEN_DURATION|${duration_seconds}.0|g" \
+      "${script_path}" > "${resolved_script}"
+
+  if grep -q "MGEN_TARGET\|MGEN_DURATION" "${resolved_script}"; then
+    echo "script ${script_name} still holds an unresolved placeholder" >&2
+    printf 'unresolved placeholder in %s\n' "${script_name}" > "${MGEN_SPOOL_DIRECTORY}/${run_id}.error"
+    return
+  fi
 
   echo "starting run ${run_id} from ${script_name} for ${duration_seconds}s"
 
