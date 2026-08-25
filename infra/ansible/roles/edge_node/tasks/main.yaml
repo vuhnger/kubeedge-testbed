@@ -69,6 +69,79 @@
   register: spool_directory
   changed_when: "'changed' in spool_directory.stdout"
 
+- name: Install the programs that impair a link and restore it again
+  ansible.builtin.raw: |
+    mkdir -p /srv/testbed/netem /usr/local/bin
+    cat > /usr/local/bin/netem-warden.new <<'WARDEN'
+    {{ lookup('file', edge_warden_program) }}
+    WARDEN
+    chmod 0755 /usr/local/bin/netem-warden.new
+    cat > /usr/local/bin/netem-hold.new <<'HOLD'
+    {{ lookup('file', edge_hold_program) }}
+    HOLD
+    chmod 0755 /usr/local/bin/netem-hold.new
+    cat > /etc/init.d/netem-warden.new <<'INIT'
+    {{ lookup('file', edge_warden_service) }}
+    INIT
+    chmod 0755 /etc/init.d/netem-warden.new
+    changed=no
+    for target in /usr/local/bin/netem-warden /usr/local/bin/netem-hold /etc/init.d/netem-warden; do
+      if ! cmp -s "${target}.new" "${target}"; then
+        mv "${target}.new" "${target}"
+        changed=yes
+      else
+        rm -f "${target}.new"
+      fi
+    done
+    /etc/init.d/netem-warden enable
+    if [ "${changed}" = yes ] || ! pidof netem-warden > /dev/null; then
+      /etc/init.d/netem-warden restart
+      echo changed
+    else
+      echo unchanged
+    fi
+  register: netem_warden
+  changed_when: "'changed' in netem_warden.stdout"
+
+- name: Open the EdgeMesh tunnel port to the other testbed nodes
+  ansible.builtin.raw: |
+    wanted="{{ edgemesh_tunnel_peers | join(' ') }}"
+    if [ -z "${wanted}" ]; then
+      echo "no peer addresses to allow, refusing to open the tunnel port to everyone" >&2
+      exit 1
+    fi
+    index=$(uci show firewall | sed -n "s/^firewall\.@rule\[\([0-9]*\)\]\.name='{{ edgemesh_tunnel_rule_name }}'$/\1/p")
+    if [ -n "${index}" ]; then
+      current=$(uci -q get firewall.@rule[${index}].src_ip | tr '\n' ' ')
+      if [ "${current% }" = "${wanted}" ]; then
+        echo unchanged
+        exit 0
+      fi
+      uci -q delete firewall.@rule[${index}]
+    fi
+    uci -q batch <<UCI
+    add firewall rule
+    set firewall.@rule[-1].name='{{ edgemesh_tunnel_rule_name }}'
+    set firewall.@rule[-1].src='wan'
+    set firewall.@rule[-1].proto='tcp'
+    set firewall.@rule[-1].dest_port='{{ edgemesh_tunnel_port }}'
+    set firewall.@rule[-1].target='ACCEPT'
+    UCI
+    for peer in ${wanted}; do
+      uci add_list firewall.@rule[-1].src_ip="${peer}"
+    done
+    uci commit firewall
+    /etc/init.d/firewall reload > /dev/null 2>&1
+    echo changed
+  vars:
+    edgemesh_tunnel_peers: >-
+      {{ groups['all']
+         | map('extract', hostvars, 'ansible_host')
+         | reject('equalto', hostvars[inventory_hostname].ansible_host)
+         | list }}
+  register: edgemesh_tunnel_rule
+  changed_when: "'changed' in edgemesh_tunnel_rule.stdout"
+
 - name: Write the edgecore configuration
   ansible.builtin.raw: |
     mkdir -p /etc/kubeedge/config
@@ -145,15 +218,40 @@
 
 - name: Write the CNI configuration
   ansible.builtin.raw: |
-    cat > /etc/cni/net.d/10-testbed-bridge.conflist <<'CNI'
+    mkdir -p /etc/cni/net.d
+    cat > /etc/cni/net.d/10-testbed-bridge.conflist.new <<'CNI'
     {{ lookup('template', 'cni-bridge.conflist.j2', template_vars={'pod_cidr': assigned_pod_cidr.stdout}) }}
     CNI
+    if cmp -s /etc/cni/net.d/10-testbed-bridge.conflist.new /etc/cni/net.d/10-testbed-bridge.conflist; then
+      rm /etc/cni/net.d/10-testbed-bridge.conflist.new
+      echo unchanged
+    else
+      mv /etc/cni/net.d/10-testbed-bridge.conflist.new /etc/cni/net.d/10-testbed-bridge.conflist
+      echo written
+    fi
   register: cni_written
-  changed_when: true
+  changed_when: "'written' in cni_written.stdout"
 
 - name: Restart edgecore so it picks up the CNI configuration
   ansible.builtin.raw: /etc/init.d/edgecore restart
   when: cni_written.changed or edgecore_config.changed
+  register: edgecore_restarted
+
+- name: Rebuild the pods whose mounted volumes the edgecore restart invalidated
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      k3s kubectl get pod --all-namespaces \
+        --field-selector spec.nodeName={{ inventory_hostname }} \
+        --output jsonpath='{range .items[*]}{.metadata.namespace} {.metadata.name}{"\n"}{end}' \
+        | while read -r namespace name; do
+            [ -n "${name}" ] || continue
+            k3s kubectl delete pod --namespace "${namespace}" "${name}" --wait=false
+          done
+    executable: /bin/bash
+  delegate_to: "{{ groups['cloud'] | first }}"
+  become: true
+  when: edgecore_restarted.changed
 
 - name: Confirm the node reports Ready
   ansible.builtin.command:

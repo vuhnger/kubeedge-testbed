@@ -1,3 +1,8 @@
 edge_container_runtime_endpoint: unix:///run/containerd/containerd.sock
 edge_spool_directory: /srv/testbed
 edge_spool_owner_uid: 65532
+edge_warden_program: ../../../../images/openwrt/files/usr/local/bin/netem-warden
+edge_hold_program: ../../../../images/openwrt/files/usr/local/bin/netem-hold
+edge_warden_service: ../../../../images/openwrt/files/etc/init.d/netem-warden
+edgemesh_tunnel_port: 20006
+edgemesh_tunnel_rule_name: Allow-EdgeMesh-Tunnel
