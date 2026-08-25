@@ -1,3 +1,13 @@
+variable "management_source_cidrs" {
+  type        = list(string)
+  description = "IPv4 ranges allowed to reach SSH and the Kubernetes API on the bastion."
+
+  validation {
+    condition     = length(var.management_source_cidrs) > 0 && !contains(var.management_source_cidrs, "0.0.0.0/0")
+    error_message = "Name the ranges that need management access; 0.0.0.0/0 exposes SSH and the cluster API to the internet."
+  }
+}
+
 variable "environment" {
   type = string
 }

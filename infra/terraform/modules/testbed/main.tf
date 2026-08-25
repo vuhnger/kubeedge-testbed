@@ -21,23 +21,27 @@ resource "openstack_networking_secgroup_v2" "bastion" {
 }
 
 resource "openstack_networking_secgroup_rule_v2" "ssh_from_management" {
+  for_each = toset(var.management_source_cidrs)
+
   security_group_id = openstack_networking_secgroup_v2.bastion.id
   direction         = "ingress"
   ethertype         = "IPv4"
   protocol          = "tcp"
   port_range_min    = 22
   port_range_max    = 22
-  remote_ip_prefix  = "0.0.0.0/0"
+  remote_ip_prefix  = each.value
 }
 
 resource "openstack_networking_secgroup_rule_v2" "kubernetes_api_from_management" {
+  for_each = toset(var.management_source_cidrs)
+
   security_group_id = openstack_networking_secgroup_v2.bastion.id
   direction         = "ingress"
   ethertype         = "IPv4"
   protocol          = "tcp"
   port_range_min    = local.cluster_ports.kubernetes_api
   port_range_max    = local.cluster_ports.kubernetes_api
-  remote_ip_prefix  = "0.0.0.0/0"
+  remote_ip_prefix  = each.value
 }
 
 resource "openstack_networking_secgroup_rule_v2" "within_testbed_tcp" {
