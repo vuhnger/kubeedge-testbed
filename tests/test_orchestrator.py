@@ -168,7 +168,7 @@ def test_a_full_partition_that_leaves_the_node_reachable_is_a_failure(monkeypatc
         driver.apply("edge", "eth0", Impairment(delay_ms=0, jitter_ms=0, loss_percent=100.0), 30)
 
 
-def test_the_whole_cycle_is_scheduled_on_the_node(monkeypatch) -> None:
+def test_the_deadline_reaches_the_node_before_the_link_degrades(monkeypatch) -> None:
     from orchestrator import drivers
 
     issued: list[str] = []
@@ -181,14 +181,13 @@ def test_the_whole_cycle_is_scheduled_on_the_node(monkeypatch) -> None:
 
     driver.apply("edge", "eth0", Impairment(delay_ms=0, jitter_ms=0, loss_percent=50.0), 30)
 
-    scheduled = next(command for command in issued if command.startswith("(setsid nohup"))
-    assert scheduled.index("setsid nohup") < scheduled.index("tc qdisc replace"), (
-        "the restore must be detached before the link degrades, or nothing is left to lift the "
-        "partition once the ssh session it was scheduled from is gone"
+    scheduled = next(command for command in issued if "tc qdisc replace" in command)
+    assert scheduled.index("eth0.deadline") < scheduled.index("tc qdisc replace"), (
+        "the deadline must be on disk before the link degrades, because the warden on the node "
+        "is what lifts the partition once the ssh session is gone"
     )
     assert "tc qdisc replace dev eth0 root netem loss 50.0%" in scheduled
     assert "deadline=$((now + 30))" in scheduled
-    assert "tc qdisc del dev eth0 root" in scheduled
 
 
 def test_failing_to_impair_a_reachable_node_is_reported(monkeypatch) -> None:
@@ -240,10 +239,10 @@ def test_the_impairment_schedules_its_own_restore_on_the_node(monkeypatch) -> No
 
     driver.apply("edge", "eth0", Impairment(delay_ms=100, jitter_ms=10, loss_percent=0.0), 45)
 
-    scheduled = next(command for command in issued if command.startswith("(setsid nohup"))
+    scheduled = next(command for command in issued if "tc qdisc replace" in command)
     assert "tc qdisc replace dev eth0 root netem delay 100ms 10ms" in scheduled
     assert "deadline=$((now + 45))" in scheduled
-    assert "tc qdisc del dev eth0 root" in scheduled
+    assert "/srv/testbed/netem/eth0.deadline" in scheduled
     assert "$(( $(date" not in scheduled
 
 

@@ -69,6 +69,36 @@
   register: spool_directory
   changed_when: "'changed' in spool_directory.stdout"
 
+- name: Install the warden that restores an expired impairment
+  ansible.builtin.raw: |
+    mkdir -p /srv/testbed/netem /usr/local/bin
+    cat > /usr/local/bin/netem-warden.new <<'WARDEN'
+    {{ lookup('file', edge_warden_program) }}
+    WARDEN
+    chmod 0755 /usr/local/bin/netem-warden.new
+    cat > /etc/init.d/netem-warden.new <<'INIT'
+    {{ lookup('file', edge_warden_service) }}
+    INIT
+    chmod 0755 /etc/init.d/netem-warden.new
+    changed=no
+    for target in /usr/local/bin/netem-warden /etc/init.d/netem-warden; do
+      if ! cmp -s "${target}.new" "${target}"; then
+        mv "${target}.new" "${target}"
+        changed=yes
+      else
+        rm -f "${target}.new"
+      fi
+    done
+    /etc/init.d/netem-warden enable
+    if [ "${changed}" = yes ] || ! pidof netem-warden > /dev/null; then
+      /etc/init.d/netem-warden restart
+      echo changed
+    else
+      echo unchanged
+    fi
+  register: netem_warden
+  changed_when: "'changed' in netem_warden.stdout"
+
 - name: Write the edgecore configuration
   ansible.builtin.raw: |
     mkdir -p /etc/kubeedge/config

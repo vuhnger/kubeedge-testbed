@@ -1,0 +1,35 @@
+#!/bin/sh
+set -u
+
+DEADLINE_DIRECTORY="${NETEM_DEADLINE_DIRECTORY:-/srv/testbed/netem}"
+POLL_SECONDS="${NETEM_POLL_SECONDS:-1}"
+
+mkdir -p "${DEADLINE_DIRECTORY}"
+logger -t netem-warden "watching ${DEADLINE_DIRECTORY} for expired impairments"
+
+restore_if_expired() {
+    deadline_file="$1"
+    deadline="$(cat "${deadline_file}" 2>/dev/null)"
+
+    case "${deadline}" in
+        '' | *[!0-9]*)
+            logger -t netem-warden "discarding unreadable deadline in ${deadline_file}"
+            rm -f "${deadline_file}"
+            return
+            ;;
+    esac
+
+    [ "$(date +%s)" -lt "${deadline}" ] && return
+
+    interface="$(basename "${deadline_file}" .deadline)"
+    tc qdisc del dev "${interface}" root 2>/dev/null
+    rm -f "${deadline_file}"
+    logger -t netem-warden "restored ${interface}, its deadline had passed"
+}
+
+while :; do
+    for deadline_file in "${DEADLINE_DIRECTORY}"/*.deadline; do
+        [ -f "${deadline_file}" ] && restore_if_expired "${deadline_file}"
+    done
+    sleep "${POLL_SECONDS}"
+done

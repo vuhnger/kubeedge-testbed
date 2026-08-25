@@ -91,5 +91,6 @@ enable_service_or_fail() {
 
 enable_service_or_fail containerd || echo 'testbed: containerd init script missing' >> /root/testbed-provisioning.log
 enable_service_or_fail chronyd || echo 'testbed: chronyd init script missing' >> /root/testbed-provisioning.log
+enable_service_or_fail netem-warden || echo 'testbed: netem-warden init script missing' >> /root/testbed-provisioning.log
 
 exit 0

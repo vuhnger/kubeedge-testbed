@@ -58,6 +58,7 @@ class SshNetemDriver:
     settle_seconds: int = 3
     probe_timeout_seconds: int = 8
     schedule_timeout_seconds: int = 15
+    deadline_directory: str = "/srv/testbed/netem"
 
     def apply(
         self,
@@ -83,14 +84,12 @@ class SshNetemDriver:
     def _impair_and_schedule_restore(
         self, interface: str, impairment: Impairment, restore_after_seconds: int
     ) -> str:
-        countdown = shlex.quote(
-            "now=$(date +%s); "
-            f"deadline=$((now + {restore_after_seconds})); "
-            'while [ "$(date +%s)" -lt "$deadline" ]; do sleep 1; done; '
-            f"{self._clear_command(interface)}"
-        )
+        deadline_file = f"{self.deadline_directory}/{interface}.deadline"
         return (
-            f"(setsid nohup sh -c {countdown} >/dev/null 2>&1 </dev/null &); "
+            f"mkdir -p {self.deadline_directory} && "
+            "now=$(date +%s) && "
+            f"deadline=$((now + {restore_after_seconds})) && "
+            f'printf "%s" "$deadline" > {deadline_file} && '
             f"{self._replace_qdisc_command(interface, impairment)} && echo impaired"
         )
 
