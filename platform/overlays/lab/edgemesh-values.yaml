@@ -1,0 +1,12 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: edgemesh
+  namespace: kubeedge
+spec:
+  values:
+    agent:
+      relayNodes:
+      - nodeName: lab-cloud-1
+        advertiseAddress:
+        - 10.10.0.10

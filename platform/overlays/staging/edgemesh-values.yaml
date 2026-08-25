@@ -1,0 +1,12 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: edgemesh
+  namespace: kubeedge
+spec:
+  values:
+    agent:
+      relayNodes:
+      - nodeName: staging-cloud-1
+        advertiseAddress:
+        - 158.37.66.204
