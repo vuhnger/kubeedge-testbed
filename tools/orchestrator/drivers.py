@@ -23,6 +23,8 @@ SSH_OPTIONS = [
     "ControlPath=none",
 ]
 LOG_COPY_TIMEOUT_SECONDS = 300
+MGEN_PROCESS_QUERY = "pgrep -x mgen"
+MGEN_KILL_COMMAND = "killall mgen"
 
 
 SSH_TRANSPORT_FAILURE_EXIT_CODE = 255
@@ -71,10 +73,29 @@ def _netem_arguments(impairment: Impairment) -> list[str]:
 
 
 @dataclass(frozen=True)
-class SshNetemDriver:
+class RemoteShell:
     ssh_user_by_node: dict[str, str]
     address_by_node: dict[str, str]
     jump_host: str | None = None
+
+    def read(self, node_name: str, command: str, timeout_seconds: int = COMMAND_TIMEOUT_SECONDS) -> str:
+        try:
+            user = self.ssh_user_by_node[node_name]
+            address = self.address_by_node[node_name]
+        except KeyError:
+            raise CommandFailed(f"node '{node_name}' is not in the inventory") from None
+
+        argv = ["ssh", *SSH_OPTIONS]
+        if self.jump_host:
+            argv += ["-o", f"ProxyJump={self.jump_host}"]
+        argv += [f"{user}@{address}", command]
+
+        return run_command(argv, timeout_seconds)
+
+
+@dataclass(frozen=True)
+class SshNetemDriver:
+    shell: RemoteShell
     reachability_timeout_seconds: int = 300
     settle_seconds: int = 1
     probe_timeout_seconds: int = 8
@@ -186,44 +207,69 @@ class SshNetemDriver:
         self._read(node_name, command, timeout_seconds)
 
     def _read(self, node_name: str, command: str, timeout_seconds: int = COMMAND_TIMEOUT_SECONDS) -> str:
-        try:
-            user = self.ssh_user_by_node[node_name]
-            address = self.address_by_node[node_name]
-        except KeyError:
-            raise CommandFailed(f"node '{node_name}' is not in the inventory") from None
-
-        argv = ["ssh", *SSH_OPTIONS]
-        if self.jump_host:
-            argv += ["-o", f"ProxyJump={self.jump_host}"]
-        argv += [f"{user}@{address}", command]
-
-        return run_command(argv, timeout_seconds).strip()
+        return self.shell.read(node_name, command, timeout_seconds).strip()
 
 
 @dataclass(frozen=True)
 class SpooledMgenDriver:
-    ssh_user_by_node: dict[str, str]
-    address_by_node: dict[str, str]
+    shell: RemoteShell
     sender_node: str
     receiver_node: str
     spool_directory: str = "/srv/testbed/mgen"
-    jump_host: str | None = None
     run_id: str = "run"
+    seconds_to_wait_for_the_sender_to_fall_silent: int = 15
 
     def start(self, script_name: str, duration_seconds: int) -> None:
+        self._silence_any_earlier_run()
+        self._empty_the_receiver_log()
         request = f"{self.run_id}\n{script_name}\n{duration_seconds}\n"
         self._remote(
             self.sender_node,
             f"cat > {self._path('request')} <<'REQUEST'\n{request}REQUEST",
         )
 
+    def _silence_any_earlier_run(self) -> None:
+        self._remote(self.sender_node, f"rm -f {shlex.quote(self._path('request'))}")
+        self._ask_the_sender_to_stop()
+        self._require_the_sender_to_be_silent()
+
+    def _ask_the_sender_to_stop(self) -> None:
+        self._remote(self.sender_node, f"{MGEN_KILL_COMMAND} 2>/dev/null; true")
+
+    def _require_the_sender_to_be_silent(self) -> None:
+        for _ in range(self.seconds_to_wait_for_the_sender_to_fall_silent):
+            if not self._transmitting_process_ids():
+                return
+            time.sleep(1)
+        raise CommandFailed(
+            f"mgen is still running on {self.sender_node} as process "
+            f"{self._transmitting_process_ids()} after "
+            f"{self.seconds_to_wait_for_the_sender_to_fall_silent}s. It belongs to an earlier "
+            "run, and starting on top of it would measure that run's traffic instead of this one"
+        )
+
+    def _transmitting_process_ids(self) -> str:
+        return self._remote(self.sender_node, f"{MGEN_PROCESS_QUERY} || true").strip()
+
+    def _empty_the_receiver_log(self) -> None:
+        self._remote(
+            self.receiver_node,
+            f": > {shlex.quote(self._path('receiver.log'))}",
+        )
+
     def stop(self) -> None:
-        self._remote(self.sender_node, "pkill -x mgen 2>/dev/null || true")
+        self._ask_the_sender_to_stop()
+
+    def packets_sent(self) -> int:
+        return self._count("SEND", self.sender_node, self._path(f"{self.run_id}.log"))
 
     def packets_received(self) -> int:
+        return self._count("RECV", self.receiver_node, self._path("receiver.log"))
+
+    def _count(self, event: str, node_name: str, path: str) -> int:
         counted = self._remote(
-            self.receiver_node,
-            f"grep -c RECV {shlex.quote(self._path('receiver.log'))} 2>/dev/null || true",
+            node_name,
+            f"grep -c {event} {shlex.quote(path)} 2>/dev/null || true",
         )
         return int(counted.strip() or 0)
 
@@ -248,15 +294,36 @@ class SpooledMgenDriver:
         return self._remote(node_name, f"cat {shlex.quote(path)}", LOG_COPY_TIMEOUT_SECONDS)
 
     def _remote(self, node_name: str, command: str, timeout_seconds: int = COMMAND_TIMEOUT_SECONDS) -> str:
-        try:
-            user = self.ssh_user_by_node[node_name]
-            address = self.address_by_node[node_name]
-        except KeyError:
-            raise CommandFailed(f"node '{node_name}' is not in the inventory") from None
+        return self.shell.read(node_name, command, timeout_seconds)
 
-        argv = ["ssh", *SSH_OPTIONS]
-        if self.jump_host:
-            argv += ["-o", f"ProxyJump={self.jump_host}"]
-        argv += [f"{user}@{address}", command]
 
-        return run_command(argv, timeout_seconds)
+@dataclass(frozen=True)
+class SpooledNodeMetricsCollector:
+    shell: RemoteShell
+    nodes: tuple[str, ...]
+    spool_path: str = "/srv/testbed/metrics.ndjson"
+
+    def collect(self, destination_directory: str) -> list[str]:
+        destination = Path(destination_directory)
+        destination.mkdir(parents=True, exist_ok=True)
+
+        collected: list[str] = []
+        for node in self.nodes:
+            samples = self._read_samples_from(node)
+            local = destination / f"{node}.metrics.ndjson"
+            local.write_text(samples)
+            collected.append(str(local))
+        return collected
+
+    def _read_samples_from(self, node: str) -> str:
+        samples = self.shell.read(
+            node,
+            f"cat {shlex.quote(self.spool_path)} 2>/dev/null || true",
+            LOG_COPY_TIMEOUT_SECONDS,
+        )
+        if samples.strip():
+            return samples
+        raise CommandFailed(
+            f"{node} has nothing in {self.spool_path}, so this run would report no cost at all "
+            "for it; check that the edge metrics collector is scheduled and running there"
+        )

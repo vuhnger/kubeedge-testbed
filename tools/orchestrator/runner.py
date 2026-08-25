@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 from .plan import ExperimentPlan, PartitionCycle
-from .ports import ImpairmentDriver, Sleeper, TrafficDriver
+from .ports import ImpairmentDriver, NodeMetricsCollector, Sleeper, TrafficDriver
 
 logger = logging.getLogger(__name__)
 
@@ -27,27 +27,30 @@ class ExperimentRecord:
     finished_at: datetime | None = None
     cycles: list[CycleRecord] = field(default_factory=list)
     collected_logs: list[str] = field(default_factory=list)
+    collected_node_metrics: list[str] = field(default_factory=list)
 
 
 class TrafficNeverArrived(RuntimeError):
     pass
 
 
+@dataclass(frozen=True)
+class MeasuredTestbed:
+    impairment_driver: ImpairmentDriver
+    traffic_driver: TrafficDriver
+    node_metrics_collector: NodeMetricsCollector
+    data_interface_of: Callable[[str], str]
+
+
 class ExperimentRunner:
     attempts_before_giving_up_on_the_receiver = 10
     seconds_between_receiver_checks = 3
 
-    def __init__(
-        self,
-        impairment_driver: ImpairmentDriver,
-        traffic_driver: TrafficDriver,
-        data_interface_of: Callable[[str], str],
-        sleep: Sleeper,
-        now: Callable[[], datetime],
-    ) -> None:
-        self._impairment_driver = impairment_driver
-        self._traffic_driver = traffic_driver
-        self._data_interface_of = data_interface_of
+    def __init__(self, testbed: MeasuredTestbed, sleep: Sleeper, now: Callable[[], datetime]) -> None:
+        self._impairment_driver = testbed.impairment_driver
+        self._traffic_driver = testbed.traffic_driver
+        self._node_metrics_collector = testbed.node_metrics_collector
+        self._data_interface_of = testbed.data_interface_of
         self._sleep = sleep
         self._now = now
 
@@ -58,10 +61,10 @@ class ExperimentRunner:
             started_at=self._now(),
         )
 
-        packets_received_before = self._traffic_driver.packets_received()
         self._traffic_driver.start(plan.traffic.script, plan.traffic.duration_seconds)
         try:
-            self._require_the_traffic_to_reach_the_receiver(packets_received_before)
+            self._require_the_traffic_to_reach_the_receiver()
+            self._measure_the_undisturbed_baseline(plan.baseline_seconds)
             for repetition in range(1, plan.repetitions + 1):
                 record.cycles.extend(self._run_cycles(plan.cycles, repetition))
         finally:
@@ -69,6 +72,7 @@ class ExperimentRunner:
             self._restore_every_touched_node(record.cycles)
 
         record.collected_logs = self._traffic_driver.collect_logs(log_directory)
+        record.collected_node_metrics = self._node_metrics_collector.collect(log_directory)
         record.finished_at = self._now()
         return record
 
@@ -97,18 +101,29 @@ class ExperimentRunner:
             )
         return completed
 
-    def _require_the_traffic_to_reach_the_receiver(self, packets_received_before: int) -> None:
+    def _require_the_traffic_to_reach_the_receiver(self) -> None:
         for _ in range(self.attempts_before_giving_up_on_the_receiver):
             self._sleep(self.seconds_between_receiver_checks)
-            if self._traffic_driver.packets_received() > packets_received_before:
-                logger.info("the receiver is seeing traffic, the cycles can start")
+            if self._this_run_is_the_one_transmitting():
+                logger.info("this run's own traffic is reaching the receiver, the cycles can start")
                 return
         raise TrafficNeverArrived(
-            "the receiver logged nothing new after "
-            f"{self.attempts_before_giving_up_on_the_receiver * self.seconds_between_receiver_checks}s "
-            "of traffic, so the service path is already broken and an impairment measured on top "
-            "of it would say nothing about the impairment"
+            "no packet of this run's own flow reached the receiver within "
+            f"{self.attempts_before_giving_up_on_the_receiver * self.seconds_between_receiver_checks}s. "
+            "Either the service path is already broken, or another run is still transmitting and "
+            "the measurement would belong to it rather than to this impairment"
         )
+
+    def _this_run_is_the_one_transmitting(self) -> bool:
+        if self._traffic_driver.packets_sent() == 0:
+            return False
+        return self._traffic_driver.packets_received() > 0
+
+    def _measure_the_undisturbed_baseline(self, baseline_seconds: int) -> None:
+        if baseline_seconds <= 0:
+            return
+        logger.info("holding the link undisturbed for %ss to measure a baseline", baseline_seconds)
+        self._sleep(baseline_seconds)
 
     def _sleep_out_the_rest_of_the_hold(self, hold_seconds: int, impaired_at: datetime) -> None:
         spent_confirming = (self._now() - impaired_at).total_seconds()

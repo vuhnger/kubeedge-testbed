@@ -274,3 +274,136 @@ def test_a_stepped_clock_makes_the_run_report_no_delay_at_all() -> None:
     assert variation.excess_delay_seconds is None, (
         "percentiles over two clock regimes describe the step, not the network"
     )
+
+
+def test_interface_counters_become_rates_and_a_backwards_counter_is_dropped() -> None:
+    from analysis.metrics import interface_costs_in
+    from analysis.observations import InterfaceSample
+
+    def sample(second: float, sent_bytes: int) -> InterfaceSample:
+        return InterfaceSample(
+            node="edge",
+            interface="eth0",
+            observed_at=at(second),
+            received_bytes=0,
+            received_packets=0,
+            received_drops=0,
+            sent_bytes=sent_bytes,
+            sent_packets=0,
+            sent_drops=0,
+        )
+
+    costs = interface_costs_in([sample(0, 0), sample(1, 100), sample(2, 300), sample(3, 10), sample(4, 110)])
+
+    assert len(costs) == 1
+    rates = costs[0].sent_bytes_per_second
+    assert rates is None, "four intervals, one of them a counter reset, is too few to summarise"
+    assert costs[0].intervals == 4
+
+
+def test_a_run_without_node_samples_says_so_instead_of_omitting_the_cost() -> None:
+    observations = RunObservations(
+        run_id="unit",
+        plan="unit",
+        environment="unit",
+        started_at=START,
+        sent=sent_every_tenth_of_a_second(10),
+    )
+
+    report = as_markdown(analyse(observations))
+
+    assert "unmeasured rather than low" in report, (
+        "a missing cost section reads as a cost of nothing, which is the opposite of what no samples means"
+    )
+    assert "unmeasured rather than absent" in report
+
+
+def test_every_figure_is_written_as_its_own_file(tmp_path) -> None:
+    pytest.importorskip("matplotlib")
+    from analysis.figures import write_figures
+
+    sent = sent_every_tenth_of_a_second(200)
+    observations = RunObservations(
+        run_id="unit-run",
+        plan="unit",
+        environment="unit",
+        started_at=START,
+        sent=sent,
+        received=delivered(sent[:50] + sent[150:]),
+        windows=(
+            PartitionWindow(
+                repetition=1,
+                target_node="edge",
+                impaired_at=at(5),
+                recovered_at=at(15),
+            ),
+        ),
+        resources=tuple(
+            ResourceSample(
+                node="edge",
+                observed_at=at(index * 5),
+                cpu_busy_jiffies=index * 20,
+                cpu_total_jiffies=index * 500,
+                memory_total_bytes=2_000_000_000,
+                memory_available_bytes=1_400_000_000,
+            )
+            for index in range(1, 9)
+        ),
+    )
+
+    written = write_figures(analyse(observations), tmp_path / "figures")
+
+    assert [path.name for path in written] == [
+        "unit-run-timeline-repetition-1.png",
+        "unit-run-delivery-per-phase.png",
+        "unit-run-cpu-per-node.png",
+        "unit-run-memory-per-node.png",
+    ]
+    assert all(path.stat().st_size > 0 for path in written)
+
+
+def test_a_packet_sent_just_before_the_partition_is_not_counted_inside_it() -> None:
+    from analysis.metrics import _delivered_per_second
+
+    window = PartitionWindow(repetition=1, target_node="edge", impaired_at=at(10), recovered_at=at(30))
+    just_before = SentPacket(flow=1, sequence=0, sent_at=at(9.5))
+    delivered_at = {(1, 0): at(9.5)}
+
+    per_second = dict(_delivered_per_second(window, [just_before], delivered_at))
+
+    assert per_second[-1] == 1, (
+        "truncating a negative offset towards zero moved the half second before the "
+        "impairment into the first second of it, which doubled the bar at zero"
+    )
+    assert per_second[0] == 0
+
+
+def test_the_phase_before_a_partition_excludes_the_previous_partition() -> None:
+    sent = sent_every_tenth_of_a_second(1200)
+    lost_in_the_first_partition = {
+        (packet.flow, packet.sequence) for packet in sent if at(10) <= packet.sent_at <= at(20)
+    }
+    observations = RunObservations(
+        run_id="unit",
+        plan="unit",
+        environment="unit",
+        started_at=START,
+        sent=sent,
+        received=delivered(
+            tuple(
+                packet for packet in sent if (packet.flow, packet.sequence) not in lost_in_the_first_partition
+            )
+        ),
+        windows=(
+            PartitionWindow(repetition=1, target_node="edge", impaired_at=at(10), recovered_at=at(20)),
+            PartitionWindow(repetition=2, target_node="edge", impaired_at=at(60), recovered_at=at(70)),
+        ),
+    )
+
+    second = analyse(observations).windows[1]
+
+    assert second.before.delivery_ratio == 1.0, (
+        "counting every packet since the run started puts the first partition inside the "
+        "second window's baseline, which reads as a service that degrades with every cycle"
+    )
+    assert second.before.sent > 0

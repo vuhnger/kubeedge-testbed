@@ -1,11 +1,13 @@
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+import math
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from itertools import pairwise
 
 from .observations import (
+    InterfaceSample,
     PartitionWindow,
     ReceivedPacket,
     ResourceSample,
@@ -14,7 +16,8 @@ from .observations import (
 )
 from .statistics import Distribution, describe, median_of
 
-SECONDS_SHOWN_AROUND_A_WINDOW = 15
+SECONDS_SHOWN_BEFORE_A_WINDOW = 15
+SECONDS_SHOWN_AFTER_A_WINDOW = 30
 LARGEST_CREDIBLE_ONE_WAY_DELAY_SECONDS = 1.0
 
 
@@ -50,6 +53,18 @@ class DelayVariation:
 
 
 @dataclass(frozen=True)
+class QuietSpan:
+    opens_at: datetime | None
+    closes_at: datetime | None
+
+    def starts_after(self, moment: datetime) -> bool:
+        return self.opens_at is None or moment > self.opens_at
+
+    def ends_before(self, moment: datetime) -> bool:
+        return self.closes_at is None or moment < self.closes_at
+
+
+@dataclass(frozen=True)
 class WindowOutcome:
     repetition: int
     target_node: str
@@ -71,6 +86,16 @@ class NodeCost:
 
 
 @dataclass(frozen=True)
+class InterfaceCost:
+    node: str
+    interface: str
+    intervals: int
+    sent_bytes_per_second: Distribution | None
+    received_bytes_per_second: Distribution | None
+    dropped_packets: int
+
+
+@dataclass(frozen=True)
 class RunAnalysis:
     run_id: str
     plan: str
@@ -82,13 +107,20 @@ class RunAnalysis:
     median_observed_outage_seconds: float | None
     median_recovery_seconds: float | None
     node_costs: tuple[NodeCost, ...]
+    interface_costs: tuple[InterfaceCost, ...] = ()
 
 
 def analyse(observations: RunObservations) -> RunAnalysis:
     delivery_time_of = _delivery_time_by_packet(observations.received)
+    ordered_windows = sorted(observations.windows, key=lambda window: window.impaired_at)
     windows = tuple(
-        _outcome_for_window(window, observations.sent, delivery_time_of)
-        for window in sorted(observations.windows, key=lambda window: window.impaired_at)
+        _outcome_for_window(
+            window,
+            _quiet_span_around(ordered_windows, position),
+            observations.sent,
+            delivery_time_of,
+        )
+        for position, window in enumerate(ordered_windows)
     )
 
     return RunAnalysis(
@@ -106,6 +138,7 @@ def analyse(observations: RunObservations) -> RunAnalysis:
             [window.recovery_seconds for window in windows if window.recovery_seconds is not None]
         ),
         node_costs=tuple(node_costs_in(observations.resources)),
+        interface_costs=tuple(interface_costs_in(observations.interfaces)),
     )
 
 
@@ -123,14 +156,30 @@ def _delivery_of(sent: Sequence[SentPacket], delivery_time_of: dict[tuple[int, i
     return Delivery(sent=len(sent), delivered=delivered)
 
 
+def _quiet_span_around(windows: Sequence[PartitionWindow], position: int) -> QuietSpan:
+    return QuietSpan(
+        opens_at=windows[position - 1].recovered_at if position > 0 else None,
+        closes_at=windows[position + 1].impaired_at if position + 1 < len(windows) else None,
+    )
+
+
 def _outcome_for_window(
     window: PartitionWindow,
+    quiet: QuietSpan,
     sent: Sequence[SentPacket],
     delivery_time_of: dict[tuple[int, int], datetime],
 ) -> WindowOutcome:
-    before = [packet for packet in sent if packet.sent_at < window.impaired_at]
+    before = [
+        packet
+        for packet in sent
+        if quiet.starts_after(packet.sent_at) and packet.sent_at < window.impaired_at
+    ]
     during = [packet for packet in sent if window.impaired_at <= packet.sent_at <= window.recovered_at]
-    after = [packet for packet in sent if packet.sent_at > window.recovered_at]
+    after = [
+        packet
+        for packet in sent
+        if packet.sent_at > window.recovered_at and quiet.ends_before(packet.sent_at)
+    ]
 
     return WindowOutcome(
         repetition=window.repetition,
@@ -191,14 +240,14 @@ def _delivered_per_second(
     sent: Sequence[SentPacket],
     delivery_time_of: dict[tuple[int, int], datetime],
 ) -> tuple[tuple[int, int], ...]:
-    first_second = -SECONDS_SHOWN_AROUND_A_WINDOW
-    last_second = int(window.injected_seconds) + SECONDS_SHOWN_AROUND_A_WINDOW
+    first_second = -SECONDS_SHOWN_BEFORE_A_WINDOW
+    last_second = int(window.injected_seconds) + SECONDS_SHOWN_AFTER_A_WINDOW
     delivered_in_second = dict.fromkeys(range(first_second, last_second + 1), 0)
 
     for packet in sent:
         if (packet.flow, packet.sequence) not in delivery_time_of:
             continue
-        offset = int((packet.sent_at - window.impaired_at) / timedelta(seconds=1))
+        offset = math.floor((packet.sent_at - window.impaired_at) / timedelta(seconds=1))
         if offset in delivered_in_second:
             delivered_in_second[offset] += 1
 
@@ -288,3 +337,46 @@ def _cpu_busy_fractions(ordered: Sequence[ResourceSample]) -> list[float]:
         if total > 0 and busy >= 0:
             fractions.append(busy / total)
     return fractions
+
+
+def interface_costs_in(samples: Sequence[InterfaceSample]) -> list[InterfaceCost]:
+    costs: list[InterfaceCost] = []
+    for node, interface in sorted({(sample.node, sample.interface) for sample in samples}):
+        ordered = sorted(
+            (sample for sample in samples if sample.node == node and sample.interface == interface),
+            key=lambda sample: sample.observed_at,
+        )
+        costs.append(
+            InterfaceCost(
+                node=node,
+                interface=interface,
+                intervals=max(0, len(ordered) - 1),
+                sent_bytes_per_second=describe(_rates_of(ordered, lambda sample: sample.sent_bytes)),
+                received_bytes_per_second=describe(_rates_of(ordered, lambda sample: sample.received_bytes)),
+                dropped_packets=_counter_growth(
+                    ordered, lambda sample: sample.sent_drops + sample.received_drops
+                ),
+            )
+        )
+    return costs
+
+
+def _rates_of(
+    ordered: Sequence[InterfaceSample], counter_of: Callable[[InterfaceSample], int]
+) -> list[float]:
+    rates: list[float] = []
+    for earlier, later in pairwise(ordered):
+        seconds = (later.observed_at - earlier.observed_at).total_seconds()
+        grew = counter_of(later) - counter_of(earlier)
+        if seconds > 0 and grew >= 0:
+            rates.append(grew / seconds)
+    return rates
+
+
+def _counter_growth(ordered: Sequence[InterfaceSample], counter_of: Callable[[InterfaceSample], int]) -> int:
+    grown = 0
+    for earlier, later in pairwise(ordered):
+        grew = counter_of(later) - counter_of(earlier)
+        if grew > 0:
+            grown += grew
+    return grown
