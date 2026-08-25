@@ -23,6 +23,7 @@ from .style import (
     PRIMARY,
     RULE,
     SECONDARY,
+    SERIES_COLOURS,
     blank_axes,
     caption,
     save,
@@ -321,7 +322,7 @@ def _resource_over_time(analysis: RunAnalysis, view: ResourceView):
 def memory_per_program(breakdowns: Sequence[MemoryBreakdown]):
     rows = _rows_across(breakdowns)
     figure, axes = blank_axes(height_inches=1.6 + 0.34 * len(rows) * len(breakdowns))
-    colours = (PRIMARY, SECONDARY, PARTITION)
+    colours = SERIES_COLOURS
     bar_height = 0.8 / len(breakdowns)
 
     for position, breakdown in enumerate(breakdowns):

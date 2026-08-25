@@ -10,13 +10,14 @@ TITLE_PAD_POINTS = 26
 PUBLICATION_STYLE = ("science", "grid", "no-latex")
 CAPTION_CHARACTERS_PER_LINE = 108
 
-INK = "#1d2733"
-MUTED = "#6d7885"
-RULE = "#e4e1db"
-PAPER = "#fdfcfa"
-PRIMARY = "#1b6b5f"
-SECONDARY = "#3f6f9f"
-PARTITION = "#d4703f"
+INK = "#1a1a1a"
+MUTED = "#555b62"
+RULE = "#dddddd"
+PAPER = "#ffffff"
+
+SERIES_COLOURS = ("#0072b2", "#d55e00", "#009e73")
+PRIMARY, SECONDARY, TERTIARY = SERIES_COLOURS
+PARTITION = "#cc79a7"
 
 
 def publication_style():
@@ -30,7 +31,7 @@ def publication_style():
     matplotlib.rcParams.update(
         {
             "axes.titlepad": TITLE_PAD_POINTS,
-            "axes.prop_cycle": matplotlib.cycler(color=[PRIMARY, SECONDARY, PARTITION]),
+            "axes.prop_cycle": matplotlib.cycler(color=list(SERIES_COLOURS)),
             "figure.facecolor": PAPER,
             "savefig.facecolor": PAPER,
             "text.color": INK,

@@ -6,7 +6,7 @@ from pathlib import Path
 
 from testbed.installation import IMAGE_STORE_LABEL, ContainerImage, InventoryError, NodeInventory
 
-from .style import PARTITION, PRIMARY, RULE, SECONDARY, blank_axes, caption, save
+from .style import RULE, SERIES_COLOURS, blank_axes, caption, save
 
 MEBIBYTE = 1024**2
 FIGURE_HEIGHT_PER_ROW_INCHES = 0.46
@@ -114,7 +114,7 @@ def _height_for(rows: Sequence[str], inventories: Sequence[NodeInventory]) -> fl
 
 
 def _grouped_bars(axes, inventories: Sequence[NodeInventory], rows: Sequence[str], value_of) -> None:
-    colours = (PRIMARY, SECONDARY, PARTITION)
+    colours = SERIES_COLOURS
     bar_height = BAR_SPAN / len(inventories)
 
     for position, inventory in enumerate(inventories):
