@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.9.0](https://github.com/vuhnger/kubeedge-testbed/compare/v0.8.0...v0.9.0) (2026-08-25)
+
+
+### Features
+
+* **experiments:** give the exp plan a baseline span ([#59](https://github.com/vuhnger/kubeedge-testbed/issues/59)) ([221ffc3](https://github.com/vuhnger/kubeedge-testbed/commit/221ffc34d2d38eb8842db41b6c79a990264ec714))
+* **inventory:** name the environment the footprint was measured in ([#58](https://github.com/vuhnger/kubeedge-testbed/issues/58)) ([a08f9fc](https://github.com/vuhnger/kubeedge-testbed/commit/a08f9fca74ac325d62ef811641cc9c903938ca85))
+
+
+### Bug Fixes
+
+* **ansible:** label the nodes before proving the stream tunnel ([#63](https://github.com/vuhnger/kubeedge-testbed/issues/63)) ([facd1fa](https://github.com/vuhnger/kubeedge-testbed/commit/facd1fae05c90e90259f63cc1a812599c65808a4))
+* **ansible:** wait for CloudCore to issue the join token ([#61](https://github.com/vuhnger/kubeedge-testbed/issues/61)) ([b5b860b](https://github.com/vuhnger/kubeedge-testbed/commit/b5b860bfd4c3240a5d309d1286a947b8e7cba3ed))
+* **edgemesh:** refuse to render an agent config without a relay node ([#64](https://github.com/vuhnger/kubeedge-testbed/issues/64)) ([3153b27](https://github.com/vuhnger/kubeedge-testbed/commit/3153b27b05f472a71635baa1e9e67f2dd04853f8))
+* **figures:** scale the installation figures by row, not by bar ([#56](https://github.com/vuhnger/kubeedge-testbed/issues/56)) ([4cd4452](https://github.com/vuhnger/kubeedge-testbed/commit/4cd4452d61c22fc580c20bc0da64d8582f71b52f))
+* **mgen:** take the traffic duration from the plan, not the script ([#67](https://github.com/vuhnger/kubeedge-testbed/issues/67)) ([43c2077](https://github.com/vuhnger/kubeedge-testbed/commit/43c20774fe1a335c5e78048947a2045b3125f5b5))
+* **terraform:** default the management ranges to the campus networks ([#65](https://github.com/vuhnger/kubeedge-testbed/issues/65)) ([682cbe3](https://github.com/vuhnger/kubeedge-testbed/commit/682cbe3d7dbe71cad2f662da6e0bfcdbeb359a74))
+* **terraform:** restrict SSH and the cluster API to named ranges ([#60](https://github.com/vuhnger/kubeedge-testbed/issues/60)) ([4f522bf](https://github.com/vuhnger/kubeedge-testbed/commit/4f522bf183e9f7c80ee601942cc0a54dcd7addf8))
+
 ## [0.8.0](https://github.com/vuhnger/kubeedge-testbed/compare/v0.7.1...v0.8.0) (2026-08-25)
 
 
