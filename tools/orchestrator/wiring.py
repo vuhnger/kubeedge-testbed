@@ -71,7 +71,7 @@ def load_environment(repository_root: Path, name: str) -> Environment:
     addresses = _read_mapping(inventory_directory / f"{name}.addresses.yaml")
 
     hosts = _hosts_from_static(static)
-    address_by_node = _addresses_from(addresses, hosts, static, name)
+    address_by_node = _addresses_from(addresses, hosts, name)
 
     cloud_nodes = [node for node, values in hosts.items() if values.get("testbed_role") == CLOUD_ROLE]
     if len(cloud_nodes) != 1:
@@ -115,7 +115,6 @@ def _hosts_from_static(static: dict[str, Any]) -> dict[str, dict[str, Any]]:
 def _addresses_from(
     addresses: dict[str, Any],
     hosts: dict[str, dict[str, Any]],
-    static: dict[str, Any],
     name: str,
 ) -> dict[str, str]:
     declared = ((addresses.get("all") or {}).get("hosts")) or {}

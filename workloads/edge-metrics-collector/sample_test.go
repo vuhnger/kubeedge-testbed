@@ -20,11 +20,11 @@ func TestSampleReadsCpuMemoryAndInterfaces(t *testing.T) {
 	const expectedTotalJiffies = 100 + 20 + 30 + 400 + 5 + 0 + 1
 	const expectedBusyJiffies = expectedTotalJiffies - 400
 
-	if sample.CpuTotalJiffies != expectedTotalJiffies {
-		t.Errorf("CpuTotalJiffies = %d, want %d", sample.CpuTotalJiffies, expectedTotalJiffies)
+	if sample.CPUTotalJiffies != expectedTotalJiffies {
+		t.Errorf("CPUTotalJiffies = %d, want %d", sample.CPUTotalJiffies, expectedTotalJiffies)
 	}
-	if sample.CpuBusyJiffies != expectedBusyJiffies {
-		t.Errorf("CpuBusyJiffies = %d, want %d", sample.CpuBusyJiffies, expectedBusyJiffies)
+	if sample.CPUBusyJiffies != expectedBusyJiffies {
+		t.Errorf("CPUBusyJiffies = %d, want %d", sample.CPUBusyJiffies, expectedBusyJiffies)
 	}
 	if sample.MemoryTotalBytes != 4028316*1024 {
 		t.Errorf("MemoryTotalBytes = %d, want %d", sample.MemoryTotalBytes, 4028316*1024)

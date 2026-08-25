@@ -91,7 +91,7 @@ def test_node_samples_carry_their_interfaces(tmp_path: Path) -> None:
 
 def test_storing_a_directory_without_a_record_is_refused(tmp_path: Path) -> None:
     with pytest.raises(StoreError, match="not a finished run"):
-        store_run(RecordingCursor(), tmp_path, tmp_path)
+        store_run(RecordingCursor(), tmp_path)
 
 
 def test_a_log_that_does_not_name_its_node_is_refused(tmp_path: Path) -> None:
@@ -110,7 +110,7 @@ def test_a_log_that_does_not_name_its_node_is_refused(tmp_path: Path) -> None:
     (tmp_path / "anonymous.log").write_text(MGEN_LOG)
 
     with pytest.raises(StoreError, match="does not name the node"):
-        store_run(RecordingCursor(), tmp_path, tmp_path)
+        store_run(RecordingCursor(), tmp_path)
 
 
 def test_a_complete_directory_is_stored(tmp_path: Path) -> None:
@@ -137,7 +137,7 @@ def test_a_complete_directory_is_stored(tmp_path: Path) -> None:
     (tmp_path / "staging-edge-1.metrics.ndjson").write_text(json.dumps(NODE_SAMPLE) + "\n")
 
     cursor = RecordingCursor()
-    assert store_run(cursor, tmp_path, tmp_path) == "unit"
+    assert store_run(cursor, tmp_path) == "unit"
 
     inserted = {statement for statement, _ in cursor.statements}
     assert inserted == {"DELETE", "INSERT"}
