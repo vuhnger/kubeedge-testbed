@@ -104,15 +104,20 @@ class ExperimentRunner:
     def _require_the_traffic_to_reach_the_receiver(self) -> None:
         for _ in range(self.attempts_before_giving_up_on_the_receiver):
             self._sleep(self.seconds_between_receiver_checks)
-            if self._traffic_driver.packets_received() > 0:
-                logger.info("the receiver is seeing traffic, the cycles can start")
+            if self._this_run_is_the_one_transmitting():
+                logger.info("this run's own traffic is reaching the receiver, the cycles can start")
                 return
         raise TrafficNeverArrived(
-            "the receiver logged nothing new after "
-            f"{self.attempts_before_giving_up_on_the_receiver * self.seconds_between_receiver_checks}s "
-            "of traffic, so the service path is already broken and an impairment measured on top "
-            "of it would say nothing about the impairment"
+            "no packet of this run's own flow reached the receiver within "
+            f"{self.attempts_before_giving_up_on_the_receiver * self.seconds_between_receiver_checks}s. "
+            "Either the service path is already broken, or another run is still transmitting and "
+            "the measurement would belong to it rather than to this impairment"
         )
+
+    def _this_run_is_the_one_transmitting(self) -> bool:
+        if self._traffic_driver.packets_sent() == 0:
+            return False
+        return self._traffic_driver.packets_received() > 0
 
     def _measure_the_undisturbed_baseline(self, baseline_seconds: int) -> None:
         if baseline_seconds <= 0:

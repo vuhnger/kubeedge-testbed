@@ -62,6 +62,9 @@ class RecordingTrafficDriver:
     def stop(self) -> None:
         self.calls.append("stop")
 
+    def packets_sent(self) -> int:
+        return self._packets_the_receiver_sees if self._started else 0
+
     def packets_received(self) -> int:
         return self._packets_the_receiver_sees if self._started else 0
 
@@ -653,3 +656,51 @@ def test_the_receiver_log_starts_empty_so_an_older_run_cannot_be_counted(monkeyp
         "mgen appends to the receiver log, and sequence numbers restart every run, so an "
         "untruncated log lets a previous run's packet count as this run's delivery"
     )
+
+
+def test_a_run_refuses_to_measure_a_sender_that_belongs_to_another_run(tmp_path: Path) -> None:
+    class ReceiverHearsSomeoneElse(RecordingTrafficDriver):
+        def packets_sent(self) -> int:
+            return 0
+
+    from orchestrator.runner import TrafficNeverArrived
+
+    clock = FrozenClock()
+    plan = load_plan(write_plan(tmp_path, MINIMAL_PLAN))
+
+    with pytest.raises(TrafficNeverArrived, match="another run is still transmitting"):
+        build_runner(RecordingImpairmentDriver(), ReceiverHearsSomeoneElse(), clock).run(
+            plan, str(tmp_path)
+        )
+
+
+def test_a_sender_that_will_not_fall_silent_stops_the_run_before_it_starts(monkeypatch) -> None:
+    from orchestrator import drivers
+
+    def always_transmitting(argv: list[str], timeout_seconds: int) -> str:
+        return "4711\n" if drivers.MGEN_PROCESS_QUERY in argv[-1] else ""
+
+    monkeypatch.setattr(drivers, "run_command", always_transmitting)
+    monkeypatch.setattr(drivers.time, "sleep", lambda seconds: None)
+    driver = drivers.SpooledMgenDriver(
+        shell=RemoteShell(
+            ssh_user_by_node={"sender": "root", "receiver": "root"},
+            address_by_node={"sender": "10.0.0.2", "receiver": "10.0.0.3"},
+        ),
+        sender_node="sender",
+        receiver_node="receiver",
+        seconds_to_wait_for_the_sender_to_fall_silent=2,
+    )
+
+    with pytest.raises(drivers.CommandFailed, match="belongs to an earlier run"):
+        driver.start("constant-udp.mgn", 60)
+
+
+def test_stopping_the_sender_uses_a_program_that_exists_on_openwrt() -> None:
+    from orchestrator import drivers
+
+    assert "pkill" not in drivers.MGEN_KILL_COMMAND, (
+        "busybox on the OpenWrt image ships killall and pgrep but no pkill, and the old "
+        "'|| true' turned command-not-found into success so the sender was never stopped"
+    )
+    assert "pkill" not in drivers.MGEN_PROCESS_QUERY

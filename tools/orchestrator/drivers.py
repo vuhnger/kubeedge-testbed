@@ -23,6 +23,8 @@ SSH_OPTIONS = [
     "ControlPath=none",
 ]
 LOG_COPY_TIMEOUT_SECONDS = 300
+MGEN_PROCESS_QUERY = "pgrep -x mgen"
+MGEN_KILL_COMMAND = "killall mgen"
 
 
 SSH_TRANSPORT_FAILURE_EXIT_CODE = 255
@@ -215,14 +217,39 @@ class SpooledMgenDriver:
     receiver_node: str
     spool_directory: str = "/srv/testbed/mgen"
     run_id: str = "run"
+    seconds_to_wait_for_the_sender_to_fall_silent: int = 15
 
     def start(self, script_name: str, duration_seconds: int) -> None:
+        self._silence_any_earlier_run()
         self._empty_the_receiver_log()
         request = f"{self.run_id}\n{script_name}\n{duration_seconds}\n"
         self._remote(
             self.sender_node,
             f"cat > {self._path('request')} <<'REQUEST'\n{request}REQUEST",
         )
+
+    def _silence_any_earlier_run(self) -> None:
+        self._remote(self.sender_node, f"rm -f {shlex.quote(self._path('request'))}")
+        self._ask_the_sender_to_stop()
+        self._require_the_sender_to_be_silent()
+
+    def _ask_the_sender_to_stop(self) -> None:
+        self._remote(self.sender_node, f"{MGEN_KILL_COMMAND} 2>/dev/null; true")
+
+    def _require_the_sender_to_be_silent(self) -> None:
+        for _ in range(self.seconds_to_wait_for_the_sender_to_fall_silent):
+            if not self._transmitting_process_ids():
+                return
+            time.sleep(1)
+        raise CommandFailed(
+            f"mgen is still running on {self.sender_node} as process "
+            f"{self._transmitting_process_ids()} after "
+            f"{self.seconds_to_wait_for_the_sender_to_fall_silent}s. It belongs to an earlier "
+            "run, and starting on top of it would measure that run's traffic instead of this one"
+        )
+
+    def _transmitting_process_ids(self) -> str:
+        return self._remote(self.sender_node, f"{MGEN_PROCESS_QUERY} || true").strip()
 
     def _empty_the_receiver_log(self) -> None:
         self._remote(
@@ -231,12 +258,18 @@ class SpooledMgenDriver:
         )
 
     def stop(self) -> None:
-        self._remote(self.sender_node, "pkill -x mgen 2>/dev/null || true")
+        self._ask_the_sender_to_stop()
+
+    def packets_sent(self) -> int:
+        return self._count("SEND", self.sender_node, self._path(f"{self.run_id}.log"))
 
     def packets_received(self) -> int:
+        return self._count("RECV", self.receiver_node, self._path("receiver.log"))
+
+    def _count(self, event: str, node_name: str, path: str) -> int:
         counted = self._remote(
-            self.receiver_node,
-            f"grep -c RECV {shlex.quote(self._path('receiver.log'))} 2>/dev/null || true",
+            node_name,
+            f"grep -c {event} {shlex.quote(path)} 2>/dev/null || true",
         )
         return int(counted.strip() or 0)
 
