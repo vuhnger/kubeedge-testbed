@@ -142,3 +142,19 @@ def test_a_complete_directory_is_stored(tmp_path: Path) -> None:
     inserted = {statement for statement, _ in cursor.statements}
     assert inserted == {"DELETE", "INSERT"}
     assert any(count == 5 for statement, count in cursor.statements)
+
+
+def test_a_small_backwards_clock_step_is_not_mistaken_for_midnight(tmp_path: Path) -> None:
+    log = tmp_path / "staging-edge-1.sender.log"
+    log.write_text(
+        "12:00:10.000000 SEND proto>UDP flow>1 seq>0 srcPort>51920 dst>10.43.232.8/5001 size>1024\n"
+        "12:00:08.000000 SEND proto>UDP flow>1 seq>1 srcPort>51920 dst>10.43.232.8/5001 size>1024\n"
+        "12:00:11.000000 SEND proto>UDP flow>1 seq>2 srcPort>51920 dst>10.43.232.8/5001 size>1024\n"
+    )
+
+    samples = list(read_flow_samples(log, "staging-edge-1", date(2026, 8, 25)))
+
+    assert [sample.occurred_at.date() for sample in samples] == [date(2026, 8, 25)] * 3, (
+        "ntpd stepping the clock back two seconds is not midnight; adding a day would push every "
+        "later packet out of the run window and empty the partition phases without a word"
+    )

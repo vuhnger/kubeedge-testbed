@@ -191,7 +191,11 @@ def analyse(observations: RunObservations) -> RunAnalysis:
         delay_variation=delay_variation_of(observations.sent, delivery_time_of),
         windows=windows,
         median_observed_outage_seconds=median_of(
-            [window.observed_outage_seconds for window in windows if window.observed_outage_seconds]
+            [
+                window.observed_outage_seconds
+                for window in windows
+                if window.observed_outage_seconds is not None
+            ]
         ),
         median_recovery_seconds=median_of(
             [window.recovery_seconds for window in windows if window.recovery_seconds is not None]

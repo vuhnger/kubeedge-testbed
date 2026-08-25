@@ -81,14 +81,21 @@ func (filesystem ProcFilesystem) readCPUJiffies() (busy uint64, total uint64, er
 		if len(fields) < 5 || fields[0] != "cpu" {
 			continue
 		}
-		const idleFieldIndex = 4
-		for index, field := range fields[1:] {
+		const (
+			idleFieldOffset            = 3
+			iowaitFieldOffset          = 4
+			guestFieldsCountedInUserAt = 8
+		)
+		for offset, field := range fields[1:] {
+			if offset >= guestFieldsCountedInUserAt {
+				break
+			}
 			value, parseErr := strconv.ParseUint(field, 10, 64)
 			if parseErr != nil {
-				return 0, 0, fmt.Errorf("parsing /proc/stat field %d: %w", index, parseErr)
+				return 0, 0, fmt.Errorf("parsing /proc/stat field %d: %w", offset, parseErr)
 			}
 			total += value
-			if index+1 != idleFieldIndex {
+			if offset != idleFieldOffset && offset != iowaitFieldOffset {
 				busy += value
 			}
 		}
@@ -108,6 +115,7 @@ func (filesystem ProcFilesystem) readMemoryBytes() (total uint64, available uint
 	defer func() { _ = file.Close() }()
 
 	wanted := map[string]*uint64{"MemTotal:": &total, "MemAvailable:": &available}
+	found := map[string]bool{}
 	scanner := bufio.NewScanner(file)
 	for scanner.Scan() {
 		fields := strings.Fields(scanner.Text())
@@ -123,12 +131,15 @@ func (filesystem ProcFilesystem) readMemoryBytes() (total uint64, available uint
 			return 0, 0, fmt.Errorf("parsing %s: %w", fields[0], parseErr)
 		}
 		*target = kilobytes * 1024
+		found[fields[0]] = true
 	}
 	if err := scanner.Err(); err != nil {
 		return 0, 0, err
 	}
-	if total == 0 {
-		return 0, 0, fmt.Errorf("no MemTotal in %s", filesystem.path("meminfo"))
+	for field := range wanted {
+		if !found[field] {
+			return 0, 0, fmt.Errorf("no %s in %s, so memory in use would silently read as the whole node", field, filesystem.path("meminfo"))
+		}
 	}
 	return total, available, nil
 }

@@ -100,10 +100,13 @@ def _storage_of(document: dict) -> dict[str, object]:
     }
 
 
+SMALLEST_BACKWARDS_JUMP_THAT_IS_MIDNIGHT = timedelta(hours=12)
+
+
 def _stamp(clock: str, run_date: date, previous: datetime | None) -> datetime:
     parsed = time.fromisoformat(clock)
     stamped = datetime.combine(run_date, parsed, tzinfo=UTC)
-    if previous is not None and stamped < previous:
+    if previous is not None and previous - stamped >= SMALLEST_BACKWARDS_JUMP_THAT_IS_MIDNIGHT:
         stamped += timedelta(days=1)
     return stamped
 

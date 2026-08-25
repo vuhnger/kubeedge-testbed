@@ -79,9 +79,20 @@ def _outage_section(analysis: RunAnalysis) -> str:
     rows += [
         "",
         f"Median observed outage: {seconds(analysis.median_observed_outage_seconds)}.",
-        f"Median recovery after the impairment expired: {seconds(analysis.median_recovery_seconds)}.",
+        f"Median recovery after the impairment expired: {seconds(analysis.median_recovery_seconds)}"
+        f"{_never_recovered_clause(analysis)}.",
     ]
     return "\n".join(rows)
+
+
+def _never_recovered_clause(analysis: RunAnalysis) -> str:
+    unrecovered = sum(1 for window in analysis.windows if window.recovery_seconds is None)
+    if unrecovered == 0:
+        return ""
+    return (
+        f", taken over the impairments delivery recovered from; in {unrecovered} of "
+        f"{len(analysis.windows)} it never resumed, and those are not in the median"
+    )
 
 
 def _outage_row(window: WindowOutcome) -> str:
