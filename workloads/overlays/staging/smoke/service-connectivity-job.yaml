@@ -37,7 +37,7 @@ spec:
 
               timeout 20 mgen instance smoke \
                    event "ON 1 TCP DST ${TARGET}/5002 PERIODIC [10 512]" \
-                   event "3.0 OFF 1" output /dev/stdout flush > /tmp/smoke.log 2>&1 || true
+                   event "3.0 OFF 1" output /dev/stdout flush txlog > /tmp/smoke.log 2>&1 || true
 
               cat /tmp/smoke.log
 
