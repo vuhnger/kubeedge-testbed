@@ -27,6 +27,7 @@ ReadFromNode = Callable[[str, str], str]
 
 
 def collect_inventory(
+    environment: str,
     node: str,
     read: ReadFromNode,
     components: Sequence[Component] = INSTALLED_COMPONENTS,
@@ -34,6 +35,7 @@ def collect_inventory(
     mounted = _filesystems(read(node, MOUNTS_COMMAND), read(node, DISK_FREE_COMMAND))
     measured = tuple(_usage_of(node, read, component, mounted) for component in components)
     return NodeInventory(
+        environment=environment,
         node=node,
         filesystems=_filesystems_holding_a_component(measured),
         components=measured,

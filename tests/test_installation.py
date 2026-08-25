@@ -4,7 +4,12 @@ import json
 from pathlib import Path
 
 import pytest
-from analysis.installation import as_markdown, repositories_on, write_installation_figures
+from analysis.installation import (
+    as_markdown,
+    repositories_on,
+    storage_per_component,
+    write_installation_figures,
+)
 from orchestrator.drivers import CommandFailed
 from orchestrator.inventory import collect_inventory
 from testbed.installation import Component, InventoryError, as_json, read_inventories
@@ -55,7 +60,7 @@ def reading_a_node(node: str, command: str) -> str:
 
 
 def an_inventory():
-    return collect_inventory("staging-edge-1", reading_a_node, COMPONENTS)
+    return collect_inventory("staging", "staging-edge-1", reading_a_node, COMPONENTS)
 
 
 def test_a_path_under_a_tmpfs_mount_is_reported_as_costing_memory() -> None:
@@ -92,7 +97,7 @@ def test_a_broken_connection_is_not_mistaken_for_an_absent_path() -> None:
         return reading_a_node(node, command)
 
     with pytest.raises(CommandFailed):
-        collect_inventory("staging-edge-1", the_transport_dies, COMPONENTS)
+        collect_inventory("staging", "staging-edge-1", the_transport_dies, COMPONENTS)
 
 
 def test_repeated_tags_of_one_image_are_counted_once_each_and_named_as_retained() -> None:
@@ -164,6 +169,16 @@ def test_a_digest_reference_is_not_counted_as_a_second_repository() -> None:
         "containerd lists a pulled image under both its tag and its digest reference, so counting "
         "both doubles every repository and doubles the total the store is said to hold"
     )
+
+
+def test_every_rendering_names_the_environment_the_numbers_came_from() -> None:
+    report = as_markdown([an_inventory()])
+
+    assert "staging" in report.splitlines()[0], (
+        "staging and exp run the same manifests on different hardware, so a footprint table "
+        "without an environment invites reading one environment's numbers as the other's"
+    )
+    assert "staging" in storage_per_component([an_inventory()]).axes[0].get_title()
 
 
 def _component_named(inventory, label: str):
