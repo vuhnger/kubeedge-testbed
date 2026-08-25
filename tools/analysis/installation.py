@@ -9,7 +9,8 @@ from testbed.installation import IMAGE_STORE_LABEL, ContainerImage, InventoryErr
 from .style import PARTITION, PRIMARY, RULE, SECONDARY, blank_axes, caption, save
 
 MEBIBYTE = 1024**2
-FIGURE_HEIGHT_PER_ROW_INCHES = 0.34
+FIGURE_HEIGHT_PER_ROW_INCHES = 0.46
+FIGURE_HEIGHT_PER_BAR_INCHES = 0.17
 FIGURE_BASE_HEIGHT_INCHES = 1.7
 BAR_SPAN = 0.8
 HELD_IN_MEMORY_SUFFIX = " (in RAM)"
@@ -74,9 +75,7 @@ def write_installation_figures(
 
 def storage_per_component(inventories: Sequence[NodeInventory]):
     rows = _component_rows_across(inventories)
-    figure, axes = blank_axes(
-        height_inches=FIGURE_BASE_HEIGHT_INCHES + FIGURE_HEIGHT_PER_ROW_INCHES * len(rows) * len(inventories)
-    )
+    figure, axes = blank_axes(height_inches=_height_for(rows, inventories))
     _grouped_bars(axes, inventories, rows, _component_mebibytes)
 
     axes.set_yticks(range(len(rows)))
@@ -91,9 +90,7 @@ def storage_per_component(inventories: Sequence[NodeInventory]):
 
 def image_store_contents(inventories: Sequence[NodeInventory]):
     rows = _repository_rows_across(inventories)
-    figure, axes = blank_axes(
-        height_inches=FIGURE_BASE_HEIGHT_INCHES + FIGURE_HEIGHT_PER_ROW_INCHES * len(rows) * len(inventories)
-    )
+    figure, axes = blank_axes(height_inches=_height_for(rows, inventories))
     _grouped_bars(axes, inventories, rows, _repository_mebibytes)
 
     axes.set_yticks(range(len(rows)))
@@ -104,6 +101,11 @@ def image_store_contents(inventories: Sequence[NodeInventory]):
     axes.set_title("What the container image store holds")
     caption(figure, f"{WHY_THE_IMAGE_STORE_GROWS} {_retention_clause(inventories)}")
     return figure
+
+
+def _height_for(rows: Sequence[str], inventories: Sequence[NodeInventory]) -> float:
+    per_row = max(FIGURE_HEIGHT_PER_ROW_INCHES, FIGURE_HEIGHT_PER_BAR_INCHES * len(inventories))
+    return FIGURE_BASE_HEIGHT_INCHES + per_row * len(rows)
 
 
 def _grouped_bars(axes, inventories: Sequence[NodeInventory], rows: Sequence[str], value_of) -> None:
