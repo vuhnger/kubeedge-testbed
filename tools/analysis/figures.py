@@ -82,6 +82,14 @@ def write_figures(analysis: RunAnalysis, destination_directory: Path) -> list[Pa
             )
         )
 
+    if any(not timeline.storage_used_bytes.is_empty for timeline in analysis.resource_timelines):
+        written.append(
+            _save(
+                storage_over_time(analysis),
+                destination_directory / f"{analysis.run_id}-storage-over-time.png",
+            )
+        )
+
     if any(not timeline.cpu_busy_fraction.is_empty for timeline in analysis.resource_timelines):
         written.append(
             _save(
@@ -302,6 +310,32 @@ def _resource_over_time(analysis: RunAnalysis, view: ResourceView):
     _legend(axes, entries)
     _caption(figure, view.caption)
     return figure
+
+
+def storage_over_time(analysis: RunAnalysis):
+    return _resource_over_time(
+        analysis,
+        ResourceView(
+            series_of=lambda timeline: timeline.storage_used_bytes,
+            scale=1.0 / BYTES_IN_A_MEBIBYTE,
+            axis_label="storage in use\n(MiB, size minus free)",
+            title="Storage on the edge nodes through the run",
+            caption=(
+                "statfs on the filesystem holding the metrics spool, which on these nodes is the "
+                "same overlay that carries the container images, the edgecore metaManager database "
+                "and the EdgeMesh state. The axis is zoomed to the observed range."
+                f"{_installed_storage_clause(analysis)}"
+            ),
+            starts_at_zero=False,
+        ),
+    )
+
+
+def _installed_storage_clause(analysis: RunAnalysis) -> str:
+    totals = {cost.storage_total_bytes for cost in analysis.node_costs if cost.storage_total_bytes}
+    if not totals:
+        return ""
+    return f" The filesystem is {max(totals) / BYTES_IN_A_MEBIBYTE:.0f} MiB in total."
 
 
 def _installed_memory_clause(analysis: RunAnalysis) -> str:

@@ -39,6 +39,8 @@ class ResourceSample:
     cpu_total_jiffies: int
     memory_total_bytes: int
     memory_available_bytes: int
+    storage_total_bytes: int | None = None
+    storage_free_bytes: int | None = None
 
 
 @dataclass(frozen=True)

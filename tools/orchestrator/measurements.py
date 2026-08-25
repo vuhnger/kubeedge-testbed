@@ -38,6 +38,9 @@ class NodeSample:
     memory_total_bytes: int
     memory_available_bytes: int
     interfaces: tuple[dict[str, int | str], ...]
+    storage_path: str | None = None
+    storage_total_bytes: int | None = None
+    storage_free_bytes: int | None = None
 
 
 def read_flow_samples(path: Path, node: str, run_date: date) -> Iterator[FlowSample]:
@@ -80,7 +83,19 @@ def read_node_samples(path: Path) -> Iterator[NodeSample]:
             memory_total_bytes=document["memoryTotalBytes"],
             memory_available_bytes=document["memoryAvailableBytes"],
             interfaces=tuple(document.get("interfaces") or ()),
+            **_storage_of(document),
         )
+
+
+def _storage_of(document: dict) -> dict[str, object]:
+    storage = document.get("storage")
+    if not storage or not storage.get("totalBytes"):
+        return {}
+    return {
+        "storage_path": storage.get("path"),
+        "storage_total_bytes": storage["totalBytes"],
+        "storage_free_bytes": storage.get("freeBytes"),
+    }
 
 
 def _stamp(clock: str, run_date: date, previous: datetime | None) -> datetime:
