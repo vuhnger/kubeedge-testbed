@@ -12,6 +12,7 @@ TERRAFORM_VARIABLES_PATH = "infra/terraform/envs/{environment}/topology.auto.tfv
 ANSIBLE_INVENTORY_PATH = "infra/ansible/inventory/{environment}.static.yaml"
 CLUSTER_CONFIGMAP_PATH = "workloads/overlays/{environment}/generated/testbed-topology.yaml"
 CLOUDCORE_VALUES_PATH = "platform/overlays/{environment}/cloudcore-values.yaml"
+EDGEMESH_VALUES_PATH = "platform/overlays/{environment}/edgemesh-values.yaml"
 
 CONFIGMAP_NAME = "testbed-topology"
 CONFIGMAP_NAMESPACE = "testbed-system"
@@ -30,7 +31,26 @@ def render_all(topology: Topology) -> dict[str, str]:
     if topology.cluster:
         path = CLOUDCORE_VALUES_PATH.format(environment=topology.environment)
         rendered[path] = render_cloudcore_values(topology)
+        path = EDGEMESH_VALUES_PATH.format(environment=topology.environment)
+        rendered[path] = render_edgemesh_values(topology)
     return rendered
+
+
+def render_edgemesh_values(topology: Topology) -> str:
+    cloud_nodes = topology.nodes_with_role(CLOUD_ROLE)
+    advertise_address = topology.cluster.get("advertise_address")
+
+    agent: dict[str, Any] = {}
+    if cloud_nodes and advertise_address:
+        agent["relayNodes"] = [{"nodeName": cloud_nodes[0].name, "advertiseAddress": [advertise_address]}]
+
+    patch = {
+        "apiVersion": "helm.toolkit.fluxcd.io/v2",
+        "kind": "HelmRelease",
+        "metadata": {"name": "edgemesh", "namespace": "kubeedge"},
+        "spec": {"values": {"agent": agent}},
+    }
+    return _to_yaml(patch)
 
 
 def render_cloudcore_values(topology: Topology) -> str:
