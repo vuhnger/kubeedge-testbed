@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"testing"
 	"time"
 )
@@ -70,4 +71,51 @@ func interfaceNamed(counters []InterfaceCounters, name string) (InterfaceCounter
 		}
 	}
 	return InterfaceCounters{}, false
+}
+
+type fixedStorageProbe struct {
+	usage StorageUsage
+	err   error
+}
+
+func (probe fixedStorageProbe) Usage(string) (StorageUsage, error) {
+	return probe.usage, probe.err
+}
+
+func TestTheSampleCarriesTheStorageTheNodeHasLeft(t *testing.T) {
+	probe := NodeProbe{
+		Proc:        ProcFilesystem{Root: "testdata/proc"},
+		Storage:     fixedStorageProbe{usage: StorageUsage{Path: "/srv/testbed", TotalBytes: 900, FreeBytes: 300}},
+		StoragePath: "/srv/testbed",
+	}
+
+	sample, err := probe.Sample("edge-1", "staging", time.Unix(0, 0))
+	if err != nil {
+		t.Fatalf("sampling failed: %v", err)
+	}
+
+	if sample.Storage.TotalBytes != 900 || sample.Storage.FreeBytes != 300 {
+		t.Fatalf("expected the probed usage, got %+v", sample.Storage)
+	}
+}
+
+func TestASampleIsRefusedRatherThanReportedWithoutStorage(t *testing.T) {
+	probe := NodeProbe{
+		Proc:        ProcFilesystem{Root: "testdata/proc"},
+		Storage:     fixedStorageProbe{err: errors.New("no such filesystem")},
+		StoragePath: "/srv/testbed",
+	}
+
+	if _, err := probe.Sample("edge-1", "staging", time.Unix(0, 0)); err == nil {
+		t.Fatal("a sample with a zero storage field would read as a full disk, so it must be an error")
+	}
+}
+
+func TestTheStoragePathFallsBackToTheDirectoryHoldingTheSpool(t *testing.T) {
+	if path := storagePathOrSpoolDirectory("", "/srv/testbed/metrics.ndjson"); path != "/srv/testbed" {
+		t.Fatalf("expected the spool directory, got %q", path)
+	}
+	if path := storagePathOrSpoolDirectory("/overlay", "/srv/testbed/metrics.ndjson"); path != "/overlay" {
+		t.Fatalf("an explicit path must win, got %q", path)
+	}
 }

@@ -105,8 +105,9 @@ def _store_node_samples(cursor: Cursor, run_id: str, results_directory: Path, wi
                 continue
             cursor.execute(
                 "INSERT INTO node_sample (run_id, node, observed_at, cpu_busy_jiffies, "
-                "cpu_total_jiffies, memory_total_bytes, memory_available_bytes) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+                "cpu_total_jiffies, memory_total_bytes, memory_available_bytes, storage_path, "
+                "storage_total_bytes, storage_free_bytes) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
                 _node_row(run_id, sample),
             )
             cursor.executemany(
@@ -141,6 +142,9 @@ def _node_row(run_id: str, sample: NodeSample) -> tuple[Any, ...]:
         sample.cpu_total_jiffies,
         sample.memory_total_bytes,
         sample.memory_available_bytes,
+        sample.storage_path,
+        sample.storage_total_bytes,
+        sample.storage_free_bytes,
     )
 
 

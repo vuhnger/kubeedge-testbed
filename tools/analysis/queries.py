@@ -52,7 +52,8 @@ ORDER BY impaired_at
 
 RESOURCES = """
 SELECT node, observed_at, cpu_busy_jiffies, cpu_total_jiffies,
-       memory_total_bytes, memory_available_bytes
+       memory_total_bytes, memory_available_bytes,
+       storage_total_bytes, storage_free_bytes
 FROM node_sample
 WHERE run_id = %s
 ORDER BY node, observed_at
@@ -107,6 +108,8 @@ def read_run(cursor: Cursor, run_id: str) -> RunObservations:
             cpu_total_jiffies=cpu_total_jiffies,
             memory_total_bytes=memory_total_bytes,
             memory_available_bytes=memory_available_bytes,
+            storage_total_bytes=storage_total_bytes,
+            storage_free_bytes=storage_free_bytes,
         )
         for (
             node,
@@ -115,6 +118,8 @@ def read_run(cursor: Cursor, run_id: str) -> RunObservations:
             cpu_total_jiffies,
             memory_total_bytes,
             memory_available_bytes,
+            storage_total_bytes,
+            storage_free_bytes,
         ) in cursor.fetchall()
     )
 

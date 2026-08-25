@@ -27,6 +27,7 @@ type Sample struct {
 	CPUTotalJiffies  uint64              `json:"cpuTotalJiffies"`
 	MemoryTotalBytes uint64              `json:"memoryTotalBytes"`
 	MemoryAvailBytes uint64              `json:"memoryAvailableBytes"`
+	Storage          StorageUsage        `json:"storage"`
 	Interfaces       []InterfaceCounters `json:"interfaces"`
 }
 

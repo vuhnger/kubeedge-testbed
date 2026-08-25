@@ -430,3 +430,54 @@ def test_the_context_file_says_why_the_service_path_needs_edgemesh() -> None:
         "service name only resolves because EdgeMesh proxies it"
     )
     assert "netem loss 100%" in context
+
+
+def test_storage_is_reported_as_unmeasured_when_the_collector_did_not_sample_it() -> None:
+    started_at = datetime(2026, 8, 25, 9, 0, tzinfo=UTC)
+    observations = RunObservations(
+        run_id="no-storage",
+        plan="plan",
+        environment="staging",
+        started_at=started_at,
+        resources=tuple(
+            ResourceSample(
+                node="edge",
+                observed_at=started_at + timedelta(seconds=index * 5),
+                cpu_busy_jiffies=index * 20,
+                cpu_total_jiffies=index * 500,
+                memory_total_bytes=2_000_000_000,
+                memory_available_bytes=1_400_000_000,
+            )
+            for index in range(1, 9)
+        ),
+    )
+
+    report = as_markdown(analyse(observations))
+
+    assert "unmeasured rather than zero" in report, (
+        "a run collected before statfs sampling existed has no storage number, and a zero would "
+        "read as an empty disk"
+    )
+
+
+def test_storage_used_is_the_size_minus_what_is_free() -> None:
+    started_at = datetime(2026, 8, 25, 9, 0, tzinfo=UTC)
+    samples = [
+        ResourceSample(
+            node="edge",
+            observed_at=started_at + timedelta(seconds=index * 5),
+            cpu_busy_jiffies=index * 20,
+            cpu_total_jiffies=index * 500,
+            memory_total_bytes=2_000_000_000,
+            memory_available_bytes=1_400_000_000,
+            storage_total_bytes=1_000_000_000,
+            storage_free_bytes=400_000_000,
+        )
+        for index in range(1, 9)
+    ]
+
+    cost = node_costs_in(samples)[0]
+
+    assert cost.storage_used_bytes is not None
+    assert cost.storage_used_bytes.median == 600_000_000
+    assert cost.storage_total_bytes == 1_000_000_000
