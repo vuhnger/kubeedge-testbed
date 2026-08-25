@@ -4,12 +4,15 @@ import argparse
 import sys
 from pathlib import Path
 
-from .diagram import as_excalidraw_scene
+from .diagram import Diagram, cluster_diagram, promotion_pipeline_diagram
+from .excalidraw import as_excalidraw_scene
+from .promotion import PromotionError, environment_facts, promoted_by_a_workflow
 from .renderers import render_all
 from .topology import TopologyError, load_topology
 from .versions import VersionsError, load_versions
 
 TOPOLOGY_DIRECTORY = Path("topology")
+ENVIRONMENTS_NEEDED_FOR_A_PIPELINE = 2
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -31,7 +34,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     if arguments.command == "diagram":
-        return _write_diagrams(sources, arguments.into)
+        return _write_diagrams(repository_root, sources, arguments.into)
 
     try:
         rendered = _render_every_topology(repository_root, sources)
@@ -44,23 +47,48 @@ def main(argv: list[str] | None = None) -> int:
     return _report_drift(repository_root, rendered)
 
 
-def _write_diagrams(sources: list[Path], into: Path | None) -> int:
+def _write_diagrams(repository_root: Path, sources: list[Path], into: Path | None) -> int:
     if into is None:
-        print("'diagram' needs --into <directory> to write the scenes to", file=sys.stderr)
+        print("'diagram' needs --into <directory> to write the diagrams to", file=sys.stderr)
         return 1
 
     destination = into.expanduser()
     destination.mkdir(parents=True, exist_ok=True)
-    for source in sources:
-        try:
-            topology = load_topology(source)
-        except TopologyError as error:
-            print(f"invalid topology: {error}", file=sys.stderr)
-            return 1
-        scene = destination / f"{topology.environment}-cluster.excalidraw"
-        scene.write_text(as_excalidraw_scene(topology))
-        print(f"wrote {scene}")
+    try:
+        topologies = [load_topology(source) for source in sources]
+        facts = promoted_by_a_workflow(
+            [environment_facts(repository_root, topology) for topology in topologies]
+        )
+    except TopologyError as error:
+        print(f"invalid topology: {error}", file=sys.stderr)
+        return 1
+    except PromotionError as error:
+        print(f"cannot describe the promotion pipeline: {error}", file=sys.stderr)
+        return 1
+
+    diagrams = [cluster_diagram(topology) for topology in topologies]
+    if len(facts) >= ENVIRONMENTS_NEEDED_FOR_A_PIPELINE:
+        diagrams.append(promotion_pipeline_diagram(facts))
+    else:
+        print(
+            "fewer than two of the selected environments receive images from a workflow, so no "
+            "promotion pipeline was drawn; pass no --environment to get it",
+            file=sys.stderr,
+        )
+
+    for diagram in diagrams:
+        for written in _write_one_diagram(diagram, destination):
+            print(f"wrote {written}")
     return 0
+
+
+def _write_one_diagram(diagram: Diagram, destination: Path) -> list[Path]:
+    scene = destination / f"{diagram.name}.excalidraw"
+    scene.write_text(as_excalidraw_scene(diagram))
+
+    from analysis.diagrams import write_diagram_png
+
+    return [scene, write_diagram_png(diagram, destination / f"{diagram.name}.png")]
 
 
 def _print_versions(repository_root: Path) -> int:
