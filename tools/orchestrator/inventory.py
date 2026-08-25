@@ -21,9 +21,9 @@ from testbed.installation import (
     NodeInventory,
 )
 
-from .drivers import CommandFailed
-
 ReadFromNode = Callable[[str, str], str]
+
+ABSENT_PATH_MARKER = "absent:"
 
 
 def collect_inventory(
@@ -65,16 +65,16 @@ def _usage_of(
         size_bytes=None,
         filesystem=None,
     )
-    try:
-        measured = read(node, _disk_usage_command(component.path))
-    except CommandFailed as error:
-        if error.was_answered_by_the_node:
-            return absent
-        raise
+    measured = read(node, _disk_usage_command(component.path))
+    if measured.lstrip().startswith(ABSENT_PATH_MARKER):
+        return absent
 
     kilobytes, resolved_path = _first_disk_usage_line(measured)
     if resolved_path is None:
-        return absent
+        raise InventoryError(
+            f"du gave no usable answer for {component.path} on {node}: {measured!r}. Treating "
+            "that as an absent component would print 'not installed' over something that is"
+        )
     return ComponentUsage(
         label=component.label,
         declared_path=component.path,
@@ -85,7 +85,11 @@ def _usage_of(
 
 
 def _disk_usage_command(path: str) -> str:
-    return f'du -sk "$(readlink -f {path})"'
+    return (
+        f'resolved="$(readlink -f {path})"; '
+        f'if [ -e "$resolved" ]; then du -sk "$resolved" || true; '
+        f'else echo "{ABSENT_PATH_MARKER} $resolved"; fi'
+    )
 
 
 def _first_disk_usage_line(measured: str) -> tuple[int, str | None]:

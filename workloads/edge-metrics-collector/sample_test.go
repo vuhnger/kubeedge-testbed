@@ -18,8 +18,8 @@ func TestSampleReadsCpuMemoryAndInterfaces(t *testing.T) {
 		t.Fatalf("Sample returned an error: %v", err)
 	}
 
-	const expectedTotalJiffies = 100 + 20 + 30 + 400 + 5 + 0 + 1
-	const expectedBusyJiffies = expectedTotalJiffies - 400
+	const expectedTotalJiffies = 100 + 20 + 30 + 400 + 5 + 0 + 1 + 0
+	const expectedBusyJiffies = 100 + 20 + 30 + 0 + 1 + 0
 
 	if sample.CPUTotalJiffies != expectedTotalJiffies {
 		t.Errorf("CPUTotalJiffies = %d, want %d", sample.CPUTotalJiffies, expectedTotalJiffies)
@@ -180,5 +180,37 @@ func TestTheBiggestProcessComesFirst(t *testing.T) {
 		if processes[index-1].MemoryBytes < processes[index].MemoryBytes {
 			t.Fatalf("expected descending memory, got %+v", processes)
 		}
+	}
+}
+
+func TestGuestJiffiesAlreadyCountedInUserAreNotCountedAgain(t *testing.T) {
+	busy, total, err := ProcFilesystem{Root: "testdata/guestproc"}.readCPUJiffies()
+	if err != nil {
+		t.Fatalf("readCPUJiffies returned an error: %v", err)
+	}
+
+	const expectedTotal = 100 + 20 + 30 + 400 + 5 + 0 + 1 + 0
+	const expectedBusy = 100 + 20 + 30 + 0 + 1 + 0
+	if total != expectedTotal || busy != expectedBusy {
+		t.Errorf("jiffies = %d/%d, want %d/%d", busy, total, expectedBusy, expectedTotal)
+	}
+}
+
+func TestAMissingMemAvailableIsAnErrorNotAFullNode(t *testing.T) {
+	_, _, err := ProcFilesystem{Root: "testdata/nomemavailable"}.readMemoryBytes()
+	if err == nil {
+		t.Fatal("readMemoryBytes accepted a meminfo without MemAvailable")
+	}
+}
+
+func TestTheFoldedBucketIsLabelledPssOnlyWhenEveryMemberIsPss(t *testing.T) {
+	probe := ProcessProbe{NameForEverythingSmaller: "everything smaller", SmallestReportedBytes: 1 << 20}
+	folded := probe.foldSmallOnesTogether(map[string]*ProcessMemory{
+		"tiny-pss": {Name: "tiny-pss", ProcessCount: 1, MemoryBytes: 100, Metric: "pss"},
+		"tiny-rss": {Name: "tiny-rss", ProcessCount: 1, MemoryBytes: 100, Metric: "rss"},
+	})
+
+	if len(folded) != 1 || folded[0].Metric != "rss" {
+		t.Errorf("folded bucket = %+v, want one entry labelled rss", folded)
 	}
 }

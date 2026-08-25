@@ -683,3 +683,45 @@ def test_regenerating_a_run_leaves_no_figure_from_the_run_before(tmp_path) -> No
 
     assert not stale.exists()
     assert sorted(path.name for path in stale.parent.iterdir()) == sorted(path.name for path in written)
+
+
+def test_a_node_with_too_few_samples_is_labelled_not_measured_never_zero() -> None:
+    pytest.importorskip("matplotlib")
+    from analysis import figures as drawing
+    from analysis.metrics import NodeCost
+
+    figure = drawing.cpu_per_node(
+        [NodeCost(node="edge-3", intervals=2, cpu_busy_fraction=None, memory_used_bytes=None)]
+    )
+    figure.canvas.draw()
+    drawn = [text.get_text() for text in figure.axes[0].texts]
+
+    assert "n/a" in drawn, (
+        "a node sampled fewer than five times has no distribution; drawing a bar labelled "
+        "0.00% claims the stack is free, which is a measurement the run never made"
+    )
+    assert not [text for text in drawn if text.startswith("0")]
+
+
+def test_the_report_names_the_impairments_recovery_never_followed() -> None:
+    from analysis.report import as_markdown
+
+    sent = sent_every_tenth_of_a_second(200)
+    analysis = analyse(
+        RunObservations(
+            run_id="unit-run",
+            plan="unit",
+            environment="unit",
+            started_at=START,
+            sent=sent,
+            received=delivered(sent[:50]),
+            windows=observations_of_one_partition().windows,
+        )
+    )
+
+    report = as_markdown(analysis)
+
+    assert "never resumed" in report, (
+        "a median taken only over the windows that recovered reads as the typical outcome; "
+        "the windows delivery never returned from are the finding, not noise to filter out"
+    )
