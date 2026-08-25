@@ -220,6 +220,13 @@ class SpooledMgenDriver:
     def stop(self) -> None:
         self._remote(self.sender_node, "pkill -x mgen 2>/dev/null || true")
 
+    def packets_received(self) -> int:
+        counted = self._remote(
+            self.receiver_node,
+            f"grep -c RECV {shlex.quote(self._path('receiver.log'))} 2>/dev/null || true",
+        )
+        return int(counted.strip() or 0)
+
     def collect_logs(self, destination_directory: str) -> list[str]:
         destination = Path(destination_directory)
         destination.mkdir(parents=True, exist_ok=True)

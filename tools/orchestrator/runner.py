@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from .plan import ExperimentPlan, PartitionCycle
 from .ports import ImpairmentDriver, Sleeper, TrafficDriver
@@ -29,7 +29,14 @@ class ExperimentRecord:
     collected_logs: list[str] = field(default_factory=list)
 
 
+class TrafficNeverArrived(RuntimeError):
+    pass
+
+
 class ExperimentRunner:
+    attempts_before_giving_up_on_the_receiver = 10
+    seconds_between_receiver_checks = 3
+
     def __init__(
         self,
         impairment_driver: ImpairmentDriver,
@@ -51,8 +58,10 @@ class ExperimentRunner:
             started_at=self._now(),
         )
 
+        packets_received_before = self._traffic_driver.packets_received()
         self._traffic_driver.start(plan.traffic.script, plan.traffic.duration_seconds)
         try:
+            self._require_the_traffic_to_reach_the_receiver(packets_received_before)
             for repetition in range(1, plan.repetitions + 1):
                 record.cycles.extend(self._run_cycles(plan.cycles, repetition))
         finally:
@@ -69,13 +78,13 @@ class ExperimentRunner:
             interface = self._data_interface_of(cycle.target_node)
 
             logger.info("impairing %s on %s", cycle.target_node, interface)
-            self._impairment_driver.apply(cycle.target_node, interface, cycle.impairment, cycle.hold_seconds)
             impaired_at = self._now()
-            self._sleep(cycle.hold_seconds)
+            self._impairment_driver.apply(cycle.target_node, interface, cycle.impairment, cycle.hold_seconds)
+            self._sleep_out_the_rest_of_the_hold(cycle.hold_seconds, impaired_at)
 
             logger.info("restoring %s on %s", cycle.target_node, interface)
             self._impairment_driver.clear(cycle.target_node, interface)
-            recovered_at = self._now()
+            recovered_at = impaired_at + timedelta(seconds=cycle.hold_seconds)
             self._sleep(cycle.recover_seconds)
 
             completed.append(
@@ -87,6 +96,23 @@ class ExperimentRunner:
                 )
             )
         return completed
+
+    def _require_the_traffic_to_reach_the_receiver(self, packets_received_before: int) -> None:
+        for _ in range(self.attempts_before_giving_up_on_the_receiver):
+            self._sleep(self.seconds_between_receiver_checks)
+            if self._traffic_driver.packets_received() > packets_received_before:
+                logger.info("the receiver is seeing traffic, the cycles can start")
+                return
+        raise TrafficNeverArrived(
+            "the receiver logged nothing new after "
+            f"{self.attempts_before_giving_up_on_the_receiver * self.seconds_between_receiver_checks}s "
+            "of traffic, so the service path is already broken and an impairment measured on top "
+            "of it would say nothing about the impairment"
+        )
+
+    def _sleep_out_the_rest_of_the_hold(self, hold_seconds: int, impaired_at: datetime) -> None:
+        spent_confirming = (self._now() - impaired_at).total_seconds()
+        self._sleep(max(0.0, hold_seconds - spent_confirming))
 
     def _restore_every_touched_node(self, cycles: Sequence[CycleRecord]) -> None:
         for node_name in {cycle.target_node for cycle in cycles}:

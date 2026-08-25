@@ -45,17 +45,23 @@ class RecordingImpairmentDriver:
 
 
 class RecordingTrafficDriver:
-    def __init__(self, fail_on_start: bool = False) -> None:
+    def __init__(self, fail_on_start: bool = False, packets_the_receiver_sees: int = 1) -> None:
         self.calls: list[str] = []
         self._fail_on_start = fail_on_start
+        self._packets_the_receiver_sees = packets_the_receiver_sees
+        self._started = False
 
     def start(self, script_name: str, duration_seconds: int) -> None:
         self.calls.append("start")
         if self._fail_on_start:
             raise RuntimeError("mgen sender pod is not running")
+        self._started = True
 
     def stop(self) -> None:
         self.calls.append("stop")
+
+    def packets_received(self) -> int:
+        return self._packets_the_receiver_sees if self._started else 0
 
     def collect_logs(self, destination_directory: str) -> list[str]:
         self.calls.append("collect_logs")
@@ -455,4 +461,50 @@ def test_the_partition_is_confirmed_long_before_it_expires(monkeypatch) -> None:
     assert spent_confirming < hold_seconds, (
         "the probe has to land inside the partition, because a node whose impairment has already "
         "expired answers exactly like a node that was never impaired"
+    )
+
+
+def test_confirming_the_partition_does_not_extend_the_hold(tmp_path: Path) -> None:
+    clock = FrozenClock()
+
+    applied_at: list[datetime] = []
+
+    class SlowToConfirmDriver(RecordingImpairmentDriver):
+        def apply(
+            self,
+            node_name: str,
+            interface: str,
+            impairment: Impairment,
+            restore_after_seconds: int,
+        ) -> None:
+            super().apply(node_name, interface, impairment, restore_after_seconds)
+            applied_at.append(clock())
+            clock.advance(3)
+
+    plan = load_plan(write_plan(tmp_path, MINIMAL_PLAN))
+    hold_seconds = plan.cycles[0].hold_seconds
+    record = build_runner(SlowToConfirmDriver(), RecordingTrafficDriver(), clock).run(
+        plan, str(tmp_path / "logs")
+    )
+
+    cycle = record.cycles[0]
+    assert cycle.impaired_at == applied_at[0], (
+        "the node starts counting down when the impairment lands, so a window that opens once "
+        "the confirmation is done reports a partition that had already begun"
+    )
+    assert (cycle.recovered_at - cycle.impaired_at).total_seconds() == hold_seconds
+
+
+def test_a_run_whose_traffic_never_arrives_is_refused(tmp_path: Path) -> None:
+    from orchestrator.runner import TrafficNeverArrived
+
+    impairment_driver = RecordingImpairmentDriver()
+    traffic_driver = RecordingTrafficDriver(packets_the_receiver_sees=0)
+    plan = load_plan(write_plan(tmp_path, MINIMAL_PLAN))
+
+    with pytest.raises(TrafficNeverArrived, match="the service path is already broken"):
+        build_runner(impairment_driver, traffic_driver, FrozenClock()).run(plan, str(tmp_path))
+
+    assert not [call for call in impairment_driver.calls if call[0] == "apply"], (
+        "impairing a path that already carries nothing measures the path, not the impairment"
     )
