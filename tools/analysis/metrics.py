@@ -92,6 +92,7 @@ class ResourceTimeline:
     node: str
     cpu_busy_fraction: Series
     memory_used_bytes: Series
+    storage_used_bytes: Series
 
 
 @dataclass(frozen=True)
@@ -109,6 +110,8 @@ class NodeCost:
     cpu_busy_fraction: Distribution | None
     memory_used_bytes: Distribution | None
     memory_total_bytes: int | None = None
+    storage_used_bytes: Distribution | None = None
+    storage_total_bytes: int | None = None
 
 
 @dataclass(frozen=True)
@@ -191,6 +194,7 @@ def resource_timelines_in(
                         float(sample.memory_total_bytes - sample.memory_available_bytes) for sample in ordered
                     ),
                 ),
+                storage_used_bytes=_storage_series(ordered, started_at),
             )
         )
     return timelines
@@ -206,6 +210,18 @@ def _cpu_series(ordered: Sequence[ResourceSample], started_at: datetime) -> Seri
             seconds.append(_seconds_since(later.observed_at, started_at))
             fractions.append(busy / total)
     return Series(seconds=tuple(seconds), values=tuple(fractions))
+
+
+def _storage_series(ordered: Sequence[ResourceSample], started_at: datetime) -> Series:
+    measured = [
+        sample
+        for sample in ordered
+        if sample.storage_total_bytes is not None and sample.storage_free_bytes is not None
+    ]
+    return Series(
+        seconds=tuple(_seconds_since(sample.observed_at, started_at) for sample in measured),
+        values=tuple(float(sample.storage_total_bytes - sample.storage_free_bytes) for sample in measured),
+    )
 
 
 def _impairment_spans_in(windows: Sequence[PartitionWindow], started_at: datetime) -> list[ImpairmentSpan]:
@@ -407,9 +423,22 @@ def node_costs_in(resources: Sequence[ResourceSample]) -> list[NodeCost]:
                     [float(sample.memory_total_bytes - sample.memory_available_bytes) for sample in ordered]
                 ),
                 memory_total_bytes=max((sample.memory_total_bytes for sample in ordered), default=None),
+                storage_used_bytes=describe(_storage_used_in(ordered)),
+                storage_total_bytes=max(
+                    (sample.storage_total_bytes for sample in ordered if sample.storage_total_bytes),
+                    default=None,
+                ),
             )
         )
     return costs
+
+
+def _storage_used_in(ordered: Sequence[ResourceSample]) -> list[float]:
+    return [
+        float(sample.storage_total_bytes - sample.storage_free_bytes)
+        for sample in ordered
+        if sample.storage_total_bytes is not None and sample.storage_free_bytes is not None
+    ]
 
 
 def _cpu_busy_fractions(ordered: Sequence[ResourceSample]) -> list[float]:

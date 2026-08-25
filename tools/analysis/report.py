@@ -122,7 +122,13 @@ def _cost_section(analysis: RunAnalysis) -> str:
         )
     rows = ["## Cost on the nodes", ""]
     for cost in analysis.node_costs:
-        rows += [f"### {cost.node}", f"Intervals: {cost.intervals}.", _cpu_line(cost), _memory_line(cost)]
+        rows += [
+            f"### {cost.node}",
+            f"Intervals: {cost.intervals}.",
+            _cpu_line(cost),
+            _memory_line(cost),
+            _storage_line(cost),
+        ]
     return "\n".join(rows)
 
 
@@ -132,6 +138,15 @@ def _cpu_line(cost: NodeCost) -> str:
 
 def _memory_line(cost: NodeCost) -> str:
     return _distribution_line("Memory used in bytes", cost.memory_used_bytes)
+
+
+def _storage_line(cost: NodeCost) -> str:
+    if cost.storage_used_bytes is None:
+        return (
+            "Storage used in bytes: unmeasured rather than zero. This run was collected before "
+            "the node collector sampled statfs, so nothing can be said about disk here."
+        )
+    return _distribution_line("Storage used in bytes", cost.storage_used_bytes)
 
 
 def _control_traffic_section(analysis: RunAnalysis) -> str:

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 )
@@ -25,6 +26,11 @@ func run() int {
 	sampleInterval := flag.Duration("sample-interval", defaultSampleInterval, "time between samples")
 	procRoot := flag.String("proc-root", defaultProcRoot, "path the host procfs is mounted at")
 	spoolPath := flag.String("spool-path", defaultSpoolPath, "append-only file samples are written to")
+	storagePath := flag.String(
+		"storage-path",
+		"",
+		"filesystem to report size and free space for, defaults to the directory holding the spool",
+	)
 	flag.Parse()
 
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
@@ -55,14 +61,23 @@ func run() int {
 	context, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	measured := storagePathOrSpoolDirectory(*storagePath, *spoolPath)
+
 	logger.Info("collector started",
 		"node", nodeName,
 		"environment", environment,
 		"interval", sampleInterval.String(),
 		"spool", *spoolPath,
+		"storage", measured,
 	)
 
-	if err := collectUntilStopped(context, ProcFilesystem{Root: *procRoot}, spool, collectorSettings{
+	probe := NodeProbe{
+		Proc:        ProcFilesystem{Root: *procRoot},
+		Storage:     StatfsProbe{},
+		StoragePath: measured,
+	}
+
+	if err := collectUntilStopped(context, probe, spool, collectorSettings{
 		NodeName:       nodeName,
 		Environment:    environment,
 		SampleInterval: *sampleInterval,
@@ -82,9 +97,16 @@ type collectorSettings struct {
 	Logger         *slog.Logger
 }
 
+func storagePathOrSpoolDirectory(storagePath string, spoolPath string) string {
+	if storagePath != "" {
+		return storagePath
+	}
+	return filepath.Dir(spoolPath)
+}
+
 func collectUntilStopped(
 	ctx context.Context,
-	filesystem ProcFilesystem,
+	sampler Sampler,
 	spool *Spool,
 	settings collectorSettings,
 ) error {
@@ -97,7 +119,7 @@ func collectUntilStopped(
 			settings.Logger.Info("collector shutting down")
 			return nil
 		case now := <-ticker.C:
-			sample, err := filesystem.Sample(settings.NodeName, settings.Environment, now)
+			sample, err := sampler.Sample(settings.NodeName, settings.Environment, now)
 			if err != nil {
 				settings.Logger.Error("sampling failed", "error", err)
 				continue
