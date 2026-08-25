@@ -1,0 +1,120 @@
+from __future__ import annotations
+
+from typing import Protocol
+
+from .observations import (
+    PartitionWindow,
+    ReceivedPacket,
+    ResourceSample,
+    RunObservations,
+    SentPacket,
+)
+
+
+class Cursor(Protocol):
+    def execute(self, query: str, parameters: tuple[object, ...] = ()) -> object: ...
+
+    def fetchall(self) -> list[tuple]: ...
+
+
+class UnknownRun(LookupError):
+    def __init__(self, run_id: str) -> None:
+        super().__init__(f"no run called '{run_id}' has been ingested")
+
+
+RUN = """
+SELECT plan, environment, started_at
+FROM experiment_run
+WHERE run_id = %s
+"""
+
+SENT = """
+SELECT flow, sequence, occurred_at, size_bytes
+FROM flow_sample
+WHERE run_id = %s AND event = 'SEND' AND sequence IS NOT NULL
+ORDER BY occurred_at
+"""
+
+RECEIVED = """
+SELECT flow, sequence, occurred_at
+FROM flow_sample
+WHERE run_id = %s AND event = 'RECV' AND sequence IS NOT NULL
+ORDER BY occurred_at
+"""
+
+WINDOWS = """
+SELECT repetition, target_node, impaired_at, recovered_at
+FROM run_window
+WHERE run_id = %s
+ORDER BY impaired_at
+"""
+
+RESOURCES = """
+SELECT node, observed_at, cpu_busy_jiffies, cpu_total_jiffies,
+       memory_total_bytes, memory_available_bytes
+FROM node_sample
+WHERE run_id = %s
+ORDER BY node, observed_at
+"""
+
+
+def read_run(cursor: Cursor, run_id: str) -> RunObservations:
+    cursor.execute(RUN, (run_id,))
+    described = cursor.fetchall()
+    if not described:
+        raise UnknownRun(run_id)
+    plan, environment, started_at = described[0]
+
+    cursor.execute(SENT, (run_id,))
+    sent = tuple(
+        SentPacket(flow=flow, sequence=sequence, sent_at=occurred_at, size_bytes=size_bytes)
+        for flow, sequence, occurred_at, size_bytes in cursor.fetchall()
+    )
+
+    cursor.execute(RECEIVED, (run_id,))
+    received = tuple(
+        ReceivedPacket(flow=flow, sequence=sequence, received_at=occurred_at)
+        for flow, sequence, occurred_at in cursor.fetchall()
+    )
+
+    cursor.execute(WINDOWS, (run_id,))
+    windows = tuple(
+        PartitionWindow(
+            repetition=repetition,
+            target_node=target_node,
+            impaired_at=impaired_at,
+            recovered_at=recovered_at,
+        )
+        for repetition, target_node, impaired_at, recovered_at in cursor.fetchall()
+    )
+
+    cursor.execute(RESOURCES, (run_id,))
+    resources = tuple(
+        ResourceSample(
+            node=node,
+            observed_at=observed_at,
+            cpu_busy_jiffies=cpu_busy_jiffies,
+            cpu_total_jiffies=cpu_total_jiffies,
+            memory_total_bytes=memory_total_bytes,
+            memory_available_bytes=memory_available_bytes,
+        )
+        for (
+            node,
+            observed_at,
+            cpu_busy_jiffies,
+            cpu_total_jiffies,
+            memory_total_bytes,
+            memory_available_bytes,
+        ) in cursor.fetchall()
+    )
+
+    return RunObservations(
+        run_id=run_id,
+        plan=plan,
+        environment=environment,
+        started_at=started_at,
+        sent=sent,
+        received=received,
+        windows=windows,
+        resources=resources,
+    )

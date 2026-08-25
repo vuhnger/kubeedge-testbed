@@ -1,0 +1,290 @@
+from __future__ import annotations
+
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from itertools import pairwise
+
+from .observations import (
+    PartitionWindow,
+    ReceivedPacket,
+    ResourceSample,
+    RunObservations,
+    SentPacket,
+)
+from .statistics import Distribution, describe, median_of
+
+SECONDS_SHOWN_AROUND_A_WINDOW = 15
+LARGEST_CREDIBLE_ONE_WAY_DELAY_SECONDS = 1.0
+
+
+@dataclass(frozen=True)
+class Delivery:
+    sent: int
+    delivered: int
+
+    @property
+    def lost(self) -> int:
+        return self.sent - self.delivered
+
+    @property
+    def delivery_ratio(self) -> float | None:
+        if self.sent == 0:
+            return None
+        return self.delivered / self.sent
+
+
+@dataclass(frozen=True)
+class LossBursts:
+    burst_count: int
+    longest_burst: int
+    lengths: Distribution | None
+
+
+@dataclass(frozen=True)
+class DelayVariation:
+    matched_packets: int
+    clock_offset_estimate_seconds: float | None
+    excess_delay_seconds: Distribution | None
+    clock_stepped_during_the_run: bool = False
+
+
+@dataclass(frozen=True)
+class WindowOutcome:
+    repetition: int
+    target_node: str
+    injected_seconds: float
+    before: Delivery
+    during: Delivery
+    after: Delivery
+    observed_outage_seconds: float | None
+    recovery_seconds: float | None
+    delivered_per_second: tuple[tuple[int, int], ...]
+
+
+@dataclass(frozen=True)
+class NodeCost:
+    node: str
+    intervals: int
+    cpu_busy_fraction: Distribution | None
+    memory_used_bytes: Distribution | None
+
+
+@dataclass(frozen=True)
+class RunAnalysis:
+    run_id: str
+    plan: str
+    environment: str
+    overall: Delivery
+    loss_bursts: LossBursts
+    delay_variation: DelayVariation
+    windows: tuple[WindowOutcome, ...]
+    median_observed_outage_seconds: float | None
+    median_recovery_seconds: float | None
+    node_costs: tuple[NodeCost, ...]
+
+
+def analyse(observations: RunObservations) -> RunAnalysis:
+    delivery_time_of = _delivery_time_by_packet(observations.received)
+    windows = tuple(
+        _outcome_for_window(window, observations.sent, delivery_time_of)
+        for window in sorted(observations.windows, key=lambda window: window.impaired_at)
+    )
+
+    return RunAnalysis(
+        run_id=observations.run_id,
+        plan=observations.plan,
+        environment=observations.environment,
+        overall=_delivery_of(observations.sent, delivery_time_of),
+        loss_bursts=loss_bursts_in(observations.sent, delivery_time_of),
+        delay_variation=delay_variation_of(observations.sent, delivery_time_of),
+        windows=windows,
+        median_observed_outage_seconds=median_of(
+            [window.observed_outage_seconds for window in windows if window.observed_outage_seconds]
+        ),
+        median_recovery_seconds=median_of(
+            [window.recovery_seconds for window in windows if window.recovery_seconds is not None]
+        ),
+        node_costs=tuple(node_costs_in(observations.resources)),
+    )
+
+
+def _delivery_time_by_packet(received: Iterable[ReceivedPacket]) -> dict[tuple[int, int], datetime]:
+    earliest: dict[tuple[int, int], datetime] = {}
+    for packet in received:
+        key = (packet.flow, packet.sequence)
+        if key not in earliest or packet.received_at < earliest[key]:
+            earliest[key] = packet.received_at
+    return earliest
+
+
+def _delivery_of(sent: Sequence[SentPacket], delivery_time_of: dict[tuple[int, int], datetime]) -> Delivery:
+    delivered = sum(1 for packet in sent if (packet.flow, packet.sequence) in delivery_time_of)
+    return Delivery(sent=len(sent), delivered=delivered)
+
+
+def _outcome_for_window(
+    window: PartitionWindow,
+    sent: Sequence[SentPacket],
+    delivery_time_of: dict[tuple[int, int], datetime],
+) -> WindowOutcome:
+    before = [packet for packet in sent if packet.sent_at < window.impaired_at]
+    during = [packet for packet in sent if window.impaired_at <= packet.sent_at <= window.recovered_at]
+    after = [packet for packet in sent if packet.sent_at > window.recovered_at]
+
+    return WindowOutcome(
+        repetition=window.repetition,
+        target_node=window.target_node,
+        injected_seconds=window.injected_seconds,
+        before=_delivery_of(before, delivery_time_of),
+        during=_delivery_of(during, delivery_time_of),
+        after=_delivery_of(after, delivery_time_of),
+        observed_outage_seconds=_observed_outage_seconds(before, after, delivery_time_of),
+        recovery_seconds=_recovery_seconds(window, after, delivery_time_of),
+        delivered_per_second=_delivered_per_second(window, sent, delivery_time_of),
+    )
+
+
+def _observed_outage_seconds(
+    before: Sequence[SentPacket],
+    after: Sequence[SentPacket],
+    delivery_time_of: dict[tuple[int, int], datetime],
+) -> float | None:
+    last_before = _last_delivered(before, delivery_time_of)
+    first_after = _first_delivered(after, delivery_time_of)
+    if last_before is None or first_after is None:
+        return None
+    return (first_after.sent_at - last_before.sent_at).total_seconds()
+
+
+def _recovery_seconds(
+    window: PartitionWindow,
+    after: Sequence[SentPacket],
+    delivery_time_of: dict[tuple[int, int], datetime],
+) -> float | None:
+    first_after = _first_delivered(after, delivery_time_of)
+    if first_after is None:
+        return None
+    return (first_after.sent_at - window.recovered_at).total_seconds()
+
+
+def _first_delivered(
+    packets: Sequence[SentPacket], delivery_time_of: dict[tuple[int, int], datetime]
+) -> SentPacket | None:
+    delivered = [packet for packet in packets if (packet.flow, packet.sequence) in delivery_time_of]
+    if not delivered:
+        return None
+    return min(delivered, key=lambda packet: packet.sent_at)
+
+
+def _last_delivered(
+    packets: Sequence[SentPacket], delivery_time_of: dict[tuple[int, int], datetime]
+) -> SentPacket | None:
+    delivered = [packet for packet in packets if (packet.flow, packet.sequence) in delivery_time_of]
+    if not delivered:
+        return None
+    return max(delivered, key=lambda packet: packet.sent_at)
+
+
+def _delivered_per_second(
+    window: PartitionWindow,
+    sent: Sequence[SentPacket],
+    delivery_time_of: dict[tuple[int, int], datetime],
+) -> tuple[tuple[int, int], ...]:
+    first_second = -SECONDS_SHOWN_AROUND_A_WINDOW
+    last_second = int(window.injected_seconds) + SECONDS_SHOWN_AROUND_A_WINDOW
+    delivered_in_second = dict.fromkeys(range(first_second, last_second + 1), 0)
+
+    for packet in sent:
+        if (packet.flow, packet.sequence) not in delivery_time_of:
+            continue
+        offset = int((packet.sent_at - window.impaired_at) / timedelta(seconds=1))
+        if offset in delivered_in_second:
+            delivered_in_second[offset] += 1
+
+    return tuple(sorted(delivered_in_second.items()))
+
+
+def loss_bursts_in(
+    sent: Sequence[SentPacket], delivery_time_of: dict[tuple[int, int], datetime]
+) -> LossBursts:
+    lengths: list[float] = []
+    running = 0
+
+    for packet in sorted(sent, key=lambda packet: (packet.flow, packet.sequence)):
+        if (packet.flow, packet.sequence) in delivery_time_of:
+            if running:
+                lengths.append(running)
+            running = 0
+            continue
+        running += 1
+
+    if running:
+        lengths.append(running)
+
+    return LossBursts(
+        burst_count=len(lengths),
+        longest_burst=int(max(lengths)) if lengths else 0,
+        lengths=describe(lengths),
+    )
+
+
+def delay_variation_of(
+    sent: Sequence[SentPacket], delivery_time_of: dict[tuple[int, int], datetime]
+) -> DelayVariation:
+    apparent_delays = [
+        (delivery_time_of[(packet.flow, packet.sequence)] - packet.sent_at).total_seconds()
+        for packet in sent
+        if (packet.flow, packet.sequence) in delivery_time_of
+    ]
+
+    if not apparent_delays:
+        return DelayVariation(
+            matched_packets=0, clock_offset_estimate_seconds=None, excess_delay_seconds=None
+        )
+
+    smallest = min(apparent_delays)
+    excess = [delay - smallest for delay in apparent_delays]
+    if max(excess) > LARGEST_CREDIBLE_ONE_WAY_DELAY_SECONDS:
+        return DelayVariation(
+            matched_packets=len(apparent_delays),
+            clock_offset_estimate_seconds=smallest,
+            excess_delay_seconds=None,
+            clock_stepped_during_the_run=True,
+        )
+
+    return DelayVariation(
+        matched_packets=len(apparent_delays),
+        clock_offset_estimate_seconds=smallest,
+        excess_delay_seconds=describe(excess),
+    )
+
+
+def node_costs_in(resources: Sequence[ResourceSample]) -> list[NodeCost]:
+    costs: list[NodeCost] = []
+    for node in sorted({sample.node for sample in resources}):
+        ordered = sorted(
+            (sample for sample in resources if sample.node == node),
+            key=lambda sample: sample.observed_at,
+        )
+        costs.append(
+            NodeCost(
+                node=node,
+                intervals=max(0, len(ordered) - 1),
+                cpu_busy_fraction=describe(_cpu_busy_fractions(ordered)),
+                memory_used_bytes=describe(
+                    [float(sample.memory_total_bytes - sample.memory_available_bytes) for sample in ordered]
+                ),
+            )
+        )
+    return costs
+
+
+def _cpu_busy_fractions(ordered: Sequence[ResourceSample]) -> list[float]:
+    fractions: list[float] = []
+    for earlier, later in pairwise(ordered):
+        total = later.cpu_total_jiffies - earlier.cpu_total_jiffies
+        busy = later.cpu_busy_jiffies - earlier.cpu_busy_jiffies
+        if total > 0 and busy >= 0:
+            fractions.append(busy / total)
+    return fractions
