@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/vuhnger/kubeedge-testbed/compare/v0.3.1...v0.4.0) (2026-08-25)
+
+
+### Features
+
+* analysis module, and quality gates that fail in CI ([#38](https://github.com/vuhnger/kubeedge-testbed/issues/38)) ([51c9473](https://github.com/vuhnger/kubeedge-testbed/commit/51c9473bf6b321211188017d618410c97651803b))
+
 ## [0.3.1](https://github.com/vuhnger/kubeedge-testbed/compare/v0.3.0...v0.3.1) (2026-08-25)
 
 
