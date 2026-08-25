@@ -9,3 +9,5 @@ spec:
       modules:
         cloudHub:
           nodeLimit: 10
+          advertiseAddress:
+          - 158.39.48.141
