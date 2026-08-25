@@ -10,3 +10,11 @@ configMapGenerator:
     namespace: testbed-system
     files:
       - datasources/postgres.yaml
+  - name: grafana-dashboard-provider
+    namespace: testbed-system
+    files:
+      - dashboards/provider.yaml
+  - name: grafana-dashboards
+    namespace: testbed-system
+    files:
+      - dashboards/experiment-run.json

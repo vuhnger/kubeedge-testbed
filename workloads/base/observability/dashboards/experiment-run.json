@@ -1,0 +1,112 @@
+{
+  "title": "Experiment run",
+  "uid": "experiment-run",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10s",
+  "time": { "from": "now-6h", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "run",
+        "label": "run",
+        "type": "query",
+        "datasource": { "type": "postgres", "uid": "testbed" },
+        "query": "SELECT run_id FROM experiment_run ORDER BY started_at DESC",
+        "refresh": 2,
+        "sort": 0
+      }
+    ]
+  },
+  "annotations": {
+    "list": [
+      {
+        "name": "partition windows",
+        "datasource": { "type": "postgres", "uid": "testbed" },
+        "enable": true,
+        "iconColor": "red",
+        "target": {
+          "rawQuery": true,
+          "rawSql": "SELECT impaired_at AS time, recovered_at AS timeend, 'partition of ' || target_node AS text FROM run_window WHERE run_id = '${run}'"
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "type": "timeseries",
+      "title": "Packets per second, sent and delivered",
+      "datasource": { "type": "postgres", "uid": "testbed" },
+      "gridPos": { "h": 9, "w": 24, "x": 0, "y": 0 },
+      "fieldConfig": { "defaults": { "unit": "pps" }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT date_trunc('second', occurred_at) AS time, event AS metric, count(*)::float AS value FROM flow_sample WHERE run_id = '${run}' AND event IN ('SEND', 'RECV') GROUP BY 1, 2 ORDER BY 1"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "CPU busy per node",
+      "datasource": { "type": "postgres", "uid": "testbed" },
+      "gridPos": { "h": 9, "w": 12, "x": 0, "y": 9 },
+      "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100 }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT observed_at AS time, node AS metric, 100.0 * (cpu_busy_jiffies - lag(cpu_busy_jiffies) OVER per_node) / NULLIF(cpu_total_jiffies - lag(cpu_total_jiffies) OVER per_node, 0) AS value FROM node_sample WHERE run_id = '${run}' WINDOW per_node AS (PARTITION BY node ORDER BY observed_at) ORDER BY 1"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Memory used per node",
+      "datasource": { "type": "postgres", "uid": "testbed" },
+      "gridPos": { "h": 9, "w": 12, "x": 12, "y": 9 },
+      "fieldConfig": { "defaults": { "unit": "mbytes" }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT observed_at AS time, node AS metric, (memory_total_bytes - memory_available_bytes) / 1048576.0 AS value FROM node_sample WHERE run_id = '${run}' ORDER BY 1"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Platform process memory",
+      "datasource": { "type": "postgres", "uid": "testbed" },
+      "gridPos": { "h": 9, "w": 12, "x": 0, "y": 18 },
+      "fieldConfig": { "defaults": { "unit": "mbytes" }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT observed_at AS time, node || ' ' || process AS metric, memory_bytes / 1048576.0 AS value FROM process_sample WHERE run_id = '${run}' ORDER BY 1"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Interface receive rate",
+      "datasource": { "type": "postgres", "uid": "testbed" },
+      "gridPos": { "h": 9, "w": 12, "x": 12, "y": 18 },
+      "fieldConfig": { "defaults": { "unit": "Bps" }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT observed_at AS time, node || ' ' || interface AS metric, (received_bytes - lag(received_bytes) OVER per_interface) / NULLIF(EXTRACT(EPOCH FROM observed_at - lag(observed_at) OVER per_interface), 0) AS value FROM interface_sample WHERE run_id = '${run}' WINDOW per_interface AS (PARTITION BY node, interface ORDER BY observed_at) ORDER BY 1"
+        }
+      ]
+    }
+  ]
+}

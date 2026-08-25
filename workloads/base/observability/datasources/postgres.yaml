@@ -2,6 +2,7 @@ apiVersion: 1
 
 datasources:
   - name: testbed
+    uid: testbed
     type: postgres
     access: proxy
     url: postgres.testbed-system.svc.cluster.local:5432
