@@ -38,13 +38,27 @@ def render_all(topology: Topology) -> dict[str, str]:
     return rendered
 
 
+class RenderError(ValueError):
+    pass
+
+
 def render_edgemesh_values(topology: Topology) -> str:
     cloud_nodes = topology.nodes_with_role(CLOUD_ROLE)
     advertise_address = topology.cluster.get("advertise_address")
 
-    agent: dict[str, Any] = {}
-    if cloud_nodes and advertise_address:
-        agent["relayNodes"] = [{"nodeName": cloud_nodes[0].name, "advertiseAddress": [advertise_address]}]
+    if not cloud_nodes:
+        raise RenderError(f"{topology.environment} declares no cloud node to relay the tunnel through")
+    if not advertise_address:
+        raise RenderError(
+            f"{topology.environment} has no cluster.advertise_address, so the EdgeMesh agents would "
+            "get no relay node. Without one the libp2p peers never find each other and every "
+            "cross-node service dial fails with 'failed to find any peer in table', which looks "
+            "like a broken workload rather than a missing address."
+        )
+
+    agent: dict[str, Any] = {
+        "relayNodes": [{"nodeName": cloud_nodes[0].name, "advertiseAddress": [advertise_address]}]
+    }
 
     patch = {
         "apiVersion": "helm.toolkit.fluxcd.io/v2",

@@ -229,3 +229,25 @@ def test_every_overlay_pins_images_to_a_commit(path: Path) -> None:
             f"{path.name} points {image['name']} at '{tag}', which moves, so a run cannot be "
             "reproduced and the promotion gate would not test what staging ran"
         )
+
+
+@pytest.mark.parametrize("path", TOPOLOGY_FILES, ids=lambda path: path.stem)
+def test_every_environment_gives_the_edgemesh_agents_a_relay_node(path: Path) -> None:
+    rendered = render_all(load_topology(path))
+
+    values = yaml.safe_load(rendered[f"platform/overlays/{path.stem}/edgemesh-values.yaml"])
+    relays = values["spec"]["values"]["agent"]["relayNodes"]
+
+    assert relays, (
+        "without a relay the libp2p peers never find each other, and every cross-node service "
+        "dial fails with 'failed to find any peer in table' while the pods all look healthy"
+    )
+    assert relays[0]["advertiseAddress"]
+
+
+def test_an_environment_without_an_advertise_address_is_refused(tmp_path: Path) -> None:
+    document = dict(MINIMAL_TOPOLOGY)
+    document["cluster"] = {"edge_node_limit": 10}
+
+    with pytest.raises(ValueError, match="advertise_address"):
+        render_all(load_topology(write_topology(tmp_path, document)))

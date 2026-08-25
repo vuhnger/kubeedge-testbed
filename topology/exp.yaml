@@ -15,7 +15,7 @@ openstack:
   edge_image: openwrt-25.12.5-x86-64-c7b0726ca48f
 
 cluster:
-  advertise_address: ''
+  advertise_address: 158.39.48.141
   edge_node_limit: 10
 
 nodes:

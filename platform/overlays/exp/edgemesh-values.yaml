@@ -5,4 +5,8 @@ metadata:
   namespace: kubeedge
 spec:
   values:
-    agent: {}
+    agent:
+      relayNodes:
+      - nodeName: exp-cloud-1
+        advertiseAddress:
+        - 158.39.48.141
