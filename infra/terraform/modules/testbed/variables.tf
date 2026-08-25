@@ -1,6 +1,7 @@
 variable "management_source_cidrs" {
   type        = list(string)
   description = "IPv4 ranges allowed to reach SSH and the Kubernetes API on the bastion."
+  default     = ["129.240.0.0/16", "193.157.0.0/16"]
 
   validation {
     condition     = length(var.management_source_cidrs) > 0 && !contains(var.management_source_cidrs, "0.0.0.0/0")
