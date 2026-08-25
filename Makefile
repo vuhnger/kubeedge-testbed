@@ -1,4 +1,4 @@
-.PHONY: generate check test lint fmt manifests openwrt-vm openwrt-router openwrt-publish provision
+.PHONY: generate check test lint fmt manifests openwrt-vm openwrt-router openwrt-publish provision schema ingest
 
 generate:
 	uv run testbed generate
@@ -48,3 +48,12 @@ provision:
 		-i inventory/$(ENV).addresses.yaml \
 		-e flux_github_owner=vuhnger \
 		-e flux_github_repository=kubeedge-testbed
+
+schema:
+	@test -n "$(ENV)" || (echo "usage: make schema ENV=staging" >&2; exit 1)
+	TESTBED_ENVIRONMENT=$(ENV) scripts/with-database.sh uv run orchestrator schema
+
+ingest:
+	@test -n "$(ENV)" || (echo "usage: make ingest ENV=staging RUN=results/<run-id>" >&2; exit 1)
+	@test -n "$(RUN)" || (echo "usage: make ingest ENV=staging RUN=results/<run-id>" >&2; exit 1)
+	TESTBED_ENVIRONMENT=$(ENV) scripts/with-database.sh uv run orchestrator ingest "$(RUN)"
