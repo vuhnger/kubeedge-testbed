@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.3.0](https://github.com/vuhnger/kubeedge-testbed/compare/v0.2.0...v0.3.0) (2026-08-25)
+
+
+### Features
+
+* measurements land in postgres instead of files nobody can query ([#33](https://github.com/vuhnger/kubeedge-testbed/issues/33)) ([0377082](https://github.com/vuhnger/kubeedge-testbed/commit/03770829ed7483532233041aeeff596843ff9c6b))
+
+
+### Bug Fixes
+
+* a cycle could start while the node was still impaired ([#30](https://github.com/vuhnger/kubeedge-testbed/issues/30)) ([1fd13e4](https://github.com/vuhnger/kubeedge-testbed/commit/1fd13e47e314a2903eef6c2933deaf46a2829970))
+* an impairment that failed reported success, and nothing said so ([#34](https://github.com/vuhnger/kubeedge-testbed/issues/34)) ([39e4a45](https://github.com/vuhnger/kubeedge-testbed/commit/39e4a45269938471a745da2b9cef8324b40f1aa6))
+* the mesh tunnel had no way to find the other node ([#32](https://github.com/vuhnger/kubeedge-testbed/issues/32)) ([6e62822](https://github.com/vuhnger/kubeedge-testbed/commit/6e62822069854338def859b36e47da3696d20260))
+
 ## [0.2.0](https://github.com/vuhnger/kubeedge-testbed/compare/v0.1.0...v0.2.0) (2026-08-24)
 
 
