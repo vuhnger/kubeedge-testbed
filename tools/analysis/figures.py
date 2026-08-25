@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 from .formatting import BYTES_IN_A_MEBIBYTE
@@ -8,8 +9,10 @@ from .metrics import InterfaceCost, NodeCost, RunAnalysis, WindowOutcome
 from .statistics import Distribution
 
 FIGURE_WIDTH_INCHES = 8.0
-FIGURE_HEIGHT_INCHES = 3.4
+FIGURE_HEIGHT_INCHES = 3.7
 DOTS_PER_INCH = 200
+BAR_HALF_WIDTH = 0.19
+TITLE_PAD_POINTS = 26
 
 INK = "#16232b"
 MUTED = "#5c6b74"
@@ -17,6 +20,13 @@ RULE = "#d3dade"
 DELIVERED = "#1d6f8b"
 PARTITION = "#b3402f"
 PAPER = "#ffffff"
+
+
+@dataclass(frozen=True)
+class Bars:
+    labels: Sequence[str]
+    values: Sequence[float]
+    colours: Sequence[str]
 
 
 def write_figures(analysis: RunAnalysis, destination_directory: Path) -> list[Path]:
@@ -68,19 +78,17 @@ def delivery_timeline(window: WindowOutcome):
 
     axes.axvspan(0, window.injected_seconds, color=PARTITION, alpha=0.12, linewidth=0)
     axes.bar(offsets, delivered, width=0.85, color=DELIVERED, linewidth=0)
-    axes.set_xlabel("seconds relative to the impairment")
-    axes.set_ylabel("packets delivered per second")
+    axes.set_xlabel("time relative to the start of the impairment (seconds)")
+    axes.set_ylabel("packets arriving at the receiver\n(packets per second)")
     axes.set_title(
-        f"Repetition {window.repetition}: {window.injected_seconds:.0f}s partition of {window.target_node}"
+        f"Repetition {window.repetition}: {window.injected_seconds:.0f}s link loss on {window.target_node}"
     )
-    axes.annotate(
-        "link down",
-        xy=(window.injected_seconds / 2, axes.get_ylim()[1]),
-        xytext=(0, -12),
-        textcoords="offset points",
-        ha="center",
-        color=PARTITION,
-        fontsize=9,
+    _legend(
+        axes,
+        [
+            (DELIVERED, 1.0, "packets delivered, matched by sequence number"),
+            (PARTITION, 0.12, f"link down: netem loss 100% for {window.injected_seconds:.0f}s"),
+        ],
     )
     return figure
 
@@ -105,10 +113,18 @@ def delivery_ratio_per_phase(analysis: RunAnalysis):
         add(_span_after(window, position, len(analysis.windows)), window.after, DELIVERED)
 
     figure, axes = _blank_axes()
-    _labelled_bars(axes, labels, values, colours, "{:.1f}")
-    axes.set_ylabel("packets delivered, per cent of sent")
-    axes.set_ylim(0, 105)
+    _labelled_bars(axes, Bars(labels, values, colours), "{:.1f}")
+    axes.set_xlabel("span of the run, in chronological order")
+    axes.set_ylabel("packets delivered\n(per cent of packets sent in that span)")
+    axes.set_ylim(0, 108)
     axes.set_title("Delivery in every span of the run, in order")
+    _legend(
+        axes,
+        [
+            (DELIVERED, 1.0, "link up"),
+            (PARTITION, 1.0, "link down: netem loss 100%"),
+        ],
+    )
     return figure
 
 
@@ -124,7 +140,12 @@ def cpu_per_node(costs: Sequence[NodeCost]):
     medians = [_median_or_zero(cost.cpu_busy_fraction) * 100 for cost in costs]
     peaks = [_percentile_or_zero(cost.cpu_busy_fraction) * 100 for cost in costs]
 
-    _labelled_bars(axes, labels, medians, [DELIVERED] * len(labels), "{:.2f}")
+    _labelled_bars(
+        axes,
+        Bars(labels, medians, [DELIVERED] * len(labels)),
+        "{:.2f}",
+        label_offset=(-34, 2),
+    )
     axes.errorbar(
         range(len(labels)),
         medians,
@@ -134,8 +155,14 @@ def cpu_per_node(costs: Sequence[NodeCost]):
         capsize=4,
         linewidth=1,
     )
-    axes.set_ylabel("CPU busy, per cent")
-    axes.set_title("CPU on the edge nodes, median with the 95th percentile")
+    axes.set_xlabel("edge node")
+    axes.set_ylabel("CPU busy\n(per cent of the node's total CPU time)")
+    axes.set_title("CPU on the edge nodes over the whole run")
+    _legend(
+        axes,
+        [(DELIVERED, 1.0, "median over the sampling intervals")],
+        whisker_label="95th percentile",
+    )
     return figure
 
 
@@ -144,40 +171,71 @@ def memory_per_node(costs: Sequence[NodeCost]):
     labels = [cost.node for cost in costs]
     values = [_median_or_zero(cost.memory_used_bytes) / BYTES_IN_A_MEBIBYTE for cost in costs]
 
-    _labelled_bars(axes, labels, values, [DELIVERED] * len(labels), "{:.0f}")
-    axes.set_ylabel("memory in use, MiB")
-    axes.set_title("Memory on the edge nodes, median over the run")
+    _labelled_bars(axes, Bars(labels, values, [DELIVERED] * len(labels)), "{:.0f}")
+    axes.set_xlabel("edge node")
+    axes.set_ylabel("memory in use\n(MiB, total minus available)")
+    axes.set_title("Memory on the edge nodes over the whole run")
+    _legend(axes, [(DELIVERED, 1.0, "median over the sampling intervals")])
     return figure
 
 
 def traffic_per_interface(costs: Sequence[InterfaceCost]):
-    carrying = [cost for cost in costs if _median_or_zero(cost.sent_bytes_per_second) > 0]
+    carrying = [cost for cost in costs if _carried_anything(cost)]
     figure, axes = _blank_axes()
     labels = [f"{_short(cost.node)}\n{cost.interface}" for cost in carrying]
-    values = [_median_or_zero(cost.sent_bytes_per_second) for cost in carrying]
+    sent = [_median_or_zero(cost.sent_bytes_per_second) for cost in carrying]
+    received = [_median_or_zero(cost.received_bytes_per_second) for cost in carrying]
 
-    _labelled_bars(axes, labels, values, [DELIVERED] * len(labels), "{:.0f}")
-    axes.set_ylabel("bytes sent per second, median")
-    axes.set_title("Traffic leaving each interface that carried anything")
+    positions = range(len(labels))
+    axes.bar(
+        [position - BAR_HALF_WIDTH for position in positions],
+        sent,
+        width=BAR_HALF_WIDTH * 2,
+        color=DELIVERED,
+        linewidth=0,
+    )
+    axes.bar(
+        [position + BAR_HALF_WIDTH for position in positions],
+        received,
+        width=BAR_HALF_WIDTH * 2,
+        color=PARTITION,
+        linewidth=0,
+    )
+    axes.set_xticks(list(positions))
+    axes.set_xticklabels(labels, fontsize=9)
+    axes.set_xlabel("node and network interface")
+    axes.set_ylabel("throughput\n(bytes per second)")
+    axes.set_title("Traffic on every interface that carried anything")
+    _legend(
+        axes,
+        [
+            (DELIVERED, 1.0, "sent by the node, median"),
+            (PARTITION, 1.0, "received by the node, median"),
+        ],
+    )
     return figure
+
+
+def _carried_anything(cost: InterfaceCost) -> bool:
+    sent = _median_or_zero(cost.sent_bytes_per_second)
+    return max(sent, _median_or_zero(cost.received_bytes_per_second)) > 0
 
 
 def _labelled_bars(
     axes,
-    labels: Sequence[str],
-    values: Sequence[float],
-    colours: Sequence[str],
+    bars: Bars,
     number_format: str,
+    label_offset: tuple[int, int] = (0, 3),
 ) -> None:
-    positions = range(len(labels))
-    axes.bar(positions, values, width=0.62, color=list(colours), linewidth=0)
+    positions = range(len(bars.labels))
+    axes.bar(positions, bars.values, width=0.62, color=list(bars.colours), linewidth=0)
     axes.set_xticks(list(positions))
-    axes.set_xticklabels(labels, fontsize=9)
-    for position, value in zip(positions, values, strict=True):
+    axes.set_xticklabels(bars.labels, fontsize=9)
+    for position, value in zip(positions, bars.values, strict=True):
         axes.annotate(
             number_format.format(value),
             xy=(position, value),
-            xytext=(0, 3),
+            xytext=label_offset,
             textcoords="offset points",
             ha="center",
             fontsize=9,
@@ -185,10 +243,38 @@ def _labelled_bars(
         )
 
 
+def _legend(
+    axes,
+    entries: Sequence[tuple[str, float, str]],
+    whisker_label: str | None = None,
+) -> None:
+    from matplotlib.lines import Line2D
+    from matplotlib.patches import Patch
+
+    handles: list[object] = [
+        Patch(facecolor=colour, alpha=opacity, label=label) for colour, opacity, label in entries
+    ]
+    if whisker_label:
+        handles.append(Line2D([0], [0], color=MUTED, linewidth=1, label=whisker_label))
+
+    legend = axes.legend(
+        handles=handles,
+        loc="lower center",
+        bbox_to_anchor=(0.5, 1.0),
+        ncol=len(handles),
+        frameon=False,
+        fontsize=9,
+        borderaxespad=0.6,
+    )
+    for entry in legend.get_texts():
+        entry.set_color(MUTED)
+
+
 def _blank_axes():
     import matplotlib
 
     matplotlib.use("Agg")
+    matplotlib.rcParams["axes.titlepad"] = TITLE_PAD_POINTS
     from matplotlib import pyplot
 
     figure, axes = pyplot.subplots(figsize=(FIGURE_WIDTH_INCHES, FIGURE_HEIGHT_INCHES), dpi=DOTS_PER_INCH)
