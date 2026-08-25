@@ -182,22 +182,24 @@ def test_the_whole_cycle_is_scheduled_on_the_node(monkeypatch) -> None:
     driver.apply("edge", "eth0", Impairment(delay_ms=0, jitter_ms=0, loss_percent=50.0), 30)
 
     scheduled = next(command for command in issued if command.startswith("(setsid nohup"))
-    assert scheduled.startswith("(setsid nohup sh -c"), (
-        "the impairment must be detached before the link degrades, or the ssh call cannot "
-        "return until the impairment it applied has ended"
+    assert scheduled.index("setsid nohup") < scheduled.index("tc qdisc replace"), (
+        "the restore must be detached before the link degrades, or nothing is left to lift the "
+        "partition once the ssh session it was scheduled from is gone"
     )
     assert "tc qdisc replace dev eth0 root netem loss 50.0%" in scheduled
-    assert "remaining=30" in scheduled
+    assert "deadline=$((now + 30))" in scheduled
     assert "tc qdisc del dev eth0 root" in scheduled
 
 
-def test_failing_to_schedule_an_impairment_is_reported(monkeypatch) -> None:
+def test_failing_to_impair_a_reachable_node_is_reported(monkeypatch) -> None:
     from orchestrator import drivers
 
-    def always_fails(argv: list[str], timeout_seconds: int) -> str:
-        raise drivers.CommandFailed("no route to host")
+    def fails_once_impairing(argv: list[str], timeout_seconds: int) -> str:
+        if "tc qdisc replace" in argv[-1]:
+            raise drivers.CommandFailed("no route to host")
+        return "fq_codel"
 
-    monkeypatch.setattr(drivers, "run_command", always_fails)
+    monkeypatch.setattr(drivers, "run_command", fails_once_impairing)
     driver = drivers.SshNetemDriver(
         ssh_user_by_node={"edge": "root"},
         address_by_node={"edge": "10.0.0.2"},
@@ -205,7 +207,7 @@ def test_failing_to_schedule_an_impairment_is_reported(monkeypatch) -> None:
     )
 
     with pytest.raises(drivers.CommandFailed, match="no route to host"):
-        driver.apply("edge", "eth0", Impairment(delay_ms=0, jitter_ms=0, loss_percent=100.0), 30)
+        driver.apply("edge", "eth0", Impairment(delay_ms=50, jitter_ms=5, loss_percent=1.0), 30)
 
 
 def test_a_partial_impairment_that_cannot_be_applied_is_reported(monkeypatch) -> None:
@@ -240,9 +242,9 @@ def test_the_impairment_schedules_its_own_restore_on_the_node(monkeypatch) -> No
 
     scheduled = next(command for command in issued if command.startswith("(setsid nohup"))
     assert "tc qdisc replace dev eth0 root netem delay 100ms 10ms" in scheduled
-    assert "remaining=45" in scheduled
+    assert "deadline=$((now + 45))" in scheduled
     assert "tc qdisc del dev eth0 root" in scheduled
-    assert "$(date" not in scheduled
+    assert "$(( $(date" not in scheduled
 
 
 def write_inventory(directory: Path) -> Path:

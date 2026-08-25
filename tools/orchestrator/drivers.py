@@ -57,6 +57,7 @@ class SshNetemDriver:
     reachability_timeout_seconds: int = 300
     settle_seconds: int = 3
     probe_timeout_seconds: int = 8
+    schedule_timeout_seconds: int = 15
 
     def apply(
         self,
@@ -66,10 +67,32 @@ class SshNetemDriver:
         restore_after_seconds: int,
     ) -> None:
         self._require_no_impairment_in_flight(node_name, interface)
-        self._remote(node_name, self._schedule_on_the_node(interface, impairment, restore_after_seconds))
+
+        command = self._impair_and_schedule_restore(interface, impairment, restore_after_seconds)
+        try:
+            self._remote(node_name, command, self.schedule_timeout_seconds)
+            logger.info("%s accepted the impairment and stayed reachable", node_name)
+        except CommandFailed:
+            if not impairment.is_full_partition:
+                raise
+            logger.info("lost management to %s while impairing it, which is the point", node_name)
 
         if impairment.is_full_partition:
             self._require_unreachable(node_name)
+
+    def _impair_and_schedule_restore(
+        self, interface: str, impairment: Impairment, restore_after_seconds: int
+    ) -> str:
+        countdown = shlex.quote(
+            "now=$(date +%s); "
+            f"deadline=$((now + {restore_after_seconds})); "
+            'while [ "$(date +%s)" -lt "$deadline" ]; do sleep 1; done; '
+            f"{self._clear_command(interface)}"
+        )
+        return (
+            f"(setsid nohup sh -c {countdown} >/dev/null 2>&1 </dev/null &); "
+            f"{self._replace_qdisc_command(interface, impairment)} && echo impaired"
+        )
 
     def clear(self, node_name: str, interface: str) -> None:
         deadline = time.monotonic() + self.reachability_timeout_seconds
@@ -101,25 +124,26 @@ class SshNetemDriver:
 
     def _require_unreachable(self, node_name: str) -> None:
         time.sleep(self.settle_seconds)
+        started = time.monotonic()
         try:
             self._remote(node_name, "true", self.probe_timeout_seconds)
         except CommandFailed:
+            logger.info(
+                "%s stopped answering after %.1fs, the partition is in effect",
+                node_name,
+                time.monotonic() - started,
+            )
             return
+        logger.error(
+            "%s answered in %.1fs, %.0fs after the impairment was scheduled",
+            node_name,
+            time.monotonic() - started,
+            self.settle_seconds + time.monotonic() - started,
+        )
         raise CommandFailed(
             f"{node_name} still answers management traffic after a full partition was applied, "
             "so the impairment did not take effect and the measurement would be meaningless"
         )
-
-    def _schedule_on_the_node(
-        self, interface: str, impairment: Impairment, restore_after_seconds: int
-    ) -> str:
-        cycle = shlex.quote(
-            f"{self._replace_qdisc_command(interface, impairment)}; "
-            f"remaining={restore_after_seconds}; "
-            'while [ "$remaining" -gt 0 ]; do sleep 1; remaining=$((remaining - 1)); done; '
-            f"{self._clear_command(interface)}"
-        )
-        return f"(setsid nohup sh -c {cycle} >/dev/null 2>&1 </dev/null &); echo scheduled"
 
     def _clear_command(self, interface: str) -> str:
         return f"tc qdisc del dev {interface} root 2>/dev/null || true"
