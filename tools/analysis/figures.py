@@ -14,6 +14,7 @@ FIGURE_HEIGHT_INCHES = 4.1
 DOTS_PER_INCH = 200
 BAR_HALF_WIDTH = 0.19
 TITLE_PAD_POINTS = 26
+PUBLICATION_STYLE = ("science", "grid", "no-latex")
 
 INK = "#1d2733"
 MUTED = "#6d7885"
@@ -379,11 +380,7 @@ def _legend(
 
 
 def _blank_axes():
-    import matplotlib
-
-    matplotlib.use("Agg")
-    matplotlib.rcParams["axes.titlepad"] = TITLE_PAD_POINTS
-    from matplotlib import pyplot
+    pyplot = _publication_style()
 
     figure, axes = pyplot.subplots(figsize=(FIGURE_WIDTH_INCHES, FIGURE_HEIGHT_INCHES), dpi=DOTS_PER_INCH)
     figure.patch.set_facecolor(PAPER)
@@ -392,14 +389,43 @@ def _blank_axes():
     axes.spines["right"].set_visible(False)
     for side in ("left", "bottom"):
         axes.spines[side].set_color(RULE)
-    axes.tick_params(colors=MUTED, labelsize=9)
-    axes.yaxis.grid(visible=True, color=RULE, linewidth=0.6, alpha=0.7)
+    axes.tick_params(colors=MUTED, labelsize=9, top=False, right=False)
+    axes.yaxis.grid(visible=True, color=RULE, linewidth=0.5, alpha=0.8)
+    axes.xaxis.grid(visible=False)
     axes.set_axisbelow(True)
     axes.title.set_color(INK)
-    axes.title.set_fontsize(11)
+    axes.title.set_fontsize(12)
     axes.xaxis.label.set_color(MUTED)
     axes.yaxis.label.set_color(MUTED)
     return figure, axes
+
+
+def _publication_style():
+    import matplotlib
+    import scienceplots  # noqa: F401
+
+    matplotlib.use("Agg")
+    from matplotlib import pyplot
+
+    pyplot.style.use(PUBLICATION_STYLE)
+    matplotlib.rcParams.update(
+        {
+            "axes.titlepad": TITLE_PAD_POINTS,
+            "axes.prop_cycle": matplotlib.cycler(color=[PRIMARY, SECONDARY, PARTITION]),
+            "figure.facecolor": PAPER,
+            "savefig.facecolor": PAPER,
+            "text.color": INK,
+            "axes.labelcolor": MUTED,
+            "axes.edgecolor": RULE,
+            "xtick.color": MUTED,
+            "ytick.color": MUTED,
+            "xtick.direction": "out",
+            "ytick.direction": "out",
+            "xtick.minor.visible": False,
+            "ytick.minor.visible": False,
+        }
+    )
+    return pyplot
 
 
 def _save(figure, destination: Path) -> Path:
