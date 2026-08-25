@@ -1,0 +1,157 @@
+from __future__ import annotations
+
+import json
+from collections.abc import Iterable, Sequence
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Protocol
+
+from .measurements import FlowSample, NodeSample, read_flow_samples, read_node_samples
+
+SCHEMA_DIRECTORY = "experiments/schema"
+
+
+class StoreError(RuntimeError):
+    pass
+
+
+class Cursor(Protocol):
+    def execute(self, statement: str, parameters: Sequence[Any] = ()) -> Any: ...
+
+    def executemany(self, statement: str, parameters: Iterable[Sequence[Any]]) -> Any: ...
+
+
+def apply_schema(cursor: Cursor, repository_root: Path) -> None:
+    directory = repository_root / SCHEMA_DIRECTORY
+    for statement_file in sorted(directory.glob("*.sql")):
+        cursor.execute(statement_file.read_text())
+
+
+def store_run(cursor: Cursor, repository_root: Path, results_directory: Path) -> str:
+    record = _read_record(results_directory)
+    run_id = record["run_id"]
+    started_at = _parse(record["started_at"])
+
+    cursor.execute("DELETE FROM experiment_run WHERE run_id = %s", (run_id,))
+    cursor.execute(
+        "INSERT INTO experiment_run (run_id, plan, environment, started_at, finished_at) "
+        "VALUES (%s, %s, %s, %s, %s)",
+        (
+            run_id,
+            record["plan"],
+            record["environment"],
+            started_at,
+            _parse(record["finished_at"]) if record.get("finished_at") else None,
+        ),
+    )
+
+    cursor.executemany(
+        "INSERT INTO run_window (run_id, repetition, target_node, impaired_at, recovered_at) "
+        "VALUES (%s, %s, %s, %s, %s)",
+        [
+            (
+                run_id,
+                cycle["repetition"],
+                cycle["target_node"],
+                _parse(cycle["impaired_at"]),
+                _parse(cycle["recovered_at"]),
+            )
+            for cycle in record.get("cycles") or []
+        ],
+    )
+
+    _store_flow_samples(cursor, run_id, results_directory, started_at)
+    _store_node_samples(cursor, run_id, results_directory)
+    return run_id
+
+
+def _store_flow_samples(cursor: Cursor, run_id: str, results_directory: Path, started_at: datetime) -> None:
+    for path in sorted(results_directory.glob("*.log")):
+        node = _node_from(path.name)
+        samples = read_flow_samples(path, node, started_at.date())
+        cursor.executemany(
+            "INSERT INTO flow_sample "
+            "(run_id, node, event, flow, sequence, occurred_at, size_bytes, protocol, destination) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            [_flow_row(run_id, sample) for sample in samples],
+        )
+
+
+def _store_node_samples(cursor: Cursor, run_id: str, results_directory: Path) -> None:
+    for path in sorted(results_directory.glob("*.ndjson")):
+        for sample in read_node_samples(path):
+            cursor.execute(
+                "INSERT INTO node_sample (run_id, node, observed_at, cpu_busy_jiffies, "
+                "cpu_total_jiffies, memory_total_bytes, memory_available_bytes) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+                _node_row(run_id, sample),
+            )
+            cursor.executemany(
+                "INSERT INTO interface_sample (run_id, node, observed_at, interface, "
+                "received_bytes, received_packets, received_drops, sent_bytes, sent_packets, "
+                "sent_drops) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+                "ON CONFLICT DO NOTHING",
+                [_interface_row(run_id, sample, seen) for seen in sample.interfaces],
+            )
+
+
+def _flow_row(run_id: str, sample: FlowSample) -> tuple[Any, ...]:
+    return (
+        run_id,
+        sample.node,
+        sample.event,
+        sample.flow,
+        sample.sequence,
+        sample.occurred_at,
+        sample.size_bytes,
+        sample.protocol,
+        sample.destination,
+    )
+
+
+def _node_row(run_id: str, sample: NodeSample) -> tuple[Any, ...]:
+    return (
+        run_id,
+        sample.node,
+        sample.observed_at,
+        sample.cpu_busy_jiffies,
+        sample.cpu_total_jiffies,
+        sample.memory_total_bytes,
+        sample.memory_available_bytes,
+    )
+
+
+def _interface_row(run_id: str, sample: NodeSample, seen: dict[str, Any]) -> tuple[Any, ...]:
+    return (
+        run_id,
+        sample.node,
+        sample.observed_at,
+        seen["name"],
+        seen["receivedBytes"],
+        seen["receivedPackets"],
+        seen["receivedDrops"],
+        seen["sentBytes"],
+        seen["sentPackets"],
+        seen["sentDrops"],
+    )
+
+
+def _read_record(results_directory: Path) -> dict[str, Any]:
+    manifest = results_directory / "run.json"
+    if not manifest.exists():
+        raise StoreError(f"{manifest} is missing, so this directory is not a finished run")
+    return json.loads(manifest.read_text())
+
+
+def _node_from(filename: str) -> str:
+    parts = filename.split(".")
+    if len(parts) != 3 or not all(parts):
+        raise StoreError(
+            f"'{filename}' does not name the node it came from; the collector writes "
+            "<node>.<role>.log so a sample can never be attributed to the wrong node"
+        )
+    return parts[0]
+
+
+def _parse(value: str) -> datetime:
+    return datetime.fromisoformat(value)

@@ -177,11 +177,11 @@ class SpooledMgenDriver:
         destination.mkdir(parents=True, exist_ok=True)
 
         collected: list[str] = []
-        for node, filename in (
-            (self.sender_node, f"{self.run_id}.log"),
-            (self.receiver_node, "receiver.log"),
+        for node, role, filename in (
+            (self.sender_node, "sender", f"{self.run_id}.log"),
+            (self.receiver_node, "receiver", "receiver.log"),
         ):
-            local = destination / f"{node}-{filename}"
+            local = destination / f"{node}.{role}.log"
             local.write_text(self._read_remote_file(node, self._path(filename)))
             collected.append(str(local))
         return collected
