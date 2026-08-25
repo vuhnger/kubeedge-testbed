@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.5.0](https://github.com/vuhnger/kubeedge-testbed/compare/v0.4.0...v0.5.0) (2026-08-25)
+
+
+### Features
+
+* **analysis:** collect the node cost and plot the figures ([#40](https://github.com/vuhnger/kubeedge-testbed/issues/40)) ([829737c](https://github.com/vuhnger/kubeedge-testbed/commit/829737c0effd2b18f210ad06fcfe963865b481ac))
+* **figures:** caption every figure and write the context beside them ([#43](https://github.com/vuhnger/kubeedge-testbed/issues/43)) ([d5f0d40](https://github.com/vuhnger/kubeedge-testbed/commit/d5f0d408f490dfd184019d7d9c571963cff5c993))
+
+
+### Bug Fixes
+
+* **figures:** label both axes and explain every colour in a legend ([#42](https://github.com/vuhnger/kubeedge-testbed/issues/42)) ([56f346f](https://github.com/vuhnger/kubeedge-testbed/commit/56f346f5e3bbdf8c3560cb6350f1164f57de5c73))
+
 ## [0.4.0](https://github.com/vuhnger/kubeedge-testbed/compare/v0.3.1...v0.4.0) (2026-08-25)
 
 
