@@ -84,6 +84,7 @@ class ContainerImage:
 
 @dataclass(frozen=True)
 class NodeInventory:
+    environment: str
     node: str
     filesystems: tuple[Filesystem, ...]
     components: tuple[ComponentUsage, ...]
@@ -123,6 +124,7 @@ def _inventory_from(entry: dict) -> NodeInventory:
     try:
         filesystems = tuple(Filesystem(**values) for values in entry["filesystems"])
         return NodeInventory(
+            environment=entry["environment"],
             node=entry["node"],
             filesystems=filesystems,
             components=tuple(_component_from(values, filesystems) for values in entry["components"]),

@@ -83,7 +83,7 @@ def storage_per_component(inventories: Sequence[NodeInventory]):
     axes.invert_yaxis()
     axes.set_xlabel("space occupied (MiB)")
     axes.set_ylabel("component of the installation")
-    axes.set_title("What occupies space on an edge node")
+    axes.set_title(f"What occupies space on an edge node in {_environment_of(inventories)}")
     caption(figure, f"{WHAT_A_MEMORY_BACKED_PATH_MEANS} {_filesystem_clause(inventories)}")
     return figure
 
@@ -98,9 +98,14 @@ def image_store_contents(inventories: Sequence[NodeInventory]):
     axes.invert_yaxis()
     axes.set_xlabel("space occupied by every retained tag (MiB)")
     axes.set_ylabel("image repository")
-    axes.set_title("What the container image store holds")
+    axes.set_title(f"What the container image store holds in {_environment_of(inventories)}")
     caption(figure, f"{WHY_THE_IMAGE_STORE_GROWS} {_retention_clause(inventories)}")
     return figure
+
+
+def _environment_of(inventories: Sequence[NodeInventory]) -> str:
+    named = sorted({inventory.environment for inventory in inventories})
+    return ", ".join(named)
 
 
 def _height_for(rows: Sequence[str], inventories: Sequence[NodeInventory]) -> float:
@@ -195,7 +200,8 @@ def _retention_clause(inventories: Sequence[NodeInventory]) -> str:
 def as_markdown(inventories: Sequence[NodeInventory]) -> str:
     if not inventories:
         raise InventoryError("no node inventory was collected, so there is nothing to report")
-    sections = ["# Installation footprint", "", "## Filesystems", "", _filesystem_table(inventories)]
+    heading = f"# Installation footprint in {_environment_of(inventories)}"
+    sections = [heading, "", "## Filesystems", "", _filesystem_table(inventories)]
     sections += ["", "## Components", "", _component_table(inventories)]
     sections += ["", WHAT_A_MEMORY_BACKED_PATH_MEANS, "", "## Container images", ""]
     sections += [_repository_table(inventories), "", WHY_THE_IMAGE_STORE_GROWS, ""]
