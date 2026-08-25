@@ -21,7 +21,6 @@ from .style import (
     MUTED,
     PARTITION,
     PRIMARY,
-    RULE,
     SECONDARY,
     SERIES_COLOURS,
     blank_axes,
@@ -341,8 +340,6 @@ def memory_per_program(breakdowns: Sequence[MemoryBreakdown]):
     axes.set_xlabel("memory in use (MiB)")
     axes.set_ylabel("program, by the name the kernel reports")
     axes.set_title("Memory per program on the edge nodes")
-    axes.xaxis.grid(visible=True, color=RULE, linewidth=0.5, alpha=0.8)
-    axes.yaxis.grid(visible=False)
     _legend(
         axes,
         [

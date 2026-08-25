@@ -6,7 +6,14 @@ from pathlib import Path
 
 from testbed.installation import IMAGE_STORE_LABEL, ContainerImage, InventoryError, NodeInventory
 
-from .style import RULE, SERIES_COLOURS, blank_axes, caption, save
+from .style import (
+    SERIES_COLOURS,
+    blank_axes,
+    caption,
+    hide_the_value_axis,
+    label_bar_ends,
+    save,
+)
 
 MEBIBYTE = 1024**2
 FIGURE_HEIGHT_PER_ROW_INCHES = 0.46
@@ -14,6 +21,7 @@ FIGURE_HEIGHT_PER_BAR_INCHES = 0.17
 FIGURE_BASE_HEIGHT_INCHES = 1.7
 BAR_SPAN = 0.8
 HELD_IN_MEMORY_SUFFIX = " (in RAM)"
+SMALLEST_LABELLED_MEBIBYTES = 0.1
 
 WHAT_A_MEMORY_BACKED_PATH_MEANS = (
     "Paths marked as held in RAM live under a tmpfs mount, because OpenWrt links /var to /tmp. "
@@ -81,9 +89,7 @@ def storage_per_component(inventories: Sequence[NodeInventory]):
     axes.set_yticks(range(len(rows)))
     axes.set_yticklabels(rows, fontsize=9)
     axes.invert_yaxis()
-    axes.set_xlabel("space occupied (MiB)")
-    axes.set_ylabel("component of the installation")
-    axes.set_title(f"What occupies space on an edge node in {_environment_of(inventories)}")
+    axes.set_title(f"Space occupied on an edge node in {_environment_of(inventories)} (MiB)")
     caption(figure, f"{WHAT_A_MEMORY_BACKED_PATH_MEANS} {_filesystem_clause(inventories)}")
     return figure
 
@@ -96,9 +102,7 @@ def image_store_contents(inventories: Sequence[NodeInventory]):
     axes.set_yticks(range(len(rows)))
     axes.set_yticklabels(rows, fontsize=9)
     axes.invert_yaxis()
-    axes.set_xlabel("space occupied by every retained tag (MiB)")
-    axes.set_ylabel("image repository")
-    axes.set_title(f"What the container image store holds in {_environment_of(inventories)}")
+    axes.set_title(f"Space held by every retained image tag in {_environment_of(inventories)} (MiB)")
     caption(figure, f"{WHY_THE_IMAGE_STORE_GROWS} {_retention_clause(inventories)}")
     return figure
 
@@ -119,22 +123,30 @@ def _grouped_bars(axes, inventories: Sequence[NodeInventory], rows: Sequence[str
 
     for position, inventory in enumerate(inventories):
         centred = (position - (len(inventories) - 1) / 2) * bar_height
+        offsets = [index + centred for index in range(len(rows))]
+        measured = [value_of(inventory, row) for row in rows]
         axes.barh(
-            [index + centred for index in range(len(rows))],
-            [value_of(inventory, row) for row in rows],
+            offsets,
+            measured,
             height=bar_height,
             color=colours[position % len(colours)],
             linewidth=0,
         )
+        label_bar_ends(axes, offsets, measured, _mebibytes)
 
-    axes.xaxis.grid(visible=True, color=RULE, linewidth=0.5, alpha=0.8)
-    axes.yaxis.grid(visible=False)
     axes.legend(
         [inventory.node for inventory in inventories],
         loc="lower right",
         frameon=False,
         fontsize=8.5,
     )
+    hide_the_value_axis(axes)
+
+
+def _mebibytes(value: float) -> str:
+    if 0 < value < SMALLEST_LABELLED_MEBIBYTES:
+        return f"<{SMALLEST_LABELLED_MEBIBYTES}"
+    return f"{value:,.1f}"
 
 
 def _component_rows_across(inventories: Sequence[NodeInventory]) -> list[str]:
