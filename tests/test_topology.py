@@ -251,3 +251,25 @@ def test_an_environment_without_an_advertise_address_is_refused(tmp_path: Path) 
 
     with pytest.raises(ValueError, match="advertise_address"):
         render_all(load_topology(write_topology(tmp_path, document)))
+
+
+MGEN_SCRIPTS = sorted((REPOSITORY_ROOT / "workloads" / "base" / "mgen" / "scripts").glob("*.mgn"))
+
+
+@pytest.mark.parametrize("path", MGEN_SCRIPTS, ids=lambda path: path.stem)
+def test_a_traffic_script_takes_its_duration_from_the_plan(path: Path) -> None:
+    lines = [line.split() for line in path.read_text().splitlines() if line.strip()]
+    starts = [fields for fields in lines if len(fields) > 1 and fields[1] == "ON"]
+    stops = [fields for fields in lines if len(fields) > 1 and fields[1] == "OFF"]
+
+    if not starts:
+        assert not stops, f"{path.name} stops a flow it never started"
+        return
+
+    assert stops, f"{path.name} starts a flow and never stops it, so the run would outlive the plan"
+    for fields in stops:
+        assert fields[0] == "MGEN_DURATION", (
+            f"{path.name} stops the flow at a literal {fields[0]}s. The plan already bounds the "
+            "run, so a second shorter bound inside the script wins silently and every phase after "
+            "it reports a delivery ratio for traffic that was never sent"
+        )
