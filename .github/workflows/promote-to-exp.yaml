@@ -1,8 +1,12 @@
 name: promote-to-exp
 
 on:
-  release:
-    types: [published]
+  workflow_call:
+    inputs:
+      version:
+        description: Released version to promote, without a leading v
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       version:
@@ -24,11 +28,9 @@ jobs:
       - name: resolve the version being promoted
         id: version
         env:
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
-          MANUAL_VERSION: ${{ inputs.version }}
+          VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          VERSION="${MANUAL_VERSION:-${RELEASE_TAG#v}}"
           if [ -z "${VERSION}" ]; then
             echo "no version to promote" >&2
             exit 1
