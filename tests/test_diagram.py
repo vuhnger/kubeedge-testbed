@@ -15,12 +15,8 @@ TOPOLOGY_FILES = sorted((REPOSITORY_ROOT / "topology").glob("*.yaml"))
 
 def every_diagram() -> list:
     topologies = [load_topology(source) for source in TOPOLOGY_FILES]
-    facts = promoted_by_a_workflow(
-        [environment_facts(REPOSITORY_ROOT, topology) for topology in topologies]
-    )
-    return [cluster_diagram(topology) for topology in topologies] + [
-        promotion_pipeline_diagram(facts)
-    ]
+    facts = promoted_by_a_workflow([environment_facts(REPOSITORY_ROOT, topology) for topology in topologies])
+    return [cluster_diagram(topology) for topology in topologies] + [promotion_pipeline_diagram(facts)]
 
 
 DIAGRAMS = every_diagram()
@@ -75,9 +71,7 @@ def test_every_node_appears_with_the_interface_the_experiment_impairs() -> None:
 def test_the_pipeline_only_holds_environments_a_workflow_feeds() -> None:
     topologies = [load_topology(source) for source in TOPOLOGY_FILES]
 
-    facts = promoted_by_a_workflow(
-        [environment_facts(REPOSITORY_ROOT, topology) for topology in topologies]
-    )
+    facts = promoted_by_a_workflow([environment_facts(REPOSITORY_ROOT, topology) for topology in topologies])
 
     fed = {environment.environment for environment in facts}
     assert "staging" in fed
@@ -89,9 +83,7 @@ def test_the_pipeline_only_holds_environments_a_workflow_feeds() -> None:
 
 def test_the_pipeline_says_which_plans_run_where() -> None:
     topologies = [load_topology(source) for source in TOPOLOGY_FILES]
-    facts = promoted_by_a_workflow(
-        [environment_facts(REPOSITORY_ROOT, topology) for topology in topologies]
-    )
+    facts = promoted_by_a_workflow([environment_facts(REPOSITORY_ROOT, topology) for topology in topologies])
 
     scene = as_excalidraw_scene(promotion_pipeline_diagram(facts))
 
