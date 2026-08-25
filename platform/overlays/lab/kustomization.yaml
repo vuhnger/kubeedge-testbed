@@ -9,3 +9,7 @@ patches:
     target:
       kind: HelmRelease
       name: cloudcore
+  - path: edgemesh-values.yaml
+    target:
+      kind: HelmRelease
+      name: edgemesh
