@@ -56,7 +56,7 @@ def reading_a_node(node: str, command: str) -> str:
     for path, measured in DISK_USAGE_BY_PATH.items():
         if path in command:
             return measured
-    raise CommandFailed(f"du on a missing path: {command}", exit_code=1)
+    return "absent: /opt/absent\n"
 
 
 def an_inventory():
@@ -92,12 +92,39 @@ def test_a_component_that_is_not_installed_is_absent_rather_than_zero() -> None:
 
 def test_a_broken_connection_is_not_mistaken_for_an_absent_path() -> None:
     def the_transport_dies(node: str, command: str) -> str:
-        if command.startswith("du"):
+        if "du -sk" in command:
             raise CommandFailed("ssh died", exit_code=255)
         return reading_a_node(node, command)
 
     with pytest.raises(CommandFailed):
         collect_inventory("staging", "staging-edge-1", the_transport_dies, COMPONENTS)
+
+
+def test_a_du_that_stumbled_on_a_vanishing_file_still_reports_its_total() -> None:
+    def du_survives_a_pull_in_progress(node: str, command: str) -> str:
+        if "/var/lib/kubeedge" in command:
+            return "du: ./ingest/tmp123: No such file or directory\n580\t/tmp/lib/kubeedge\n"
+        return reading_a_node(node, command)
+
+    state = _component_named(
+        collect_inventory("staging", "staging-edge-1", du_survives_a_pull_in_progress, COMPONENTS),
+        "KubeEdge state",
+    )
+
+    assert state.size_bytes == 580 * 1024, (
+        "du exits 1 when a file vanishes mid-traversal but still prints a valid total; "
+        "discarding it reports an installed component as not installed"
+    )
+
+
+def test_a_du_answer_with_no_total_is_refused_rather_than_read_as_absent() -> None:
+    def du_answers_gibberish(node: str, command: str) -> str:
+        if "/var/lib/kubeedge" in command:
+            return "sh: du: not found\n"
+        return reading_a_node(node, command)
+
+    with pytest.raises(InventoryError, match="/var/lib/kubeedge"):
+        collect_inventory("staging", "staging-edge-1", du_answers_gibberish, COMPONENTS)
 
 
 def test_repeated_tags_of_one_image_are_counted_once_each_and_named_as_retained() -> None:

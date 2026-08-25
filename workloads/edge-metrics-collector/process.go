@@ -70,7 +70,9 @@ func (probe ProcessProbe) foldSmallOnesTogether(measured map[string]*ProcessMemo
 		}
 		smaller.ProcessCount += process.ProcessCount
 		smaller.MemoryBytes += process.MemoryBytes
-		smaller.Metric = process.Metric
+		if process.Metric != proportionalSetSizeMetric {
+			smaller.Metric = residentSetSizeMetric
+		}
 	}
 
 	if smaller.ProcessCount > 0 {

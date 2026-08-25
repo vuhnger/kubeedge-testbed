@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -8,6 +9,8 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from .measurements import FlowSample, NodeSample, read_flow_samples, read_node_samples
+
+logger = logging.getLogger(__name__)
 
 SCHEMA_DIRECTORY = "experiments/schema"
 PARTS_IN_A_COLLECTED_LOG_NAME = 3
@@ -100,9 +103,13 @@ def _store_flow_samples(cursor: Cursor, run_id: str, results_directory: Path, st
 
 def _store_node_samples(cursor: Cursor, run_id: str, results_directory: Path, window: RunWindow) -> None:
     for path in sorted(results_directory.glob("*.ndjson")):
+        stored = 0
+        outside_the_window = 0
         for sample in read_node_samples(path):
             if not window.contains(sample.observed_at):
+                outside_the_window += 1
                 continue
+            stored += 1
             cursor.execute(
                 "INSERT INTO node_sample (run_id, node, observed_at, cpu_busy_jiffies, "
                 "cpu_total_jiffies, memory_total_bytes, memory_available_bytes, storage_path, "
@@ -122,6 +129,12 @@ def _store_node_samples(cursor: Cursor, run_id: str, results_directory: Path, wi
                 "ON CONFLICT DO NOTHING",
                 [_interface_row(run_id, sample, seen) for seen in sample.interfaces],
             )
+        logger.info(
+            "%s: stored %d node samples, left %d outside the run window",
+            path.name,
+            stored,
+            outside_the_window,
+        )
 
 
 def _flow_row(run_id: str, sample: FlowSample) -> tuple[Any, ...]:
