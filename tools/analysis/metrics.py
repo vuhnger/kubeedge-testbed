@@ -9,6 +9,7 @@ from itertools import pairwise
 from .observations import (
     InterfaceSample,
     PartitionWindow,
+    ProcessSample,
     ReceivedPacket,
     ResourceSample,
     RunObservations,
@@ -104,6 +105,32 @@ class ImpairmentSpan:
 
 
 @dataclass(frozen=True)
+class ProcessCost:
+    process: str
+    process_count: int
+    memory_bytes: Distribution | None
+    metric: str
+
+
+@dataclass(frozen=True)
+class MemoryBreakdown:
+    node: str
+    metric: str
+    processes: tuple[ProcessCost, ...]
+    node_used_bytes: float | None
+
+    @property
+    def attributed_bytes(self) -> float:
+        return sum(process.memory_bytes.median for process in self.processes if process.memory_bytes)
+
+    @property
+    def unattributed_bytes(self) -> float | None:
+        if self.node_used_bytes is None:
+            return None
+        return max(0.0, self.node_used_bytes - self.attributed_bytes)
+
+
+@dataclass(frozen=True)
 class NodeCost:
     node: str
     intervals: int
@@ -137,6 +164,7 @@ class RunAnalysis:
     median_recovery_seconds: float | None
     node_costs: tuple[NodeCost, ...]
     interface_costs: tuple[InterfaceCost, ...] = ()
+    memory_breakdowns: tuple[MemoryBreakdown, ...] = ()
     resource_timelines: tuple[ResourceTimeline, ...] = ()
     impairment_spans: tuple[ImpairmentSpan, ...] = ()
 
@@ -170,9 +198,61 @@ def analyse(observations: RunObservations) -> RunAnalysis:
         ),
         node_costs=tuple(node_costs_in(observations.resources)),
         interface_costs=tuple(interface_costs_in(observations.interfaces)),
+        memory_breakdowns=tuple(
+            memory_breakdowns_in(observations.processes, node_costs_in(observations.resources))
+        ),
         resource_timelines=tuple(resource_timelines_in(observations.resources, observations.started_at)),
         impairment_spans=tuple(_impairment_spans_in(ordered_windows, observations.started_at)),
     )
+
+
+def memory_breakdowns_in(
+    samples: Sequence[ProcessSample], node_costs: Sequence[NodeCost]
+) -> list[MemoryBreakdown]:
+    used_by_node = {cost.node: cost.memory_used_bytes.median for cost in node_costs if cost.memory_used_bytes}
+    breakdowns: list[MemoryBreakdown] = []
+    for node in sorted({sample.node for sample in samples}):
+        on_this_node = [sample for sample in samples if sample.node == node]
+        breakdowns.append(
+            MemoryBreakdown(
+                node=node,
+                metric=_metric_of(on_this_node),
+                processes=tuple(_process_costs_in(on_this_node)),
+                node_used_bytes=used_by_node.get(node),
+            )
+        )
+    return breakdowns
+
+
+def _process_costs_in(samples: Sequence[ProcessSample]) -> list[ProcessCost]:
+    costs = [
+        ProcessCost(
+            process=process,
+            process_count=max(sample.process_count for sample in seen),
+            memory_bytes=describe([float(sample.memory_bytes) for sample in seen]),
+            metric=_metric_of(seen),
+        )
+        for process, seen in _grouped_by_process(samples)
+    ]
+    return sorted(costs, key=_median_memory_of, reverse=True)
+
+
+def _grouped_by_process(samples: Sequence[ProcessSample]) -> list[tuple[str, list[ProcessSample]]]:
+    grouped: dict[str, list[ProcessSample]] = {}
+    for sample in samples:
+        grouped.setdefault(sample.process, []).append(sample)
+    return sorted(grouped.items())
+
+
+def _median_memory_of(cost: ProcessCost) -> float:
+    return 0.0 if cost.memory_bytes is None else cost.memory_bytes.median
+
+
+def _metric_of(samples: Sequence[ProcessSample]) -> str:
+    metrics = {sample.metric for sample in samples}
+    if len(metrics) == 1:
+        return metrics.pop()
+    return "mixed"
 
 
 def resource_timelines_in(

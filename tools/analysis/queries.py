@@ -5,6 +5,7 @@ from typing import Protocol
 from .observations import (
     InterfaceSample,
     PartitionWindow,
+    ProcessSample,
     ReceivedPacket,
     ResourceSample,
     RunObservations,
@@ -57,6 +58,14 @@ SELECT node, observed_at, cpu_busy_jiffies, cpu_total_jiffies,
 FROM node_sample
 WHERE run_id = %s
 ORDER BY node, observed_at
+"""
+
+
+PROCESSES = """
+SELECT node, observed_at, process, process_count, memory_bytes, metric
+FROM process_sample
+WHERE run_id = %s
+ORDER BY node, process, observed_at
 """
 
 
@@ -149,6 +158,19 @@ def read_run(cursor: Cursor, run_id: str) -> RunObservations:
         ) in cursor.fetchall()
     )
 
+    cursor.execute(PROCESSES, (run_id,))
+    processes = tuple(
+        ProcessSample(
+            node=node,
+            observed_at=observed_at,
+            process=process,
+            process_count=process_count,
+            memory_bytes=memory_bytes,
+            metric=metric,
+        )
+        for node, observed_at, process, process_count, memory_bytes, metric in cursor.fetchall()
+    )
+
     return RunObservations(
         run_id=run_id,
         plan=plan,
@@ -159,4 +181,5 @@ def read_run(cursor: Cursor, run_id: str) -> RunObservations:
         windows=windows,
         resources=resources,
         interfaces=interfaces,
+        processes=processes,
     )

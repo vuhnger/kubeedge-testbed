@@ -59,6 +59,22 @@ data:
             "memoryMb": 2048
           },
           "role": "edge"
+        },
+        {
+          "interfaces": {
+            "control": "eth0",
+            "data": "eth0"
+          },
+          "labels": {
+            "testbed.thesis.uio.no/role": "edge"
+          },
+          "name": "exp-edge-3",
+          "operatingSystem": "openwrt",
+          "resources": {
+            "cpuMillicores": 1000,
+            "memoryMb": 2048
+          },
+          "role": "edge"
         }
       ],
       "provider": "openstack"

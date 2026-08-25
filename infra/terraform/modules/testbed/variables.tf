@@ -31,6 +31,7 @@ variable "instances" {
     flavor           = string
     image            = string
     labels           = map(string)
+    root_disk        = string
   }))
   description = "Instances to create, generated from the topology file by tools/testbed."
 }

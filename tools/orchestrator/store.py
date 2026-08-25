@@ -111,6 +111,11 @@ def _store_node_samples(cursor: Cursor, run_id: str, results_directory: Path, wi
                 _node_row(run_id, sample),
             )
             cursor.executemany(
+                "INSERT INTO process_sample (run_id, node, observed_at, process, process_count, "
+                "memory_bytes, metric) VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+                [_process_row(run_id, sample, seen) for seen in sample.processes],
+            )
+            cursor.executemany(
                 "INSERT INTO interface_sample (run_id, node, observed_at, interface, "
                 "received_bytes, received_packets, received_drops, sent_bytes, sent_packets, "
                 "sent_drops) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
@@ -145,6 +150,18 @@ def _node_row(run_id: str, sample: NodeSample) -> tuple[Any, ...]:
         sample.storage_path,
         sample.storage_total_bytes,
         sample.storage_free_bytes,
+    )
+
+
+def _process_row(run_id: str, sample: NodeSample, seen: dict[str, Any]) -> tuple[Any, ...]:
+    return (
+        run_id,
+        sample.node,
+        sample.observed_at,
+        seen["name"],
+        seen.get("processCount", 1),
+        seen["memoryBytes"],
+        seen.get("metric", "unknown"),
     )
 
 

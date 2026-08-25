@@ -13,9 +13,11 @@ import (
 )
 
 const (
-	defaultSampleInterval = 5 * time.Second
-	defaultProcRoot       = "/host/proc"
-	defaultSpoolPath      = "/srv/testbed/metrics.ndjson"
+	defaultSampleInterval               = 5 * time.Second
+	defaultProcRoot                     = "/host/proc"
+	defaultSpoolPath                    = "/srv/testbed/metrics.ndjson"
+	defaultSmallestReportedProcessBytes = 1024 * 1024
+	nameForEverythingSmaller            = "everything smaller"
 )
 
 func main() {
@@ -30,6 +32,11 @@ func run() int {
 		"storage-path",
 		"",
 		"filesystem to report size and free space for, defaults to the directory holding the spool",
+	)
+	smallestReportedProcess := flag.Int64(
+		"smallest-reported-process-bytes",
+		defaultSmallestReportedProcessBytes,
+		"processes below this are summed into one entry instead of reported on their own",
 	)
 	flag.Parse()
 
@@ -75,6 +82,12 @@ func run() int {
 		Proc:        ProcFilesystem{Root: *procRoot},
 		Storage:     StatfsProbe{},
 		StoragePath: measured,
+		Processes: ProcessProbe{
+			Root:                     *procRoot,
+			SmallestReportedBytes:    uint64(*smallestReportedProcess),
+			NameForEverythingSmaller: nameForEverythingSmaller,
+			PageSizeBytes:            uint64(os.Getpagesize()),
+		},
 	}
 
 	if err := collectUntilStopped(context, probe, spool, collectorSettings{

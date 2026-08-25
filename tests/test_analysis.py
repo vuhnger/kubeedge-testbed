@@ -511,3 +511,64 @@ def test_storage_used_is_the_size_minus_what_is_free() -> None:
     assert cost.storage_used_bytes is not None
     assert cost.storage_used_bytes.median == 600_000_000
     assert cost.storage_total_bytes == 1_000_000_000
+
+
+def _process_samples(started_at: datetime) -> tuple:
+    from analysis.observations import ProcessSample
+
+    programs = {"edgecore": 716_800_000, "edgemesh-agent": 41_000_000, "containerd": 90_000_000}
+    return tuple(
+        ProcessSample(
+            node="edge",
+            observed_at=started_at + timedelta(seconds=index * 5),
+            process=program,
+            process_count=1,
+            memory_bytes=bytes_used,
+            metric="pss",
+        )
+        for index in range(1, 9)
+        for program, bytes_used in programs.items()
+    )
+
+
+def test_the_memory_the_processes_do_not_explain_is_reported_as_its_own_share() -> None:
+    from analysis.metrics import memory_breakdowns_in, node_costs_in
+
+    started_at = datetime(2026, 8, 25, 9, 0, tzinfo=UTC)
+    resources = [
+        ResourceSample(
+            node="edge",
+            observed_at=started_at + timedelta(seconds=index * 5),
+            cpu_busy_jiffies=index * 20,
+            cpu_total_jiffies=index * 500,
+            memory_total_bytes=2_000_000_000,
+            memory_available_bytes=1_000_000_000,
+        )
+        for index in range(1, 9)
+    ]
+
+    breakdown = memory_breakdowns_in(_process_samples(started_at), node_costs_in(resources))[0]
+
+    assert breakdown.attributed_bytes == 847_800_000
+    assert breakdown.unattributed_bytes == 152_200_000, (
+        "the node uses a gigabyte and the processes explain 848 MB, so the rest has to appear as "
+        "kernel and cache rather than vanish and make the split look complete"
+    )
+
+
+def test_the_programs_are_ordered_by_how_much_they_use() -> None:
+    from analysis.metrics import memory_breakdowns_in
+
+    started_at = datetime(2026, 8, 25, 9, 0, tzinfo=UTC)
+
+    breakdown = memory_breakdowns_in(_process_samples(started_at), [])[0]
+
+    assert [process.process for process in breakdown.processes] == [
+        "edgecore",
+        "containerd",
+        "edgemesh-agent",
+    ]
+    assert breakdown.unattributed_bytes is None, (
+        "without a node total there is nothing to subtract from, and zero would claim the "
+        "processes explain everything"
+    )
