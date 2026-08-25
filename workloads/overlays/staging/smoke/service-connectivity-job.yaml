@@ -45,7 +45,13 @@ spec:
                 echo "the receiver service resolved but the connection was never established"
                 exit 1
               }
-              echo "connected to ${TARGET} through EdgeMesh"
+
+              SENT=$(grep -c "^.*SEND " /tmp/smoke.log || true)
+              [ "${SENT}" -gt 0 ] || {
+                echo "the connection was established but nothing was ever sent"
+                exit 1
+              }
+              echo "connected to ${TARGET} and sent ${SENT} messages through EdgeMesh"
           resources:
             requests:
               cpu: 20m
