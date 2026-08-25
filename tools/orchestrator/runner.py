@@ -34,6 +34,28 @@ class TrafficNeverArrived(RuntimeError):
     pass
 
 
+class SenderStopped(RuntimeError):
+    pass
+
+
+@dataclass
+class SenderProgress:
+    packets_sent: Callable[[], int]
+    seen_so_far: int = 0
+
+    def require_the_sender_to_have_moved_on(self, before_what: str) -> None:
+        emitted = self.packets_sent()
+        if emitted > self.seen_so_far:
+            self.seen_so_far = emitted
+            return
+        raise SenderStopped(
+            f"the sender has emitted {emitted} packets and had already emitted "
+            f"{self.seen_so_far} when this run last looked, so the flow died before "
+            f"{before_what}. Every phase after this point would report a delivery ratio for "
+            "traffic that was never sent, which reads as a clean run rather than a broken one"
+        )
+
+
 @dataclass(frozen=True)
 class MeasuredTestbed:
     impairment_driver: ImpairmentDriver
@@ -62,11 +84,13 @@ class ExperimentRunner:
         )
 
         self._traffic_driver.start(plan.traffic.script, plan.traffic.duration_seconds)
+        progress = SenderProgress(packets_sent=self._traffic_driver.packets_sent)
         try:
             self._require_the_traffic_to_reach_the_receiver()
             self._measure_the_undisturbed_baseline(plan.baseline_seconds)
             for repetition in range(1, plan.repetitions + 1):
-                record.cycles.extend(self._run_cycles(plan.cycles, repetition))
+                record.cycles.extend(self._run_cycles(plan.cycles, repetition, progress))
+            progress.require_the_sender_to_have_moved_on("the run finished")
         finally:
             self._traffic_driver.stop()
             self._restore_every_touched_node(record.cycles)
@@ -76,10 +100,15 @@ class ExperimentRunner:
         record.finished_at = self._now()
         return record
 
-    def _run_cycles(self, cycles: Sequence[PartitionCycle], repetition: int) -> list[CycleRecord]:
+    def _run_cycles(
+        self, cycles: Sequence[PartitionCycle], repetition: int, progress: SenderProgress
+    ) -> list[CycleRecord]:
         completed: list[CycleRecord] = []
         for cycle in cycles:
             interface = self._data_interface_of(cycle.target_node)
+            progress.require_the_sender_to_have_moved_on(
+                f"repetition {repetition} could impair {cycle.target_node}"
+            )
 
             logger.info("impairing %s on %s", cycle.target_node, interface)
             impaired_at = self._now()
