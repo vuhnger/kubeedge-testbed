@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import textwrap
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -9,6 +8,7 @@ from .formatting import BYTES_IN_A_MEBIBYTE, WHAT_THE_STORAGE_NUMBER_MEANS
 from .metrics import (
     ImpairmentSpan,
     InterfaceCost,
+    MemoryBreakdown,
     NodeCost,
     ResourceTimeline,
     RunAnalysis,
@@ -16,22 +16,20 @@ from .metrics import (
     WindowOutcome,
 )
 from .statistics import Distribution
+from .style import (
+    INK,
+    MUTED,
+    PARTITION,
+    PRIMARY,
+    RULE,
+    SECONDARY,
+    blank_axes,
+    caption,
+    save,
+)
 
-FIGURE_WIDTH_INCHES = 8.0
-FIGURE_HEIGHT_INCHES = 4.1
-DOTS_PER_INCH = 200
 BAR_HALF_WIDTH = 0.19
-TITLE_PAD_POINTS = 26
-PUBLICATION_STYLE = ("science", "grid", "no-latex")
-
-INK = "#1d2733"
-MUTED = "#6d7885"
-RULE = "#e4e1db"
-PAPER = "#fdfcfa"
-PRIMARY = "#1b6b5f"
-SECONDARY = "#3f6f9f"
-PARTITION = "#d4703f"
-CAPTION_CHARACTERS_PER_LINE = 108
+NOT_ATTRIBUTED_TO_A_PROGRAM = "kernel, cache and tmpfs"
 
 
 @dataclass(frozen=True)
@@ -54,7 +52,7 @@ class Bars:
 def write_figures(analysis: RunAnalysis, destination_directory: Path) -> list[Path]:
     destination_directory.mkdir(parents=True, exist_ok=True)
     written: list[Path] = [
-        _save(
+        save(
             delivery_timeline(window),
             destination_directory / f"{analysis.run_id}-timeline-repetition-{window.repetition}.png",
         )
@@ -62,7 +60,7 @@ def write_figures(analysis: RunAnalysis, destination_directory: Path) -> list[Pa
     ]
 
     written.append(
-        _save(
+        save(
             delivery_ratio_per_phase(analysis),
             destination_directory / f"{analysis.run_id}-delivery-per-phase.png",
         )
@@ -70,21 +68,29 @@ def write_figures(analysis: RunAnalysis, destination_directory: Path) -> list[Pa
 
     if analysis.node_costs:
         written.append(
-            _save(
+            save(
                 cpu_per_node(analysis.node_costs),
                 destination_directory / f"{analysis.run_id}-cpu-per-node.png",
             )
         )
         written.append(
-            _save(
+            save(
                 memory_per_node(analysis.node_costs),
                 destination_directory / f"{analysis.run_id}-memory-per-node.png",
             )
         )
 
+    if analysis.memory_breakdowns:
+        written.append(
+            save(
+                memory_per_program(analysis.memory_breakdowns),
+                destination_directory / f"{analysis.run_id}-memory-per-program.png",
+            )
+        )
+
     if any(not timeline.storage_used_bytes.is_empty for timeline in analysis.resource_timelines):
         written.append(
-            _save(
+            save(
                 storage_over_time(analysis),
                 destination_directory / f"{analysis.run_id}-storage-over-time.png",
             )
@@ -92,13 +98,13 @@ def write_figures(analysis: RunAnalysis, destination_directory: Path) -> list[Pa
 
     if any(not timeline.cpu_busy_fraction.is_empty for timeline in analysis.resource_timelines):
         written.append(
-            _save(
+            save(
                 cpu_over_time(analysis),
                 destination_directory / f"{analysis.run_id}-cpu-over-time.png",
             )
         )
         written.append(
-            _save(
+            save(
                 memory_over_time(analysis),
                 destination_directory / f"{analysis.run_id}-memory-over-time.png",
             )
@@ -106,7 +112,7 @@ def write_figures(analysis: RunAnalysis, destination_directory: Path) -> list[Pa
 
     if analysis.interface_costs:
         written.append(
-            _save(
+            save(
                 traffic_per_interface(analysis.interface_costs),
                 destination_directory / f"{analysis.run_id}-traffic-per-interface.png",
             )
@@ -167,7 +173,7 @@ def context_of(analysis: RunAnalysis) -> str:
 
 
 def delivery_timeline(window: WindowOutcome):
-    figure, axes = _blank_axes()
+    figure, axes = blank_axes()
     offsets = [offset for offset, _ in window.delivered_per_second]
     delivered = [count for _, count in window.delivered_per_second]
 
@@ -185,7 +191,7 @@ def delivery_timeline(window: WindowOutcome):
             (PARTITION, 0.12, f"link down: netem loss 100% for {window.injected_seconds:.0f}s"),
         ],
     )
-    _caption(figure, _timeline_caption(window))
+    caption(figure, _timeline_caption(window))
     return figure
 
 
@@ -221,7 +227,7 @@ def delivery_ratio_per_phase(analysis: RunAnalysis):
         add(f"link down\n{window.repetition}", window.during, PARTITION)
         add(_span_after(window, position, len(analysis.windows)), window.after, PRIMARY)
 
-    figure, axes = _blank_axes()
+    figure, axes = blank_axes()
     _labelled_bars(axes, Bars(labels, values, colours), "{:.1f}")
     axes.set_xlabel("span of the run, in chronological order")
     axes.set_ylabel("packets delivered\n(per cent of packets sent in that span)")
@@ -234,7 +240,7 @@ def delivery_ratio_per_phase(analysis: RunAnalysis):
             (PARTITION, 1.0, "link down: netem loss 100%"),
         ],
     )
-    _caption(
+    caption(
         figure,
         "One bar per span between impairments, left to right in time. A span reaching 100% means "
         "every packet the sender emitted in it arrived. A link-up span below 100% is time the "
@@ -286,7 +292,7 @@ def memory_over_time(analysis: RunAnalysis):
 
 
 def _resource_over_time(analysis: RunAnalysis, view: ResourceView):
-    figure, axes = _blank_axes()
+    figure, axes = blank_axes()
     colours = (PRIMARY, SECONDARY, INK)
     entries: list[tuple[str, float, str]] = []
 
@@ -308,8 +314,80 @@ def _resource_over_time(analysis: RunAnalysis, view: ResourceView):
     if view.starts_at_zero:
         axes.set_ylim(bottom=0)
     _legend(axes, entries)
-    _caption(figure, view.caption)
+    caption(figure, view.caption)
     return figure
+
+
+def memory_per_program(breakdowns: Sequence[MemoryBreakdown]):
+    rows = _rows_across(breakdowns)
+    figure, axes = blank_axes(height_inches=1.6 + 0.34 * len(rows) * len(breakdowns))
+    colours = (PRIMARY, SECONDARY, PARTITION)
+    bar_height = 0.8 / len(breakdowns)
+
+    for position, breakdown in enumerate(breakdowns):
+        offsets = [index + (position - (len(breakdowns) - 1) / 2) * bar_height for index in range(len(rows))]
+        axes.barh(
+            offsets,
+            [_mebibytes_for(breakdown, row) for row in rows],
+            height=bar_height,
+            color=colours[position % len(colours)],
+            linewidth=0,
+        )
+
+    axes.set_yticks(range(len(rows)))
+    axes.set_yticklabels(rows, fontsize=9)
+    axes.invert_yaxis()
+    axes.set_xlabel("memory in use (MiB)")
+    axes.set_ylabel("program, by the name the kernel reports")
+    axes.set_title("Memory per program on the edge nodes")
+    axes.xaxis.grid(visible=True, color=RULE, linewidth=0.5, alpha=0.8)
+    axes.yaxis.grid(visible=False)
+    _legend(
+        axes,
+        [
+            (colours[position % len(colours)], 1.0, breakdown.node)
+            for position, breakdown in enumerate(breakdowns)
+        ],
+    )
+    caption(figure, _breakdown_caption(breakdowns))
+    return figure
+
+
+def _rows_across(breakdowns: Sequence[MemoryBreakdown]) -> list[str]:
+    largest: dict[str, float] = {}
+    for breakdown in breakdowns:
+        for process in breakdown.processes:
+            median = 0.0 if process.memory_bytes is None else process.memory_bytes.median
+            largest[process.process] = max(largest.get(process.process, 0.0), median)
+        largest[NOT_ATTRIBUTED_TO_A_PROGRAM] = max(
+            largest.get(NOT_ATTRIBUTED_TO_A_PROGRAM, 0.0), breakdown.unattributed_bytes or 0.0
+        )
+    return sorted(largest, key=lambda process: largest[process], reverse=True)
+
+
+def _mebibytes_for(breakdown: MemoryBreakdown, row: str) -> float:
+    if row == NOT_ATTRIBUTED_TO_A_PROGRAM:
+        return (breakdown.unattributed_bytes or 0.0) / BYTES_IN_A_MEBIBYTE
+    for process in breakdown.processes:
+        if process.process == row and process.memory_bytes:
+            return process.memory_bytes.median / BYTES_IN_A_MEBIBYTE
+    return 0.0
+
+
+def _breakdown_caption(breakdowns: Sequence[MemoryBreakdown]) -> str:
+    metrics = {breakdown.metric for breakdown in breakdowns}
+    explained = (
+        "Proportional set size, so a page shared between processes is split between them and the "
+        "bars can be added up."
+        if metrics == {"pss"}
+        else "Resident set size, so a page shared between processes is counted in each of them and "
+        "the bars add up to more than the node is using."
+    )
+    return (
+        f"Median over the sampling intervals of the run, one bar per program name. {explained} The "
+        f"'{NOT_ATTRIBUTED_TO_A_PROGRAM}' row is the node's own used memory minus everything the "
+        "processes account for, which is kernel memory, page cache and tmpfs."
+    )
 
 
 def storage_over_time(analysis: RunAnalysis):
@@ -368,7 +446,7 @@ def _shade_impairments(axes, spans: Sequence[ImpairmentSpan]) -> None:
 
 
 def cpu_per_node(costs: Sequence[NodeCost]):
-    figure, axes = _blank_axes()
+    figure, axes = blank_axes()
     labels = [cost.node for cost in costs]
     medians = [_median_or_zero(cost.cpu_busy_fraction) * 100 for cost in costs]
     peaks = [_percentile_or_zero(cost.cpu_busy_fraction) * 100 for cost in costs]
@@ -396,7 +474,7 @@ def cpu_per_node(costs: Sequence[NodeCost]):
         [(PRIMARY, 1.0, "median over the sampling intervals")],
         whisker_label="95th percentile",
     )
-    _caption(
+    caption(
         figure,
         "Busy time from the node's own /proc/stat, differenced between consecutive samples. This "
         "is the whole node, so it includes edgecore, the EdgeMesh agent, the CNI and the traffic "
@@ -406,7 +484,7 @@ def cpu_per_node(costs: Sequence[NodeCost]):
 
 
 def memory_per_node(costs: Sequence[NodeCost]):
-    figure, axes = _blank_axes()
+    figure, axes = blank_axes()
     labels = [cost.node for cost in costs]
     values = [_median_or_zero(cost.memory_used_bytes) / BYTES_IN_A_MEBIBYTE for cost in costs]
 
@@ -415,7 +493,7 @@ def memory_per_node(costs: Sequence[NodeCost]):
     axes.set_ylabel("memory in use\n(MiB, total minus available)")
     axes.set_title("Memory on the edge nodes over the whole run")
     _legend(axes, [(PRIMARY, 1.0, "median over the sampling intervals")])
-    _caption(
+    caption(
         figure,
         _memory_caption(costs),
     )
@@ -433,7 +511,7 @@ def _memory_caption(costs: Sequence[NodeCost]) -> str:
 
 def traffic_per_interface(costs: Sequence[InterfaceCost]):
     carrying = [cost for cost in costs if _carried_anything(cost)]
-    figure, axes = _blank_axes()
+    figure, axes = blank_axes()
     labels = [f"{_short(cost.node)}\n{cost.interface}" for cost in carrying]
     sent = [_median_or_zero(cost.sent_bytes_per_second) for cost in carrying]
     received = [_median_or_zero(cost.received_bytes_per_second) for cost in carrying]
@@ -465,7 +543,7 @@ def traffic_per_interface(costs: Sequence[InterfaceCost]):
             (SECONDARY, 1.0, "received by the node, median"),
         ],
     )
-    _caption(
+    caption(
         figure,
         "Byte counters from the node's own /proc/net/dev. cni0 carries the pod payload as the "
         "application sent it; eth0 carries the same payload wrapped in the EdgeMesh tunnel plus "
@@ -477,15 +555,6 @@ def traffic_per_interface(costs: Sequence[InterfaceCost]):
 def _carried_anything(cost: InterfaceCost) -> bool:
     sent = _median_or_zero(cost.sent_bytes_per_second)
     return max(sent, _median_or_zero(cost.received_bytes_per_second)) > 0
-
-
-def _caption(figure, caption: str) -> None:
-    figure.supxlabel(
-        textwrap.fill(caption, width=CAPTION_CHARACTERS_PER_LINE),
-        fontsize=8.5,
-        color=MUTED,
-        y=0.015,
-    )
 
 
 def _labelled_bars(
@@ -535,62 +604,6 @@ def _legend(
     )
     for entry in legend.get_texts():
         entry.set_color(MUTED)
-
-
-def _blank_axes():
-    pyplot = _publication_style()
-
-    figure, axes = pyplot.subplots(figsize=(FIGURE_WIDTH_INCHES, FIGURE_HEIGHT_INCHES), dpi=DOTS_PER_INCH)
-    figure.patch.set_facecolor(PAPER)
-    axes.set_facecolor(PAPER)
-    axes.spines["top"].set_visible(False)
-    axes.spines["right"].set_visible(False)
-    for side in ("left", "bottom"):
-        axes.spines[side].set_color(RULE)
-    axes.tick_params(colors=MUTED, labelsize=9, top=False, right=False)
-    axes.yaxis.grid(visible=True, color=RULE, linewidth=0.5, alpha=0.8)
-    axes.xaxis.grid(visible=False)
-    axes.set_axisbelow(True)
-    axes.title.set_color(INK)
-    axes.title.set_fontsize(12)
-    axes.xaxis.label.set_color(MUTED)
-    axes.yaxis.label.set_color(MUTED)
-    return figure, axes
-
-
-def _publication_style():
-    import matplotlib
-    import scienceplots  # noqa: F401
-
-    matplotlib.use("Agg")
-    from matplotlib import pyplot
-
-    pyplot.style.use(PUBLICATION_STYLE)
-    matplotlib.rcParams.update(
-        {
-            "axes.titlepad": TITLE_PAD_POINTS,
-            "axes.prop_cycle": matplotlib.cycler(color=[PRIMARY, SECONDARY, PARTITION]),
-            "figure.facecolor": PAPER,
-            "savefig.facecolor": PAPER,
-            "text.color": INK,
-            "axes.labelcolor": MUTED,
-            "axes.edgecolor": RULE,
-            "xtick.color": MUTED,
-            "ytick.color": MUTED,
-            "xtick.direction": "out",
-            "ytick.direction": "out",
-            "xtick.minor.visible": False,
-            "ytick.minor.visible": False,
-        }
-    )
-    return pyplot
-
-
-def _save(figure, destination: Path) -> Path:
-    figure.tight_layout()
-    figure.savefig(destination, facecolor=figure.get_facecolor())
-    figure.clf()
-    return destination
 
 
 def _reach_above(medians: Sequence[float], peaks: Sequence[float]) -> list[float]:

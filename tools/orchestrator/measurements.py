@@ -38,6 +38,7 @@ class NodeSample:
     memory_total_bytes: int
     memory_available_bytes: int
     interfaces: tuple[dict[str, int | str], ...]
+    processes: tuple[dict[str, int | str], ...] = ()
     storage_path: str | None = None
     storage_total_bytes: int | None = None
     storage_free_bytes: int | None = None
@@ -83,6 +84,7 @@ def read_node_samples(path: Path) -> Iterator[NodeSample]:
             memory_total_bytes=document["memoryTotalBytes"],
             memory_available_bytes=document["memoryAvailableBytes"],
             interfaces=tuple(document.get("interfaces") or ()),
+            processes=tuple(document.get("processes") or ()),
             **_storage_of(document),
         )
 

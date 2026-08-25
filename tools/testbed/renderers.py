@@ -14,6 +14,8 @@ CLUSTER_CONFIGMAP_PATH = "workloads/overlays/{environment}/generated/testbed-top
 CLOUDCORE_VALUES_PATH = "platform/overlays/{environment}/cloudcore-values.yaml"
 EDGEMESH_VALUES_PATH = "platform/overlays/{environment}/edgemesh-values.yaml"
 
+DEFAULT_ROOT_DISK = "volume"
+
 CONFIGMAP_NAME = "testbed-topology"
 CONFIGMAP_NAMESPACE = "testbed-system"
 
@@ -90,6 +92,7 @@ def _terraform_instance(node: Node, settings: Mapping[str, Any]) -> dict[str, An
         "flavor": node.placement["flavor"],
         "image": settings.get(image_key),
         "labels": dict(node.labels),
+        "root_disk": str(node.placement.get("root_disk") or DEFAULT_ROOT_DISK),
     }
 
 

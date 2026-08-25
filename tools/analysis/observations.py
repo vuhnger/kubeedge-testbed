@@ -44,6 +44,16 @@ class ResourceSample:
 
 
 @dataclass(frozen=True)
+class ProcessSample:
+    node: str
+    observed_at: datetime
+    process: str
+    process_count: int
+    memory_bytes: int
+    metric: str
+
+
+@dataclass(frozen=True)
 class InterfaceSample:
     node: str
     interface: str
@@ -67,3 +77,4 @@ class RunObservations:
     windows: tuple[PartitionWindow, ...] = ()
     resources: tuple[ResourceSample, ...] = field(default=())
     interfaces: tuple[InterfaceSample, ...] = field(default=())
+    processes: tuple[ProcessSample, ...] = field(default=())

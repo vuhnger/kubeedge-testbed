@@ -26,6 +26,7 @@ variable "instances" {
     flavor           = string
     image            = string
     labels           = map(string)
+    root_disk        = string
   }))
 }
 
