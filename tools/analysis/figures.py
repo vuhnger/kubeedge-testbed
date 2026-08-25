@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import textwrap
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -9,17 +10,19 @@ from .metrics import InterfaceCost, NodeCost, RunAnalysis, WindowOutcome
 from .statistics import Distribution
 
 FIGURE_WIDTH_INCHES = 8.0
-FIGURE_HEIGHT_INCHES = 3.7
+FIGURE_HEIGHT_INCHES = 4.1
 DOTS_PER_INCH = 200
 BAR_HALF_WIDTH = 0.19
 TITLE_PAD_POINTS = 26
 
-INK = "#16232b"
-MUTED = "#5c6b74"
-RULE = "#d3dade"
-DELIVERED = "#1d6f8b"
-PARTITION = "#b3402f"
-PAPER = "#ffffff"
+INK = "#1d2733"
+MUTED = "#6d7885"
+RULE = "#e4e1db"
+PAPER = "#fdfcfa"
+PRIMARY = "#1b6b5f"
+SECONDARY = "#3f6f9f"
+PARTITION = "#d4703f"
+CAPTION_CHARACTERS_PER_LINE = 108
 
 
 @dataclass(frozen=True)
@@ -68,7 +71,58 @@ def write_figures(analysis: RunAnalysis, destination_directory: Path) -> list[Pa
             )
         )
 
+    written.append(_write_context(analysis, destination_directory / "README.md"))
     return written
+
+
+def _write_context(analysis: RunAnalysis, destination: Path) -> Path:
+    destination.write_text(context_of(analysis))
+    return destination
+
+
+def context_of(analysis: RunAnalysis) -> str:
+    nodes = sorted({window.target_node for window in analysis.windows})
+    lines = [
+        f"# {analysis.run_id}",
+        "",
+        f"Plan `{analysis.plan}` on the `{analysis.environment}` testbed.",
+        "",
+        "## What was measured",
+        "",
+        "A UDP flow runs from a pod on one edge node to a pod on another, addressed through a "
+        "ClusterIP service. Edge nodes in KubeEdge have no kube-proxy, so that service name only "
+        "resolves and only reaches the other pod because the EdgeMesh agent proxies it. The flow "
+        "is therefore a direct test of whether service-level connectivity survives losing the "
+        "link, and every figure here is about that one flow.",
+        "",
+        "The link is cut by replacing the root qdisc on the node's data interface with `netem "
+        "loss 100%`, which drops everything in both directions. The node itself owns the deadline "
+        "and restores the qdisc when it expires, because the orchestrator cannot reach a node it "
+        "has just partitioned.",
+        "",
+        f"Packets sent: {analysis.overall.sent}. Delivered: {analysis.overall.delivered}. "
+        f"Impairments: {len(analysis.windows)}" + (f", all of them on {', '.join(nodes)}." if nodes else "."),
+        "",
+        "## How to read the figures",
+        "",
+        "A packet counts as delivered when the receiver logged its flow and sequence number. "
+        "Nothing is matched on a timestamp, because the two nodes do not share a clock. Every "
+        "packet belongs to the phase its sender emitted it in.",
+        "",
+        "`timeline-repetition-N.png` is the one to read first: it shows the flow arriving second "
+        "by second around one impairment, so the gap between the link returning and the traffic "
+        "returning is visible directly.",
+        "",
+        "`delivery-per-phase.png` is the same story as one number per span of the run. "
+        "`cpu-per-node.png` and `memory-per-node.png` are what the stack costs while it does "
+        "this, and `traffic-per-interface.png` separates the payload from what the tunnel and "
+        "the control channel add to it.",
+        "",
+        "A value shown as `n/a` means undefined, never zero: either nothing was sent in that "
+        "span, or the sample was too small to summarise honestly.",
+        "",
+    ]
+    return "\n".join(lines)
 
 
 def delivery_timeline(window: WindowOutcome):
@@ -77,7 +131,7 @@ def delivery_timeline(window: WindowOutcome):
     delivered = [count for _, count in window.delivered_per_second]
 
     axes.axvspan(0, window.injected_seconds, color=PARTITION, alpha=0.12, linewidth=0)
-    axes.bar(offsets, delivered, width=0.85, color=DELIVERED, linewidth=0)
+    axes.bar(offsets, delivered, width=0.85, color=PRIMARY, linewidth=0)
     axes.set_xlabel("time relative to the start of the impairment (seconds)")
     axes.set_ylabel("packets arriving at the receiver\n(packets per second)")
     axes.set_title(
@@ -86,11 +140,25 @@ def delivery_timeline(window: WindowOutcome):
     _legend(
         axes,
         [
-            (DELIVERED, 1.0, "packets delivered, matched by sequence number"),
+            (PRIMARY, 1.0, "packets delivered, matched by sequence number"),
             (PARTITION, 0.12, f"link down: netem loss 100% for {window.injected_seconds:.0f}s"),
         ],
     )
+    _caption(figure, _timeline_caption(window))
     return figure
+
+
+def _timeline_caption(window: WindowOutcome) -> str:
+    resumed = (
+        "delivery never resumed inside the window shown"
+        if window.recovery_seconds is None
+        else f"delivery resumed {window.recovery_seconds:.1f}s after the link came back"
+    )
+    return (
+        f"A steady UDP flow runs from one edge pod to another through a ClusterIP service that "
+        f"EdgeMesh proxies. The shaded span is the {window.injected_seconds:.0f}s where all "
+        f"traffic on the node's data interface was dropped; {resumed}."
+    )
 
 
 def delivery_ratio_per_phase(analysis: RunAnalysis):
@@ -108,9 +176,9 @@ def delivery_ratio_per_phase(analysis: RunAnalysis):
 
     for position, window in enumerate(analysis.windows):
         if position == 0:
-            add("baseline", window.before, DELIVERED)
+            add("baseline", window.before, PRIMARY)
         add(f"link down\n{window.repetition}", window.during, PARTITION)
-        add(_span_after(window, position, len(analysis.windows)), window.after, DELIVERED)
+        add(_span_after(window, position, len(analysis.windows)), window.after, PRIMARY)
 
     figure, axes = _blank_axes()
     _labelled_bars(axes, Bars(labels, values, colours), "{:.1f}")
@@ -121,9 +189,15 @@ def delivery_ratio_per_phase(analysis: RunAnalysis):
     _legend(
         axes,
         [
-            (DELIVERED, 1.0, "link up"),
+            (PRIMARY, 1.0, "link up"),
             (PARTITION, 1.0, "link down: netem loss 100%"),
         ],
+    )
+    _caption(
+        figure,
+        "One bar per span between impairments, left to right in time. A span reaching 100% means "
+        "every packet the sender emitted in it arrived. A link-up span below 100% is time the "
+        "service spent recovering, not time the link was down.",
     )
     return figure
 
@@ -142,7 +216,7 @@ def cpu_per_node(costs: Sequence[NodeCost]):
 
     _labelled_bars(
         axes,
-        Bars(labels, medians, [DELIVERED] * len(labels)),
+        Bars(labels, medians, [PRIMARY] * len(labels)),
         "{:.2f}",
         label_offset=(-34, 2),
     )
@@ -160,8 +234,14 @@ def cpu_per_node(costs: Sequence[NodeCost]):
     axes.set_title("CPU on the edge nodes over the whole run")
     _legend(
         axes,
-        [(DELIVERED, 1.0, "median over the sampling intervals")],
+        [(PRIMARY, 1.0, "median over the sampling intervals")],
         whisker_label="95th percentile",
+    )
+    _caption(
+        figure,
+        "Busy time from the node's own /proc/stat, differenced between consecutive samples. This "
+        "is the whole node, so it includes edgecore, the EdgeMesh agent, the CNI and the traffic "
+        "generator together.",
     )
     return figure
 
@@ -171,12 +251,25 @@ def memory_per_node(costs: Sequence[NodeCost]):
     labels = [cost.node for cost in costs]
     values = [_median_or_zero(cost.memory_used_bytes) / BYTES_IN_A_MEBIBYTE for cost in costs]
 
-    _labelled_bars(axes, Bars(labels, values, [DELIVERED] * len(labels)), "{:.0f}")
+    _labelled_bars(axes, Bars(labels, values, [PRIMARY] * len(labels)), "{:.0f}")
     axes.set_xlabel("edge node")
     axes.set_ylabel("memory in use\n(MiB, total minus available)")
     axes.set_title("Memory on the edge nodes over the whole run")
-    _legend(axes, [(DELIVERED, 1.0, "median over the sampling intervals")])
+    _legend(axes, [(PRIMARY, 1.0, "median over the sampling intervals")])
+    _caption(
+        figure,
+        _memory_caption(costs),
+    )
     return figure
+
+
+def _memory_caption(costs: Sequence[NodeCost]) -> str:
+    totals = {cost.memory_total_bytes for cost in costs if cost.memory_total_bytes}
+    installed = f" Each node has {max(totals) / BYTES_IN_A_MEBIBYTE:.0f} MiB installed." if totals else ""
+    return (
+        "Total minus available from the node's own /proc/meminfo, so it counts everything the "
+        f"node is running, not one process.{installed}"
+    )
 
 
 def traffic_per_interface(costs: Sequence[InterfaceCost]):
@@ -191,14 +284,14 @@ def traffic_per_interface(costs: Sequence[InterfaceCost]):
         [position - BAR_HALF_WIDTH for position in positions],
         sent,
         width=BAR_HALF_WIDTH * 2,
-        color=DELIVERED,
+        color=PRIMARY,
         linewidth=0,
     )
     axes.bar(
         [position + BAR_HALF_WIDTH for position in positions],
         received,
         width=BAR_HALF_WIDTH * 2,
-        color=PARTITION,
+        color=SECONDARY,
         linewidth=0,
     )
     axes.set_xticks(list(positions))
@@ -209,9 +302,15 @@ def traffic_per_interface(costs: Sequence[InterfaceCost]):
     _legend(
         axes,
         [
-            (DELIVERED, 1.0, "sent by the node, median"),
-            (PARTITION, 1.0, "received by the node, median"),
+            (PRIMARY, 1.0, "sent by the node, median"),
+            (SECONDARY, 1.0, "received by the node, median"),
         ],
+    )
+    _caption(
+        figure,
+        "Byte counters from the node's own /proc/net/dev. cni0 carries the pod payload as the "
+        "application sent it; eth0 carries the same payload wrapped in the EdgeMesh tunnel plus "
+        "the KubeEdge control channel, so the difference between them is the overhead.",
     )
     return figure
 
@@ -219,6 +318,15 @@ def traffic_per_interface(costs: Sequence[InterfaceCost]):
 def _carried_anything(cost: InterfaceCost) -> bool:
     sent = _median_or_zero(cost.sent_bytes_per_second)
     return max(sent, _median_or_zero(cost.received_bytes_per_second)) > 0
+
+
+def _caption(figure, caption: str) -> None:
+    figure.supxlabel(
+        textwrap.fill(caption, width=CAPTION_CHARACTERS_PER_LINE),
+        fontsize=8.5,
+        color=MUTED,
+        y=0.015,
+    )
 
 
 def _labelled_bars(
