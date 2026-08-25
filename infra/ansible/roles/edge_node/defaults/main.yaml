@@ -6,3 +6,5 @@ edge_hold_program: ../../../../images/openwrt/files/usr/local/bin/netem-hold
 edge_warden_service: ../../../../images/openwrt/files/etc/init.d/netem-warden
 edgemesh_tunnel_port: 20006
 edgemesh_tunnel_rule_name: Allow-EdgeMesh-Tunnel
+cloudcore_token_retries: 30
+cloudcore_token_delay_seconds: 10

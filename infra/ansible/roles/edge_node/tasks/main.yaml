@@ -12,12 +12,20 @@
   changed_when: false
   run_once: true
   no_log: true
+  failed_when: false
+  until: join_token.stdout | default('') | length > 20
+  retries: "{{ cloudcore_token_retries }}"
+  delay: "{{ cloudcore_token_delay_seconds }}"
 
 - name: Fail when CloudCore has not issued a token yet
   ansible.builtin.assert:
     that:
-      - join_token.stdout | length > 20
-    fail_msg: CloudCore has no usable tokensecret yet; wait for the cloudcore pod to be Running
+      - join_token.stdout | default('') | length > 20
+    fail_msg: >
+      CloudCore issued no tokensecret within
+      {{ cloudcore_token_retries * cloudcore_token_delay_seconds }}s. On a cluster Flux has only
+      just bootstrapped, the secret appears after the cloudcore pod reaches Running, so check that
+      the platform kustomization reconciled.
 
 - name: Resolve the CloudCore advertise address
   ansible.builtin.set_fact:
