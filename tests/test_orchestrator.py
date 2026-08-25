@@ -182,7 +182,7 @@ def test_the_deadline_reaches_the_node_before_the_link_degrades(monkeypatch) -> 
     driver.apply("edge", "eth0", Impairment(delay_ms=0, jitter_ms=0, loss_percent=50.0), 30)
 
     scheduled = next(command for command in issued if "netem-hold" in command)
-    assert scheduled == "netem-hold eth0 30 loss 50.0%", (
+    assert scheduled == "/usr/local/bin/netem-hold eth0 30 loss 50.0%", (
         "the node owns both the deadline and the qdisc, so the orchestrator only names the "
         "interface, the hold and the impairment"
     )
@@ -205,6 +205,25 @@ def test_failing_to_impair_a_reachable_node_is_reported(monkeypatch) -> None:
 
     with pytest.raises(drivers.CommandFailed, match="no route to host"):
         driver.apply("edge", "eth0", Impairment(delay_ms=50, jitter_ms=5, loss_percent=1.0), 30)
+
+
+def test_a_node_that_rejects_the_impairment_is_not_mistaken_for_a_partition(monkeypatch) -> None:
+    from orchestrator import drivers
+
+    def answers_with_a_missing_program(argv: list[str], timeout_seconds: int) -> str:
+        if "netem-hold" in argv[-1]:
+            raise drivers.CommandFailed("netem-hold: not found", exit_code=127)
+        return "fq_codel"
+
+    monkeypatch.setattr(drivers, "run_command", answers_with_a_missing_program)
+    driver = drivers.SshNetemDriver(
+        ssh_user_by_node={"edge": "root"},
+        address_by_node={"edge": "10.0.0.2"},
+        settle_seconds=0,
+    )
+
+    with pytest.raises(drivers.CommandFailed, match="not found"):
+        driver.apply("edge", "eth0", Impairment(delay_ms=0, jitter_ms=0, loss_percent=100.0), 30)
 
 
 def test_a_partial_impairment_that_cannot_be_applied_is_reported(monkeypatch) -> None:
@@ -238,7 +257,7 @@ def test_the_impairment_schedules_its_own_restore_on_the_node(monkeypatch) -> No
     driver.apply("edge", "eth0", Impairment(delay_ms=100, jitter_ms=10, loss_percent=0.0), 45)
 
     scheduled = next(command for command in issued if "netem-hold" in command)
-    assert scheduled == "netem-hold eth0 45 delay 100ms 10ms"
+    assert scheduled == "/usr/local/bin/netem-hold eth0 45 delay 100ms 10ms"
     assert "date" not in scheduled, (
         "a deadline read off the wall clock expires early when sysntpd steps a clock that "
         "started without a battery-backed time source"
@@ -406,3 +425,34 @@ def test_a_cycle_refuses_to_start_on_a_node_that_is_still_impaired(monkeypatch) 
 
     with pytest.raises(drivers.CommandFailed, match="still impaired from an earlier cycle"):
         driver.apply("edge", "eth0", Impairment(delay_ms=0, jitter_ms=0, loss_percent=100.0), 20)
+
+
+def test_a_partition_too_short_to_confirm_is_refused(monkeypatch) -> None:
+    from orchestrator import drivers
+
+    monkeypatch.setattr(drivers, "run_command", lambda argv, timeout_seconds: "fq_codel")
+    driver = drivers.SshNetemDriver(
+        ssh_user_by_node={"edge": "root"},
+        address_by_node={"edge": "10.0.0.2"},
+    )
+
+    with pytest.raises(drivers.CommandFailed, match="leaves no room to confirm itself"):
+        driver.apply("edge", "eth0", Impairment(delay_ms=0, jitter_ms=0, loss_percent=100.0), 10)
+
+
+def test_the_partition_is_confirmed_long_before_it_expires(monkeypatch) -> None:
+    from orchestrator import drivers
+
+    driver = drivers.SshNetemDriver(
+        ssh_user_by_node={"edge": "root"},
+        address_by_node={"edge": "10.0.0.2"},
+    )
+    hold_seconds = 20
+    spent_confirming = (
+        driver.partition_confirmation_seconds + driver.settle_seconds + driver.probe_timeout_seconds
+    )
+
+    assert spent_confirming < hold_seconds, (
+        "the probe has to land inside the partition, because a node whose impairment has already "
+        "expired answers exactly like a node that was never impaired"
+    )

@@ -25,8 +25,17 @@ SSH_OPTIONS = [
 LOG_COPY_TIMEOUT_SECONDS = 300
 
 
+SSH_TRANSPORT_FAILURE_EXIT_CODE = 255
+
+
 class CommandFailed(RuntimeError):
-    pass
+    def __init__(self, message: str, exit_code: int | None = None) -> None:
+        super().__init__(message)
+        self.exit_code = exit_code
+
+    @property
+    def was_answered_by_the_node(self) -> bool:
+        return self.exit_code not in (None, SSH_TRANSPORT_FAILURE_EXIT_CODE)
 
 
 def run_command(argv: list[str], timeout_seconds: int) -> str:
@@ -44,7 +53,8 @@ def run_command(argv: list[str], timeout_seconds: int) -> str:
 
     if completed.returncode != 0:
         raise CommandFailed(
-            f"{shlex.join(argv)} exited with {completed.returncode}: {completed.stderr.strip()}"
+            f"{shlex.join(argv)} exited with {completed.returncode}: {completed.stderr.strip()}",
+            exit_code=completed.returncode,
         )
     return completed.stdout
 
@@ -66,10 +76,11 @@ class SshNetemDriver:
     address_by_node: dict[str, str]
     jump_host: str | None = None
     reachability_timeout_seconds: int = 300
-    settle_seconds: int = 3
+    settle_seconds: int = 1
     probe_timeout_seconds: int = 8
     schedule_timeout_seconds: int = 15
-    hold_program: str = "netem-hold"
+    partition_confirmation_seconds: int = 5
+    hold_program: str = "/usr/local/bin/netem-hold"
 
     def apply(
         self,
@@ -81,16 +92,34 @@ class SshNetemDriver:
         self._require_no_impairment_in_flight(node_name, interface)
 
         command = self._impair_and_schedule_restore(interface, impairment, restore_after_seconds)
-        try:
+        if not impairment.is_full_partition:
             self._remote(node_name, command, self.schedule_timeout_seconds)
             logger.info("%s accepted the impairment and stayed reachable", node_name)
-        except CommandFailed:
-            if not impairment.is_full_partition:
+            return
+
+        self._require_room_to_confirm_the_partition(restore_after_seconds)
+        try:
+            self._remote(node_name, command, self.partition_confirmation_seconds)
+            logger.info("%s still answered while a full partition was applied to it", node_name)
+        except CommandFailed as error:
+            if error.was_answered_by_the_node:
                 raise
             logger.info("lost management to %s while impairing it, which is the point", node_name)
 
-        if impairment.is_full_partition:
-            self._require_unreachable(node_name)
+        self._require_unreachable(node_name)
+
+    def _require_room_to_confirm_the_partition(self, restore_after_seconds: int) -> None:
+        seconds_needed = (
+            self.partition_confirmation_seconds + self.settle_seconds + self.probe_timeout_seconds
+        )
+        if restore_after_seconds > seconds_needed:
+            return
+        raise CommandFailed(
+            f"a {restore_after_seconds}s partition leaves no room to confirm itself: confirming it "
+            f"takes up to {seconds_needed}s, so the probe would land after the node on which the "
+            "impairment expires had already recovered, and a recovered node looks exactly like an "
+            "impairment that never took effect"
+        )
 
     def _impair_and_schedule_restore(
         self, interface: str, impairment: Impairment, restore_after_seconds: int
