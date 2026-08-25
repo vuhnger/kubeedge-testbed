@@ -19,3 +19,9 @@
   gather_facts: false
   roles:
     - node_labels
+
+- name: Prove the stream tunnel carries pod logs
+  hosts: edge
+  gather_facts: false
+  roles:
+    - stream_tunnel
