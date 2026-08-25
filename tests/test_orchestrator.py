@@ -68,7 +68,6 @@ class RecordingTrafficDriver:
     def packets_received(self) -> int:
         return self._packets_the_receiver_sees if self._started else 0
 
-
     def collect_logs(self, destination_directory: str) -> list[str]:
         self.calls.append("collect_logs")
         return [f"{destination_directory}/sender.log"]
@@ -669,9 +668,7 @@ def test_a_run_refuses_to_measure_a_sender_that_belongs_to_another_run(tmp_path:
     plan = load_plan(write_plan(tmp_path, MINIMAL_PLAN))
 
     with pytest.raises(TrafficNeverArrived, match="another run is still transmitting"):
-        build_runner(RecordingImpairmentDriver(), ReceiverHearsSomeoneElse(), clock).run(
-            plan, str(tmp_path)
-        )
+        build_runner(RecordingImpairmentDriver(), ReceiverHearsSomeoneElse(), clock).run(plan, str(tmp_path))
 
 
 def test_a_sender_that_will_not_fall_silent_stops_the_run_before_it_starts(monkeypatch) -> None:

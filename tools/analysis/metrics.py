@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -15,7 +16,8 @@ from .observations import (
 )
 from .statistics import Distribution, describe, median_of
 
-SECONDS_SHOWN_AROUND_A_WINDOW = 15
+SECONDS_SHOWN_BEFORE_A_WINDOW = 15
+SECONDS_SHOWN_AFTER_A_WINDOW = 30
 LARGEST_CREDIBLE_ONE_WAY_DELAY_SECONDS = 1.0
 
 
@@ -48,6 +50,18 @@ class DelayVariation:
     clock_offset_estimate_seconds: float | None
     excess_delay_seconds: Distribution | None
     clock_stepped_during_the_run: bool = False
+
+
+@dataclass(frozen=True)
+class QuietSpan:
+    opens_at: datetime | None
+    closes_at: datetime | None
+
+    def starts_after(self, moment: datetime) -> bool:
+        return self.opens_at is None or moment > self.opens_at
+
+    def ends_before(self, moment: datetime) -> bool:
+        return self.closes_at is None or moment < self.closes_at
 
 
 @dataclass(frozen=True)
@@ -98,9 +112,15 @@ class RunAnalysis:
 
 def analyse(observations: RunObservations) -> RunAnalysis:
     delivery_time_of = _delivery_time_by_packet(observations.received)
+    ordered_windows = sorted(observations.windows, key=lambda window: window.impaired_at)
     windows = tuple(
-        _outcome_for_window(window, observations.sent, delivery_time_of)
-        for window in sorted(observations.windows, key=lambda window: window.impaired_at)
+        _outcome_for_window(
+            window,
+            _quiet_span_around(ordered_windows, position),
+            observations.sent,
+            delivery_time_of,
+        )
+        for position, window in enumerate(ordered_windows)
     )
 
     return RunAnalysis(
@@ -136,14 +156,30 @@ def _delivery_of(sent: Sequence[SentPacket], delivery_time_of: dict[tuple[int, i
     return Delivery(sent=len(sent), delivered=delivered)
 
 
+def _quiet_span_around(windows: Sequence[PartitionWindow], position: int) -> QuietSpan:
+    return QuietSpan(
+        opens_at=windows[position - 1].recovered_at if position > 0 else None,
+        closes_at=windows[position + 1].impaired_at if position + 1 < len(windows) else None,
+    )
+
+
 def _outcome_for_window(
     window: PartitionWindow,
+    quiet: QuietSpan,
     sent: Sequence[SentPacket],
     delivery_time_of: dict[tuple[int, int], datetime],
 ) -> WindowOutcome:
-    before = [packet for packet in sent if packet.sent_at < window.impaired_at]
+    before = [
+        packet
+        for packet in sent
+        if quiet.starts_after(packet.sent_at) and packet.sent_at < window.impaired_at
+    ]
     during = [packet for packet in sent if window.impaired_at <= packet.sent_at <= window.recovered_at]
-    after = [packet for packet in sent if packet.sent_at > window.recovered_at]
+    after = [
+        packet
+        for packet in sent
+        if packet.sent_at > window.recovered_at and quiet.ends_before(packet.sent_at)
+    ]
 
     return WindowOutcome(
         repetition=window.repetition,
@@ -204,14 +240,14 @@ def _delivered_per_second(
     sent: Sequence[SentPacket],
     delivery_time_of: dict[tuple[int, int], datetime],
 ) -> tuple[tuple[int, int], ...]:
-    first_second = -SECONDS_SHOWN_AROUND_A_WINDOW
-    last_second = int(window.injected_seconds) + SECONDS_SHOWN_AROUND_A_WINDOW
+    first_second = -SECONDS_SHOWN_BEFORE_A_WINDOW
+    last_second = int(window.injected_seconds) + SECONDS_SHOWN_AFTER_A_WINDOW
     delivered_in_second = dict.fromkeys(range(first_second, last_second + 1), 0)
 
     for packet in sent:
         if (packet.flow, packet.sequence) not in delivery_time_of:
             continue
-        offset = int((packet.sent_at - window.impaired_at) / timedelta(seconds=1))
+        offset = math.floor((packet.sent_at - window.impaired_at) / timedelta(seconds=1))
         if offset in delivered_in_second:
             delivered_in_second[offset] += 1
 
