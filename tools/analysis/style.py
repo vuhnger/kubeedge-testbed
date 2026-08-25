@@ -6,42 +6,94 @@ from pathlib import Path
 FIGURE_WIDTH_INCHES = 8.0
 FIGURE_HEIGHT_INCHES = 4.1
 DOTS_PER_INCH = 200
-TITLE_PAD_POINTS = 20
-PUBLICATION_STYLE = ("science", "no-latex")
+TITLE_PAD_POINTS = 22
 CAPTION_CHARACTERS_PER_LINE = 108
-SANS_FAMILIES = ["Helvetica Neue", "Helvetica", "Arial", "DejaVu Sans"]
 
-INK = "#111111"
-MUTED = "#7a7a78"
-RULE = "#e2e0dc"
-PAPER = "#faf9f7"
+VENDORED_FONT_DIRECTORY = Path(__file__).resolve().parents[2] / "assets" / "fonts"
+TEXT_TYPEFACE_FILE = "Outfit-400.ttf"
+VALUE_TYPEFACE_FILE = "JetBrainsMono-400.ttf"
+FALLBACK_FAMILIES = ["Helvetica Neue", "Arial", "DejaVu Sans"]
 
-SERIES_COLOURS = ("#16425b", "#2a9d8f", "#7b5ea7")
+INK = "#101418"
+MUTED = "#6b7280"
+RULE = "#e8eaee"
+PAPER = "#ffffff"
+
+SERIES_COLOURS = ("#4f46e5", "#0891b2", "#db2777")
 PRIMARY, SECONDARY, TERTIARY = SERIES_COLOURS
-PARTITION = "#d1495b"
+PARTITION = "#f59e0b"
 
+LABEL_WEIGHT = 400
+TITLE_WEIGHT = 600
 VALUE_LABEL_GAP_FRACTION = 0.012
 VALUE_LABEL_FONT_SIZE = 8.5
-TITLE_FONT_SIZE = 11
+LABEL_FONT_SIZE = 9
+TITLE_FONT_SIZE = 13
 VALUE_AXIS_HEADROOM = 1.18
+
+
+def register_the_vendored_fonts() -> tuple[str, str]:
+    from matplotlib import font_manager
+
+    family_by_file = {}
+    for path in sorted(VENDORED_FONT_DIRECTORY.glob("*.ttf")):
+        font_manager.fontManager.addfont(str(path))
+        family_by_file[path.name] = font_manager.ft2font.FT2Font(str(path)).family_name
+
+    text_family = _required(family_by_file, TEXT_TYPEFACE_FILE)
+    value_family = _required(family_by_file, VALUE_TYPEFACE_FILE)
+    for family in (text_family, value_family):
+        _require_matplotlib_to_resolve(family)
+    return text_family, value_family
+
+
+def _required(family_by_file: dict[str, str], wanted: str) -> str:
+    try:
+        return family_by_file[wanted]
+    except KeyError:
+        raise FileNotFoundError(
+            f"{wanted} is missing from {VENDORED_FONT_DIRECTORY}. The figures pin their own "
+            "typefaces so they render the same here and in CI, and matplotlib falls back to its "
+            "own font without saying so, which would silently restyle every figure in the thesis"
+        ) from None
+
+
+def _require_matplotlib_to_resolve(family: str) -> None:
+    from matplotlib import font_manager
+
+    try:
+        font_manager.findfont(font_manager.FontProperties(family=family), fallback_to_default=False)
+    except ValueError:
+        raise LookupError(
+            f"matplotlib registered a file for '{family}' but cannot resolve the family, so it "
+            "would draw every label in its default font instead"
+        ) from None
 
 
 def publication_style():
     import matplotlib
-    import scienceplots  # noqa: F401
 
     matplotlib.use("Agg")
     from matplotlib import pyplot
 
-    pyplot.style.use(PUBLICATION_STYLE)
+    text_family, value_family = register_the_vendored_fonts()
     matplotlib.rcParams.update(
         {
             "axes.titlepad": TITLE_PAD_POINTS,
             "axes.titlelocation": "left",
+            "axes.titleweight": TITLE_WEIGHT,
+            "axes.titlesize": TITLE_FONT_SIZE,
             "axes.prop_cycle": matplotlib.cycler(color=list(SERIES_COLOURS)),
             "axes.grid": False,
+            "axes.labelweight": LABEL_WEIGHT,
+            "axes.labelsize": LABEL_FONT_SIZE,
             "font.family": "sans-serif",
-            "font.sans-serif": SANS_FAMILIES,
+            "font.sans-serif": [text_family, *FALLBACK_FAMILIES],
+            "font.monospace": [value_family, "Menlo", "DejaVu Sans Mono"],
+            "font.weight": LABEL_WEIGHT,
+            "font.size": LABEL_FONT_SIZE,
+            "legend.frameon": False,
+            "legend.fontsize": 8.5,
             "figure.facecolor": PAPER,
             "savefig.facecolor": PAPER,
             "text.color": INK,
