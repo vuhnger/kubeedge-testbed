@@ -87,6 +87,7 @@ func TestTheSampleCarriesTheStorageTheNodeHasLeft(t *testing.T) {
 		Proc:        ProcFilesystem{Root: "testdata/proc"},
 		Storage:     fixedStorageProbe{usage: StorageUsage{Path: "/srv/testbed", TotalBytes: 900, FreeBytes: 300}},
 		StoragePath: "/srv/testbed",
+		Processes:   testProcessProbe(),
 	}
 
 	sample, err := probe.Sample("edge-1", "staging", time.Unix(0, 0))
@@ -104,6 +105,7 @@ func TestASampleIsRefusedRatherThanReportedWithoutStorage(t *testing.T) {
 		Proc:        ProcFilesystem{Root: "testdata/proc"},
 		Storage:     fixedStorageProbe{err: errors.New("no such filesystem")},
 		StoragePath: "/srv/testbed",
+		Processes:   testProcessProbe(),
 	}
 
 	if _, err := probe.Sample("edge-1", "staging", time.Unix(0, 0)); err == nil {
@@ -117,5 +119,66 @@ func TestTheStoragePathFallsBackToTheDirectoryHoldingTheSpool(t *testing.T) {
 	}
 	if path := storagePathOrSpoolDirectory("/overlay", "/srv/testbed/metrics.ndjson"); path != "/overlay" {
 		t.Fatalf("an explicit path must win, got %q", path)
+	}
+}
+
+func testProcessProbe() ProcessProbe {
+	return ProcessProbe{
+		Root:                     "testdata/proc",
+		SmallestReportedBytes:    1024 * 1024,
+		NameForEverythingSmaller: "everything smaller",
+		PageSizeBytes:            4096,
+	}
+}
+
+func TestProcessMemoryIsGroupedByProgramName(t *testing.T) {
+	processes, err := testProcessProbe().Usage()
+	if err != nil {
+		t.Fatalf("reading process memory failed: %v", err)
+	}
+
+	byName := map[string]ProcessMemory{}
+	for _, process := range processes {
+		byName[process.Name] = process
+	}
+
+	if byName["edgecore"].MemoryBytes != 716800*1024 {
+		t.Fatalf("expected edgecore to report its Pss, got %+v", byName["edgecore"])
+	}
+	if byName["edgecore"].Metric != "pss" {
+		t.Fatalf("smaps_rollup was readable, so the metric must say pss, got %q", byName["edgecore"].Metric)
+	}
+}
+
+func TestProcessesBelowTheThresholdAreSummedRatherThanDropped(t *testing.T) {
+	processes, err := testProcessProbe().Usage()
+	if err != nil {
+		t.Fatalf("reading process memory failed: %v", err)
+	}
+
+	for _, process := range processes {
+		if process.Name == "tiny" {
+			t.Fatal("a process under the threshold must not be reported on its own")
+		}
+		if process.Name == "everything smaller" {
+			if process.MemoryBytes != 64*4096 {
+				t.Fatalf("the small ones have to be counted, not dropped, got %+v", process)
+			}
+			return
+		}
+	}
+	t.Fatal("the entry summing the small processes is missing, so the parts would not add up")
+}
+
+func TestTheBiggestProcessComesFirst(t *testing.T) {
+	processes, err := testProcessProbe().Usage()
+	if err != nil {
+		t.Fatalf("reading process memory failed: %v", err)
+	}
+
+	for index := 1; index < len(processes); index++ {
+		if processes[index-1].MemoryBytes < processes[index].MemoryBytes {
+			t.Fatalf("expected descending memory, got %+v", processes)
+		}
 	}
 }

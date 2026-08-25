@@ -4,6 +4,7 @@ from .formatting import (
     UNDEFINED,
     WHAT_THE_STORAGE_NUMBER_MEANS,
     distribution_summary,
+    mebibytes,
     median_of,
     seconds,
 )
@@ -11,6 +12,7 @@ from .metrics import (
     LARGEST_CREDIBLE_ONE_WAY_DELAY_SECONDS,
     Delivery,
     InterfaceCost,
+    MemoryBreakdown,
     NodeCost,
     RunAnalysis,
     WindowOutcome,
@@ -26,6 +28,7 @@ def as_markdown(analysis: RunAnalysis) -> str:
         _outage_section(analysis),
         _delay_section(analysis),
         _cost_section(analysis),
+        _memory_breakdown_section(analysis),
         _control_traffic_section(analysis),
         _shape_section(analysis),
         _caveats(),
@@ -158,6 +161,42 @@ def _storage_line(cost: NodeCost) -> str:
             WHAT_THE_STORAGE_NUMBER_MEANS,
         ]
     )
+
+
+def _memory_breakdown_section(analysis: RunAnalysis) -> str:
+    if not analysis.memory_breakdowns:
+        return (
+            "## Memory per program\n\n"
+            "No per-process samples were ingested for this run, so the split between programs is "
+            "unmeasured rather than even. Runs collected before the node collector read "
+            "/proc/<pid> have node totals only."
+        )
+    rows = ["## Memory per program", ""]
+    for breakdown in analysis.memory_breakdowns:
+        rows += [f"### {breakdown.node}", "", *_memory_breakdown_rows(breakdown), ""]
+    return "\n".join(rows).rstrip()
+
+
+def _memory_breakdown_rows(breakdown: MemoryBreakdown) -> list[str]:
+    rows = [
+        f"Metric: {breakdown.metric}. Attributed to a program: "
+        f"{mebibytes(breakdown.attributed_bytes)} MiB. The node reports "
+        f"{mebibytes(breakdown.node_used_bytes)} MiB in use, leaving "
+        f"{mebibytes(breakdown.unattributed_bytes)} MiB in the kernel, the page cache and tmpfs.",
+        "",
+        "| program | processes | memory MiB |",
+        "| --- | ---: | ---: |",
+    ]
+    rows += [
+        f"| {process.process} | {process.process_count} | "
+        f"{mebibytes(_median_of_distribution(process.memory_bytes))} |"
+        for process in breakdown.processes
+    ]
+    return rows
+
+
+def _median_of_distribution(distribution: Distribution | None) -> float | None:
+    return None if distribution is None else distribution.median
 
 
 def _control_traffic_section(analysis: RunAnalysis) -> str:
