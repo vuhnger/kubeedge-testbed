@@ -47,10 +47,17 @@ class RecordingImpairmentDriver:
 
 
 class RecordingTrafficDriver:
-    def __init__(self, fail_on_start: bool = False, packets_the_receiver_sees: int = 1) -> None:
+    def __init__(
+        self,
+        fail_on_start: bool = False,
+        packets_the_receiver_sees: int = 1,
+        sender_keeps_transmitting: bool = True,
+    ) -> None:
         self.calls: list[str] = []
         self._fail_on_start = fail_on_start
         self._packets_the_receiver_sees = packets_the_receiver_sees
+        self._sender_keeps_transmitting = sender_keeps_transmitting
+        self._packets_emitted = 0
         self._started = False
 
     def start(self, script_name: str, duration_seconds: int) -> None:
@@ -63,7 +70,11 @@ class RecordingTrafficDriver:
         self.calls.append("stop")
 
     def packets_sent(self) -> int:
-        return self._packets_the_receiver_sees if self._started else 0
+        if not self._started:
+            return 0
+        if self._sender_keeps_transmitting or self._packets_emitted == 0:
+            self._packets_emitted += self._packets_the_receiver_sees
+        return self._packets_emitted
 
     def packets_received(self) -> int:
         return self._packets_the_receiver_sees if self._started else 0
@@ -632,6 +643,26 @@ def test_a_baseline_is_measured_before_the_first_impairment(tmp_path: Path) -> N
     assert (first_impairment - record.started_at).total_seconds() >= plan.baseline_seconds, (
         "the phase before the first partition is the only undisturbed comparison the run has, "
         "so it needs enough packets to be a baseline rather than a handful"
+    )
+
+
+def test_a_run_is_refused_when_the_sender_stops_partway_through(tmp_path: Path) -> None:
+    from orchestrator.runner import SenderStopped
+
+    impairment_driver = RecordingImpairmentDriver()
+    traffic_driver = RecordingTrafficDriver(sender_keeps_transmitting=False)
+    plan = load_plan(write_plan(tmp_path, MINIMAL_PLAN))
+
+    with pytest.raises(SenderStopped):
+        build_runner(impairment_driver, traffic_driver, FrozenClock()).run(plan, str(tmp_path))
+
+    assert "stop" in traffic_driver.calls, (
+        "a refused run still has to stop the sender and clear the impairment, or the next run "
+        "measures this one's leftovers"
+    )
+    assert "collect_logs" not in traffic_driver.calls, (
+        "a flow that died partway makes every later phase report a delivery ratio for traffic "
+        "nobody sent, so the run must not be written as a result"
     )
 
 
