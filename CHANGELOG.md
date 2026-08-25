@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.8.0](https://github.com/vuhnger/kubeedge-testbed/compare/v0.7.1...v0.8.0) (2026-08-25)
+
+
+### Features
+
+* **collector:** break memory down by program ([#53](https://github.com/vuhnger/kubeedge-testbed/issues/53)) ([7f4b4f6](https://github.com/vuhnger/kubeedge-testbed/commit/7f4b4f6cc95359d1a9fdc541597b11c5cc028a5a))
+* **inventory:** break storage down by component and image ([#55](https://github.com/vuhnger/kubeedge-testbed/issues/55)) ([0f94eea](https://github.com/vuhnger/kubeedge-testbed/commit/0f94eeab53d26cd0fc1bbcfb6609be7b0b324606))
+
 ## [0.7.1](https://github.com/vuhnger/kubeedge-testbed/compare/v0.7.0...v0.7.1) (2026-08-25)
 
 
