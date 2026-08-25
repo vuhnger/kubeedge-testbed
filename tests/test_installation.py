@@ -178,7 +178,7 @@ def test_every_rendering_names_the_environment_the_numbers_came_from() -> None:
         "staging and exp run the same manifests on different hardware, so a footprint table "
         "without an environment invites reading one environment's numbers as the other's"
     )
-    assert "staging" in storage_per_component([an_inventory()]).axes[0].get_title()
+    assert "staging" in storage_per_component([an_inventory()]).axes[0].get_title(loc="left")
 
 
 def _component_named(inventory, label: str):
