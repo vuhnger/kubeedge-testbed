@@ -8,7 +8,7 @@ from analysis.installation import (
     as_markdown,
     repositories_on,
     storage_per_component,
-    write_installation_figures,
+    write_installation_report,
 )
 from orchestrator.drivers import CommandFailed
 from orchestrator.inventory import collect_inventory
@@ -144,11 +144,32 @@ def test_the_report_says_which_paths_cost_memory_rather_than_disk() -> None:
 
 
 def test_every_installation_figure_is_written(tmp_path: Path) -> None:
-    written = write_installation_figures([an_inventory()], tmp_path)
+    written = write_installation_report([an_inventory()], tmp_path)
 
     assert written
     for figure in written:
         assert figure.stat().st_size > 0
+
+
+def test_regenerating_leaves_no_figure_from_the_environment_measured_before(tmp_path: Path) -> None:
+    stale = tmp_path / "staging-storage-per-component.png"
+    stale.write_bytes(b"an older environment")
+
+    written = write_installation_report([an_inventory()], tmp_path)
+
+    assert not stale.exists()
+    assert sorted(path.name for path in tmp_path.iterdir()) == sorted(path.name for path in written)
+
+
+def test_a_destination_holding_something_we_did_not_write_is_refused(tmp_path: Path) -> None:
+    from analysis.destination import DestinationRefused
+
+    (tmp_path / "measurements.ndjson").write_text("a run nobody else has")
+
+    with pytest.raises(DestinationRefused, match=r"measurements\.ndjson"):
+        write_installation_report([an_inventory()], tmp_path)
+
+    assert (tmp_path / "measurements.ndjson").exists()
 
 
 def test_only_the_filesystems_the_installation_lives_on_are_reported() -> None:

@@ -178,7 +178,9 @@ def caption(figure, text: str) -> None:
 
 
 def save(figure, destination: Path) -> Path:
+    from matplotlib import pyplot
+
     figure.tight_layout()
     figure.savefig(destination, facecolor=figure.get_facecolor())
-    figure.clf()
+    pyplot.close(figure)
     return destination

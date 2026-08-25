@@ -175,8 +175,8 @@ def _figures(arguments: argparse.Namespace) -> int:
 
 
 def _inventory(arguments: argparse.Namespace) -> int:
-    from analysis.installation import as_markdown, write_installation_figures
-    from testbed.installation import InventoryError, as_json
+    from analysis.installation import write_installation_report
+    from testbed.installation import InventoryError
 
     from .inventory import collect_inventory
 
@@ -188,12 +188,7 @@ def _inventory(arguments: argparse.Namespace) -> int:
     except (WiringError, CommandFailed, InventoryError) as error:
         return _report(error)
 
-    destination = arguments.into.expanduser()
-    destination.mkdir(parents=True, exist_ok=True)
-    written = [destination / "inventory.json", destination / "installation.md"]
-    written[0].write_text(as_json(inventories))
-    written[1].write_text(as_markdown(inventories))
-    written += write_installation_figures(inventories, destination)
+    written = write_installation_report(inventories, arguments.into.expanduser())
 
     for path in written:
         sys.stdout.write(f"wrote {path}\n")

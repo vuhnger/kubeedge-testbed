@@ -4,6 +4,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from .destination import emptied_for_figures
 from .formatting import BYTES_IN_A_MEBIBYTE, WHAT_THE_STORAGE_NUMBER_MEANS
 from .metrics import (
     ImpairmentSpan,
@@ -64,7 +65,7 @@ class Bars:
 
 
 def write_figures(analysis: RunAnalysis, destination_directory: Path) -> list[Path]:
-    destination_directory.mkdir(parents=True, exist_ok=True)
+    emptied_for_figures(destination_directory)
     written: list[Path] = [
         save(
             delivery_timeline(window),
