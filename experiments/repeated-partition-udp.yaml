@@ -1,6 +1,7 @@
 name: repeated-partition-udp
 environment: exp
 repetitions: 5
+baseline_seconds: 45
 
 traffic:
   script: constant-udp.mgn
