@@ -16,7 +16,7 @@ MUTED = "#7a7a78"
 RULE = "#e2e0dc"
 PAPER = "#faf9f7"
 
-SERIES_COLOURS = ("#2b2b2b", "#6e6e6e", "#b3b3b3")
+SERIES_COLOURS = ("#16425b", "#2a9d8f", "#7b5ea7")
 PRIMARY, SECONDARY, TERTIARY = SERIES_COLOURS
 PARTITION = "#d1495b"
 
