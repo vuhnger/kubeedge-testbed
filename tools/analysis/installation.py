@@ -14,6 +14,7 @@ from .style import (
     label_bar_ends,
     save,
 )
+from .units import MEBIBYTES
 
 MEBIBYTE = 1024**2
 FIGURE_HEIGHT_PER_ROW_INCHES = 0.46
@@ -21,7 +22,6 @@ FIGURE_HEIGHT_PER_BAR_INCHES = 0.17
 FIGURE_BASE_HEIGHT_INCHES = 1.7
 BAR_SPAN = 0.8
 HELD_IN_MEMORY_SUFFIX = " (in RAM)"
-SMALLEST_LABELLED_MEBIBYTES = 0.1
 
 WHAT_A_MEMORY_BACKED_PATH_MEANS = (
     "Paths marked as held in RAM live under a tmpfs mount, because OpenWrt links /var to /tmp. "
@@ -89,7 +89,7 @@ def storage_per_component(inventories: Sequence[NodeInventory]):
     axes.set_yticks(range(len(rows)))
     axes.set_yticklabels(rows, fontsize=9)
     axes.invert_yaxis()
-    axes.set_title(f"Space occupied on an edge node in {_environment_of(inventories)} (MiB)")
+    axes.set_title(f"Space occupied on an edge node in {_environment_of(inventories)}")
     caption(figure, f"{WHAT_A_MEMORY_BACKED_PATH_MEANS} {_filesystem_clause(inventories)}")
     return figure
 
@@ -102,7 +102,7 @@ def image_store_contents(inventories: Sequence[NodeInventory]):
     axes.set_yticks(range(len(rows)))
     axes.set_yticklabels(rows, fontsize=9)
     axes.invert_yaxis()
-    axes.set_title(f"Space held by every retained image tag in {_environment_of(inventories)} (MiB)")
+    axes.set_title(f"Space held by every retained image tag in {_environment_of(inventories)}")
     caption(figure, f"{WHY_THE_IMAGE_STORE_GROWS} {_retention_clause(inventories)}")
     return figure
 
@@ -132,7 +132,7 @@ def _grouped_bars(axes, inventories: Sequence[NodeInventory], rows: Sequence[str
             color=colours[position % len(colours)],
             linewidth=0,
         )
-        label_bar_ends(axes, offsets, measured, _mebibytes)
+        label_bar_ends(axes, offsets, measured, MEBIBYTES)
 
     axes.legend(
         [inventory.node for inventory in inventories],
@@ -141,12 +141,6 @@ def _grouped_bars(axes, inventories: Sequence[NodeInventory], rows: Sequence[str
         fontsize=8.5,
     )
     hide_the_value_axis(axes)
-
-
-def _mebibytes(value: float) -> str:
-    if 0 < value < SMALLEST_LABELLED_MEBIBYTES:
-        return f"<{SMALLEST_LABELLED_MEBIBYTES}"
-    return f"{value:,.1f}"
 
 
 def _component_rows_across(inventories: Sequence[NodeInventory]) -> list[str]:

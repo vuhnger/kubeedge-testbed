@@ -318,12 +318,12 @@ def test_a_run_without_node_samples_says_so_instead_of_omitting_the_cost() -> No
     assert "unmeasured rather than absent" in report
 
 
-def test_every_figure_is_written_as_its_own_file(tmp_path) -> None:
-    pytest.importorskip("matplotlib")
-    from analysis.figures import write_figures
+UNIT_SYMBOLS = ("%", "MiB", "B/s", "pkt/s", "s")
 
+
+def observations_of_one_partition() -> RunObservations:
     sent = sent_every_tenth_of_a_second(200)
-    observations = RunObservations(
+    return RunObservations(
         run_id="unit-run",
         plan="unit",
         environment="unit",
@@ -346,18 +346,74 @@ def test_every_figure_is_written_as_its_own_file(tmp_path) -> None:
                 cpu_total_jiffies=index * 500,
                 memory_total_bytes=2_000_000_000,
                 memory_available_bytes=1_400_000_000,
+                storage_total_bytes=2_000_000_000,
+                storage_free_bytes=1_600_000_000 - index * 1_000_000,
             )
             for index in range(1, 9)
         ),
     )
 
-    written = write_figures(analyse(observations), tmp_path / "figures")
+
+def numbers_drawn_on(figure) -> list[str]:
+    figure.canvas.draw()
+    drawn = []
+    for axes in figure.axes:
+        labelled = list(axes.texts) + axes.get_xticklabels() + axes.get_yticklabels()
+        drawn += [text.get_text().strip() for text in labelled]
+    return [text for text in drawn if text and text.lstrip("<-")[:1].isdigit()]
+
+
+def test_every_number_drawn_on_a_figure_carries_its_unit() -> None:
+    pytest.importorskip("matplotlib")
+    from analysis import figures as drawing
+    from analysis.metrics import InterfaceCost, MemoryBreakdown, ProcessCost
+    from analysis.statistics import describe
+
+    spread = describe([1_000.0, 1_100.0, 1_200.0, 1_300.0, 1_400.0])
+    analysis = analyse(observations_of_one_partition())
+    every_figure = [
+        drawing.delivery_timeline(analysis.windows[0]),
+        drawing.delivery_ratio_per_phase(analysis),
+        drawing.cpu_per_node(analysis.node_costs),
+        drawing.memory_per_node(analysis.node_costs),
+        drawing.cpu_over_time(analysis),
+        drawing.memory_over_time(analysis),
+        drawing.memory_per_program(
+            [
+                MemoryBreakdown(
+                    node="edge",
+                    metric="pss",
+                    processes=(ProcessCost("edgecore", 1, spread, "pss"),),
+                    node_used_bytes=4_000.0,
+                )
+            ]
+        ),
+        drawing.traffic_per_interface(
+            [InterfaceCost("edge", "eth0", 5, spread, spread, 0)],
+        ),
+        drawing.storage_over_time(analysis),
+    ]
+
+    for figure in every_figure:
+        for number in numbers_drawn_on(figure):
+            assert number.endswith(UNIT_SYMBOLS), (
+                f"'{number}' is drawn on {figure.axes[0].get_title(loc='left')!r} without a unit, "
+                "so a reader has to guess whether it is a percentage, a count or a size"
+            )
+
+
+def test_every_figure_is_written_as_its_own_file(tmp_path) -> None:
+    pytest.importorskip("matplotlib")
+    from analysis.figures import write_figures
+
+    written = write_figures(analyse(observations_of_one_partition()), tmp_path / "figures")
 
     assert [path.name for path in written] == [
         "unit-run-timeline-repetition-1.png",
         "unit-run-delivery-per-phase.png",
         "unit-run-cpu-per-node.png",
         "unit-run-memory-per-node.png",
+        "unit-run-storage-over-time.png",
         "unit-run-cpu-over-time.png",
         "unit-run-memory-over-time.png",
         "README.md",
@@ -572,3 +628,44 @@ def test_the_programs_are_ordered_by_how_much_they_use() -> None:
         "without a node total there is nothing to subtract from, and zero would claim the "
         "processes explain everything"
     )
+
+
+def test_a_size_too_small_to_round_is_stated_as_a_bound_rather_than_zero() -> None:
+    from analysis.units import MEBIBYTES
+
+    assert MEBIBYTES.label(0.04) == "<0.1 MiB"
+    assert MEBIBYTES.label(0.0) == "0.0 MiB"
+
+
+def test_asking_for_fewer_decimals_keeps_the_unit() -> None:
+    from analysis.units import PER_CENT
+
+    assert PER_CENT.label(23.34) == "23.3%"
+    assert PER_CENT.rounded_to(0).label(23.34) == "23%"
+    assert PER_CENT.rounded_to(2).label(23.34) == "23.34%"
+
+
+def test_an_axis_counting_packets_is_not_labelled_with_a_column_of_zeroes() -> None:
+    pytest.importorskip("matplotlib")
+    from analysis import figures as drawing
+
+    nothing_arrived = analyse(
+        RunObservations(
+            run_id="unit-run",
+            plan="unit",
+            environment="unit",
+            started_at=START,
+            sent=sent_every_tenth_of_a_second(200),
+            received=(),
+            windows=observations_of_one_partition().windows,
+        )
+    )
+
+    figure = drawing.delivery_timeline(nothing_arrived.windows[0])
+    figure.canvas.draw()
+    labels = [text.get_text() for text in figure.axes[0].get_yticklabels()]
+
+    assert labels == sorted(set(labels), key=labels.index), (
+        f"an all-zero count axis was labelled {labels}, which reads as several different values"
+    )
+    assert not [label for label in labels if label.startswith("-0")]

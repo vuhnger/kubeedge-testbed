@@ -17,18 +17,31 @@ from .metrics import (
 )
 from .statistics import Distribution
 from .style import (
-    INK,
     MUTED,
     PARTITION,
     PRIMARY,
     SECONDARY,
     SERIES_COLOURS,
+    annotate_the_value_axis,
     blank_axes,
     caption,
+    hide_the_value_axis,
+    label_bar_ends,
     save,
+)
+from .units import (
+    BYTES_PER_SECOND,
+    MEBIBYTES,
+    PACKETS_PER_SECOND,
+    PER_CENT,
+    SECONDS,
+    Unit,
 )
 
 BAR_HALF_WIDTH = 0.19
+BAR_WIDTH = 0.42
+BAR_MARGIN = 0.6
+WHISKER_OFFSET_FROM_THE_BAR = 0.24
 NOT_ATTRIBUTED_TO_A_PROGRAM = "kernel, cache and tmpfs"
 
 
@@ -36,6 +49,7 @@ NOT_ATTRIBUTED_TO_A_PROGRAM = "kernel, cache and tmpfs"
 class ResourceView:
     series_of: Callable[[ResourceTimeline], Series]
     scale: float
+    unit: Unit
     axis_label: str
     title: str
     caption: str
@@ -179,8 +193,10 @@ def delivery_timeline(window: WindowOutcome):
 
     axes.axvspan(0, window.injected_seconds, color=PARTITION, alpha=0.12, linewidth=0)
     axes.bar(offsets, delivered, width=0.85, color=PRIMARY, linewidth=0)
-    axes.set_xlabel("time relative to the start of the impairment (seconds)")
-    axes.set_ylabel("packets arriving at the receiver\n(packets per second)")
+    annotate_the_value_axis(axes.xaxis, SECONDS)
+    annotate_the_value_axis(axes.yaxis, PACKETS_PER_SECOND)
+    axes.set_xlabel("time relative to the start of the impairment")
+    axes.set_ylabel("packets arriving at the receiver")
     axes.set_title(
         f"Repetition {window.repetition}: {window.injected_seconds:.0f}s link loss on {window.target_node}"
     )
@@ -228,9 +244,10 @@ def delivery_ratio_per_phase(analysis: RunAnalysis):
         add(_span_after(window, position, len(analysis.windows)), window.after, PRIMARY)
 
     figure, axes = blank_axes()
-    _labelled_bars(axes, Bars(labels, values, colours), "{:.1f}")
+    _labelled_bars(axes, Bars(labels, values, colours), PER_CENT)
+    annotate_the_value_axis(axes.yaxis, PER_CENT.rounded_to(0))
     axes.set_xlabel("span of the run, in chronological order")
-    axes.set_ylabel("packets delivered\n(per cent of packets sent in that span)")
+    axes.set_ylabel("packets delivered\n(share of the packets sent in that span)")
     axes.set_ylim(0, 108)
     axes.set_title("Delivery in every span of the run, in order")
     _legend(
@@ -261,7 +278,8 @@ def cpu_over_time(analysis: RunAnalysis):
         ResourceView(
             series_of=lambda timeline: timeline.cpu_busy_fraction,
             scale=100.0,
-            axis_label="CPU busy\n(per cent of the node's total CPU time)",
+            unit=PER_CENT.rounded_to(0),
+            axis_label="CPU busy\n(share of the node's total CPU time)",
             title="CPU on the edge nodes through the run",
             starts_at_zero=True,
             caption=(
@@ -279,7 +297,8 @@ def memory_over_time(analysis: RunAnalysis):
         ResourceView(
             series_of=lambda timeline: timeline.memory_used_bytes,
             scale=1.0 / BYTES_IN_A_MEBIBYTE,
-            axis_label="memory in use\n(MiB, total minus available)",
+            unit=MEBIBYTES.rounded_to(0),
+            axis_label="memory in use\n(total minus available)",
             title="Memory on the edge nodes through the run",
             starts_at_zero=False,
             caption=(
@@ -293,7 +312,7 @@ def memory_over_time(analysis: RunAnalysis):
 
 def _resource_over_time(analysis: RunAnalysis, view: ResourceView):
     figure, axes = blank_axes()
-    colours = (PRIMARY, SECONDARY, INK)
+    colours = SERIES_COLOURS
     entries: list[tuple[str, float, str]] = []
 
     for position, timeline in enumerate(analysis.resource_timelines):
@@ -308,7 +327,9 @@ def _resource_over_time(analysis: RunAnalysis, view: ResourceView):
     if analysis.impairment_spans:
         entries.append((PARTITION, 0.12, "link down: netem loss 100%"))
 
-    axes.set_xlabel("time since the run started (seconds)")
+    annotate_the_value_axis(axes.xaxis, SECONDS)
+    annotate_the_value_axis(axes.yaxis, view.unit)
+    axes.set_xlabel("time since the run started")
     axes.set_ylabel(view.axis_label)
     axes.set_title(view.title)
     if view.starts_at_zero:
@@ -326,18 +347,20 @@ def memory_per_program(breakdowns: Sequence[MemoryBreakdown]):
 
     for position, breakdown in enumerate(breakdowns):
         offsets = [index + (position - (len(breakdowns) - 1) / 2) * bar_height for index in range(len(rows))]
+        measured = [_mebibytes_for(breakdown, row) for row in rows]
         axes.barh(
             offsets,
-            [_mebibytes_for(breakdown, row) for row in rows],
+            measured,
             height=bar_height,
             color=colours[position % len(colours)],
             linewidth=0,
         )
+        label_bar_ends(axes, offsets, measured, MEBIBYTES)
 
     axes.set_yticks(range(len(rows)))
     axes.set_yticklabels(rows, fontsize=9)
     axes.invert_yaxis()
-    axes.set_xlabel("memory in use (MiB)")
+    hide_the_value_axis(axes)
     axes.set_ylabel("program, by the name the kernel reports")
     axes.set_title("Memory per program on the edge nodes")
     _legend(
@@ -394,7 +417,8 @@ def storage_over_time(analysis: RunAnalysis):
         ResourceView(
             series_of=lambda timeline: timeline.storage_used_bytes,
             scale=1.0 / BYTES_IN_A_MEBIBYTE,
-            axis_label="storage in use\n(MiB, size minus free)",
+            unit=MEBIBYTES.rounded_to(0),
+            axis_label="storage in use\n(size minus free)",
             title="Storage on the edge nodes through the run",
             caption=(
                 "statfs on the filesystem holding the metrics spool, which on these nodes is the "
@@ -449,14 +473,9 @@ def cpu_per_node(costs: Sequence[NodeCost]):
     medians = [_median_or_zero(cost.cpu_busy_fraction) * 100 for cost in costs]
     peaks = [_percentile_or_zero(cost.cpu_busy_fraction) * 100 for cost in costs]
 
-    _labelled_bars(
-        axes,
-        Bars(labels, medians, [PRIMARY] * len(labels)),
-        "{:.2f}",
-        label_offset=(-34, 2),
-    )
+    _labelled_bars(axes, Bars(labels, medians, [PRIMARY] * len(labels)), PER_CENT.rounded_to(2))
     axes.errorbar(
-        range(len(labels)),
+        [position + WHISKER_OFFSET_FROM_THE_BAR for position in range(len(labels))],
         medians,
         yerr=[[0] * len(labels), _reach_above(medians, peaks)],
         fmt="none",
@@ -464,8 +483,9 @@ def cpu_per_node(costs: Sequence[NodeCost]):
         capsize=4,
         linewidth=1,
     )
+    annotate_the_value_axis(axes.yaxis, PER_CENT.rounded_to(0))
     axes.set_xlabel("edge node")
-    axes.set_ylabel("CPU busy\n(per cent of the node's total CPU time)")
+    axes.set_ylabel("CPU busy\n(share of the node's total CPU time)")
     axes.set_title("CPU on the edge nodes over the whole run")
     _legend(
         axes,
@@ -486,9 +506,10 @@ def memory_per_node(costs: Sequence[NodeCost]):
     labels = [cost.node for cost in costs]
     values = [_median_or_zero(cost.memory_used_bytes) / BYTES_IN_A_MEBIBYTE for cost in costs]
 
-    _labelled_bars(axes, Bars(labels, values, [PRIMARY] * len(labels)), "{:.0f}")
+    _labelled_bars(axes, Bars(labels, values, [PRIMARY] * len(labels)), MEBIBYTES.rounded_to(0))
+    annotate_the_value_axis(axes.yaxis, MEBIBYTES.rounded_to(0))
     axes.set_xlabel("edge node")
-    axes.set_ylabel("memory in use\n(MiB, total minus available)")
+    axes.set_ylabel("memory in use\n(total minus available)")
     axes.set_title("Memory on the edge nodes over the whole run")
     _legend(axes, [(PRIMARY, 1.0, "median over the sampling intervals")])
     caption(
@@ -531,8 +552,9 @@ def traffic_per_interface(costs: Sequence[InterfaceCost]):
     )
     axes.set_xticks(list(positions))
     axes.set_xticklabels(labels, fontsize=9)
+    annotate_the_value_axis(axes.yaxis, BYTES_PER_SECOND)
     axes.set_xlabel("node and network interface")
-    axes.set_ylabel("throughput\n(bytes per second)")
+    axes.set_ylabel("throughput")
     axes.set_title("Traffic on every interface that carried anything")
     _legend(
         axes,
@@ -555,25 +577,22 @@ def _carried_anything(cost: InterfaceCost) -> bool:
     return max(sent, _median_or_zero(cost.received_bytes_per_second)) > 0
 
 
-def _labelled_bars(
-    axes,
-    bars: Bars,
-    number_format: str,
-    label_offset: tuple[int, int] = (0, 3),
-) -> None:
+def _labelled_bars(axes, bars: Bars, unit: Unit) -> None:
     positions = range(len(bars.labels))
-    axes.bar(positions, bars.values, width=0.62, color=list(bars.colours), linewidth=0)
+    axes.bar(positions, bars.values, width=BAR_WIDTH, color=list(bars.colours), linewidth=0)
     axes.set_xticks(list(positions))
     axes.set_xticklabels(bars.labels, fontsize=9)
+    axes.set_xlim(-BAR_MARGIN, len(bars.labels) - 1 + BAR_MARGIN)
     for position, value in zip(positions, bars.values, strict=True):
         axes.annotate(
-            number_format.format(value),
+            unit.label(value),
             xy=(position, value),
-            xytext=label_offset,
+            xytext=(0, 3),
             textcoords="offset points",
             ha="center",
             fontsize=9,
-            color=INK,
+            color=MUTED,
+            fontfamily="monospace",
         )
 
 

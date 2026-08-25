@@ -3,6 +3,8 @@ from __future__ import annotations
 import textwrap
 from pathlib import Path
 
+from .units import Unit
+
 FIGURE_WIDTH_INCHES = 8.0
 FIGURE_HEIGHT_INCHES = 4.1
 DOTS_PER_INCH = 200
@@ -129,7 +131,7 @@ def blank_axes(width_inches: float = FIGURE_WIDTH_INCHES, height_inches: float =
     return figure, axes
 
 
-def label_bar_ends(axes, positions, values, format_value) -> None:
+def label_bar_ends(axes, positions, values, unit: Unit) -> None:
     reach = max((abs(value) for value in values), default=0.0)
     if reach == 0:
         return
@@ -141,13 +143,21 @@ def label_bar_ends(axes, positions, values, format_value) -> None:
         axes.text(
             value + gap,
             position,
-            format_value(value),
+            unit.label(value),
             va="center",
             ha="left",
             fontsize=VALUE_LABEL_FONT_SIZE,
             color=MUTED,
             fontfamily="monospace",
         )
+
+
+def annotate_the_value_axis(axis, unit: Unit) -> None:
+    from matplotlib.ticker import FuncFormatter, MaxNLocator
+
+    axis.set_major_formatter(FuncFormatter(lambda value, _: unit.label(value)))
+    if unit.counts_whole_things:
+        axis.set_major_locator(MaxNLocator(integer=True, min_n_ticks=1))
 
 
 def hide_the_value_axis(axes) -> None:
