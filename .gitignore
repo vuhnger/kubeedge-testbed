@@ -21,3 +21,4 @@ experiments/results/
 clouds.yaml
 secure.yaml
 infra/ansible/kubeconfig/
+results/
