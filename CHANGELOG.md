@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.10.0](https://github.com/vuhnger/kubeedge-testbed/compare/v0.9.0...v0.10.0) (2026-08-25)
+
+
+### Features
+
+* **figures:** give the node series distinct hues ([#68](https://github.com/vuhnger/kubeedge-testbed/issues/68)) ([c6a9b8b](https://github.com/vuhnger/kubeedge-testbed/commit/c6a9b8b353e3b59b4c6a6577e60ef65d862f16ae))
+* **figures:** vendor Outfit and JetBrains Mono, drop SciencePlots ([#70](https://github.com/vuhnger/kubeedge-testbed/issues/70)) ([415859a](https://github.com/vuhnger/kubeedge-testbed/commit/415859a65d4b6243c128123f3e16ea4ddede3381))
+
+
+### Bug Fixes
+
+* **figures:** empty the destination before regenerating ([#72](https://github.com/vuhnger/kubeedge-testbed/issues/72)) ([23406fc](https://github.com/vuhnger/kubeedge-testbed/commit/23406fc4e9c4474822d76131fddfa16115707c49))
+* **figures:** give every number on a figure its unit ([#71](https://github.com/vuhnger/kubeedge-testbed/issues/71)) ([aa241ba](https://github.com/vuhnger/kubeedge-testbed/commit/aa241ba217d8ca649b89144881f158dad1c2ced1))
+* **measurements:** act on the measurement audit ([#73](https://github.com/vuhnger/kubeedge-testbed/issues/73)) ([b1eaad5](https://github.com/vuhnger/kubeedge-testbed/commit/b1eaad5047cde98f675fb2264629adad75913c97))
+
 ## [0.9.0](https://github.com/vuhnger/kubeedge-testbed/compare/v0.8.0...v0.9.0) (2026-08-25)
 
 
