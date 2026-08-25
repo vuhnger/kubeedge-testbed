@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/vuhnger/kubeedge-testbed/compare/v0.3.0...v0.3.1) (2026-08-25)
+
+
+### Bug Fixes
+
+* **smoke:** ask mgen to log what it transmitted ([#36](https://github.com/vuhnger/kubeedge-testbed/issues/36)) ([805d6f2](https://github.com/vuhnger/kubeedge-testbed/commit/805d6f292eb76a5b63488e75984b772bb66cebb3))
+
 ## [0.3.0](https://github.com/vuhnger/kubeedge-testbed/compare/v0.2.0...v0.3.0) (2026-08-25)
 
 
