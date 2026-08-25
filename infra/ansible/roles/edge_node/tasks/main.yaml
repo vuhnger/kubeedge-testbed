@@ -1,6 +1,7 @@
 - name: Read the join token from the CloudCore secret
   ansible.builtin.shell:
     cmd: >
+      set -o pipefail;
       k3s kubectl get secret tokensecret --namespace kubeedge
       --output jsonpath='{.data.tokendata}' | base64 -d
   args:
@@ -236,6 +237,7 @@
   ansible.builtin.raw: /etc/init.d/edgecore restart
   when: cni_written.changed or edgecore_config.changed
   register: edgecore_restarted
+  changed_when: true
 
 - name: Rebuild the pods whose mounted volumes the edgecore restart invalidated
   ansible.builtin.shell:
@@ -252,6 +254,7 @@
   delegate_to: "{{ groups['cloud'] | first }}"
   become: true
   when: edgecore_restarted.changed
+  changed_when: true
 
 - name: Confirm the node reports Ready
   ansible.builtin.command:
@@ -268,6 +271,7 @@
 - name: Read a log line from a pod on this node through the stream tunnel
   ansible.builtin.shell:
     cmd: >
+      set -o pipefail;
       k3s kubectl logs --namespace kubeedge --tail 1
       $(k3s kubectl get pod --namespace kubeedge
       --field-selector spec.nodeName={{ inventory_hostname }}

@@ -12,6 +12,9 @@ class PlanError(ValueError):
     pass
 
 
+FULL_LOSS_PERCENT = 100.0
+
+
 @dataclass(frozen=True)
 class Impairment:
     delay_ms: int
@@ -20,7 +23,7 @@ class Impairment:
 
     @property
     def is_full_partition(self) -> bool:
-        return self.loss_percent >= 100.0
+        return self.loss_percent >= FULL_LOSS_PERCENT
 
 
 @dataclass(frozen=True)
@@ -103,7 +106,7 @@ def _parse_cycle(entry: Any, path: Path) -> PartitionCycle:
 
     impairment = entry.get("impairment") or {}
     loss_percent = float(impairment.get("loss_percent", 0.0))
-    if not 0.0 <= loss_percent <= 100.0:
+    if not 0.0 <= loss_percent <= FULL_LOSS_PERCENT:
         raise PlanError(f"{path}: 'impairment.loss_percent' must be between 0 and 100")
 
     hold_seconds = int(entry.get("hold_seconds", 0))

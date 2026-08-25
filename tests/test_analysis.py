@@ -1,0 +1,276 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from analysis import PartitionWindow, ReceivedPacket, ResourceSample, RunObservations, SentPacket
+from analysis.metrics import analyse, delay_variation_of, loss_bursts_in, node_costs_in
+from analysis.report import as_markdown
+from analysis.statistics import (
+    SMALLEST_SAMPLE_WORTH_SUMMARISING,
+    EmptySample,
+    describe,
+    median_of,
+    nearest_rank_percentile,
+)
+
+START = datetime(2026, 8, 25, 12, 0, tzinfo=UTC)
+
+
+def at(second: float) -> datetime:
+    return START + timedelta(seconds=second)
+
+
+def sent_every_tenth_of_a_second(count: int, first_sequence: int = 0) -> tuple[SentPacket, ...]:
+    return tuple(
+        SentPacket(flow=1, sequence=first_sequence + index, sent_at=at(index / 10), size_bytes=1024)
+        for index in range(count)
+    )
+
+
+def delivered(packets: tuple[SentPacket, ...], delay_seconds: float = 0.002) -> tuple[ReceivedPacket, ...]:
+    return tuple(
+        ReceivedPacket(
+            flow=packet.flow,
+            sequence=packet.sequence,
+            received_at=packet.sent_at + timedelta(seconds=delay_seconds),
+        )
+        for packet in packets
+    )
+
+
+def test_a_distribution_below_the_minimum_sample_is_not_summarised() -> None:
+    just_under = [1.0] * (SMALLEST_SAMPLE_WORTH_SUMMARISING - 1)
+    assert describe(just_under) is None
+    assert describe([*just_under, 1.0]) is not None
+
+
+def test_percentiles_use_the_nearest_rank() -> None:
+    ordered = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0]
+    assert nearest_rank_percentile(ordered, 0.50) == 5.0
+    assert nearest_rank_percentile(ordered, 0.95) == 10.0
+    assert nearest_rank_percentile(ordered, 0.0) == 1.0
+
+
+def test_taking_a_percentile_of_nothing_is_an_error_not_a_zero() -> None:
+    with pytest.raises(EmptySample):
+        nearest_rank_percentile([], 0.5)
+    assert median_of([]) is None
+
+
+def test_a_phase_that_sent_nothing_has_no_delivery_ratio() -> None:
+    observations = RunObservations(
+        run_id="empty",
+        plan="unit",
+        environment="staging",
+        started_at=START,
+        windows=(PartitionWindow(repetition=1, target_node="edge", impaired_at=at(0), recovered_at=at(20)),),
+    )
+
+    outcome = analyse(observations).windows[0]
+
+    assert outcome.during.delivery_ratio is None, (
+        "a ratio of zero would claim total loss, and nothing was sent to lose"
+    )
+
+
+def test_packets_are_matched_by_sequence_and_not_by_timestamp() -> None:
+    sent = sent_every_tenth_of_a_second(10)
+    arrived_far_too_late = tuple(
+        ReceivedPacket(flow=1, sequence=packet.sequence, received_at=at(9999)) for packet in sent
+    )
+
+    observations = RunObservations(
+        run_id="offset-clock",
+        plan="unit",
+        environment="staging",
+        started_at=START,
+        sent=sent,
+        received=arrived_far_too_late,
+    )
+
+    assert analyse(observations).overall.delivered == 10, (
+        "the receiver clock can be minutes off, so delivery must be decided by sequence number"
+    )
+
+
+def test_a_packet_is_assigned_to_a_phase_by_when_its_sender_emitted_it() -> None:
+    sent = sent_every_tenth_of_a_second(300)
+    survived = tuple(packet for packet in sent if packet.sent_at < at(10) or packet.sent_at > at(20))
+
+    observations = RunObservations(
+        run_id="phases",
+        plan="unit",
+        environment="staging",
+        started_at=START,
+        sent=sent,
+        received=delivered(survived),
+        windows=(PartitionWindow(repetition=1, target_node="edge", impaired_at=at(10), recovered_at=at(20)),),
+    )
+
+    outcome = analyse(observations).windows[0]
+
+    assert outcome.during.delivered == 0
+    assert outcome.during.delivery_ratio == 0.0
+    assert outcome.before.delivery_ratio == 1.0
+    assert outcome.after.delivery_ratio == 1.0
+
+
+def test_the_observed_outage_can_outlast_the_impairment_that_caused_it() -> None:
+    sent = sent_every_tenth_of_a_second(600)
+    reconverged_at = at(35)
+    survived = tuple(packet for packet in sent if packet.sent_at < at(10) or packet.sent_at >= reconverged_at)
+
+    observations = RunObservations(
+        run_id="backoff",
+        plan="unit",
+        environment="staging",
+        started_at=START,
+        sent=sent,
+        received=delivered(survived),
+        windows=(PartitionWindow(repetition=1, target_node="edge", impaired_at=at(10), recovered_at=at(20)),),
+    )
+
+    outcome = analyse(observations).windows[0]
+
+    assert outcome.injected_seconds == 10.0
+    assert outcome.observed_outage_seconds == pytest.approx(25.1, abs=0.2)
+    assert outcome.recovery_seconds == pytest.approx(15.0, abs=0.2), (
+        "the tunnel stays down long after the link returns, and that gap is the result"
+    )
+
+
+def test_a_partition_that_never_recovers_reports_no_recovery_rather_than_zero() -> None:
+    sent = sent_every_tenth_of_a_second(300)
+    survived = tuple(packet for packet in sent if packet.sent_at < at(10))
+
+    observations = RunObservations(
+        run_id="never-came-back",
+        plan="unit",
+        environment="staging",
+        started_at=START,
+        sent=sent,
+        received=delivered(survived),
+        windows=(PartitionWindow(repetition=1, target_node="edge", impaired_at=at(10), recovered_at=at(20)),),
+    )
+
+    analysis = analyse(observations)
+
+    assert analysis.windows[0].recovery_seconds is None
+    assert analysis.median_recovery_seconds is None
+
+
+def test_losses_are_counted_as_bursts_not_as_a_scatter() -> None:
+    sent = sent_every_tenth_of_a_second(20)
+    survived = tuple(packet for packet in sent if packet.sequence not in range(5, 12))
+
+    bursts = loss_bursts_in(sent, {(packet.flow, packet.sequence): packet.sent_at for packet in survived})
+
+    assert bursts.burst_count == 1
+    assert bursts.longest_burst == 7
+
+
+def test_the_clock_offset_is_reported_separately_from_the_delay_it_hides() -> None:
+    sent = sent_every_tenth_of_a_second(10)
+    offset = 55.0
+    received = tuple(
+        ReceivedPacket(
+            flow=1,
+            sequence=packet.sequence,
+            received_at=packet.sent_at + timedelta(seconds=offset + packet.sequence / 1000),
+        )
+        for packet in sent
+    )
+
+    variation = delay_variation_of(
+        sent, {(packet.flow, packet.sequence): packet.received_at for packet in received}
+    )
+
+    assert variation.clock_offset_estimate_seconds == pytest.approx(offset, abs=0.001)
+    assert variation.excess_delay_seconds is not None
+    assert variation.excess_delay_seconds.minimum == pytest.approx(0.0, abs=1e-9)
+    assert variation.excess_delay_seconds.maximum == pytest.approx(0.009, abs=0.001)
+
+
+def test_cpu_is_read_as_a_fraction_of_the_jiffies_between_two_samples() -> None:
+    samples = tuple(
+        ResourceSample(
+            node="edge",
+            observed_at=at(index * 10),
+            cpu_busy_jiffies=index * 250,
+            cpu_total_jiffies=index * 1000,
+            memory_total_bytes=1_000_000,
+            memory_available_bytes=600_000,
+        )
+        for index in range(1, 8)
+    )
+
+    cost = node_costs_in(samples)[0]
+
+    assert cost.intervals == 6
+    assert cost.cpu_busy_fraction is not None
+    assert cost.cpu_busy_fraction.median == pytest.approx(0.25)
+    assert cost.memory_used_bytes is not None
+    assert cost.memory_used_bytes.median == pytest.approx(400_000)
+
+
+def test_a_counter_that_went_backwards_is_dropped_rather_than_reported_as_negative() -> None:
+    rebooted_between_samples = (
+        ResourceSample(
+            node="edge",
+            observed_at=at(0),
+            cpu_busy_jiffies=5_000,
+            cpu_total_jiffies=20_000,
+            memory_total_bytes=1_000_000,
+            memory_available_bytes=600_000,
+        ),
+        ResourceSample(
+            node="edge",
+            observed_at=at(10),
+            cpu_busy_jiffies=10,
+            cpu_total_jiffies=40,
+            memory_total_bytes=1_000_000,
+            memory_available_bytes=600_000,
+        ),
+    )
+
+    cost = node_costs_in(rebooted_between_samples)[0]
+
+    assert cost.cpu_busy_fraction is None
+
+
+def test_the_report_names_every_undefined_number_instead_of_printing_a_zero() -> None:
+    observations = RunObservations(
+        run_id="nothing-happened",
+        plan="unit",
+        environment="staging",
+        started_at=START,
+        windows=(PartitionWindow(repetition=1, target_node="edge", impaired_at=at(0), recovered_at=at(20)),),
+    )
+
+    report = as_markdown(analyse(observations))
+
+    assert "n/a" in report
+    assert "0.0000" not in report
+    assert "nearest-rank" in report
+
+
+def test_a_stepped_clock_makes_the_run_report_no_delay_at_all() -> None:
+    sent = sent_every_tenth_of_a_second(10)
+    stepped_after_five = tuple(
+        ReceivedPacket(
+            flow=1,
+            sequence=packet.sequence,
+            received_at=packet.sent_at + timedelta(seconds=0.002 if packet.sequence < 5 else 224.0),
+        )
+        for packet in sent
+    )
+
+    variation = delay_variation_of(
+        sent, {(packet.flow, packet.sequence): packet.received_at for packet in stepped_after_five}
+    )
+
+    assert variation.clock_stepped_during_the_run
+    assert variation.excess_delay_seconds is None, (
+        "percentiles over two clock regimes describe the step, not the network"
+    )

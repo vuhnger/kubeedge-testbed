@@ -14,6 +14,7 @@
 - name: Install k3s
   ansible.builtin.shell:
     cmd: >
+      set -o pipefail;
       curl --fail --silent --show-error --location --retry 5 --retry-delay 5 --max-time 300
       https://get.k3s.io
       | INSTALL_K3S_VERSION={{ kubernetes_version }}+k3s1
@@ -22,6 +23,7 @@
   args:
     executable: /bin/bash
   when: kubernetes_version not in (installed_k3s.stdout | default(''))
+  changed_when: true
 
 - name: Wait for the node to report Ready
   ansible.builtin.command: k3s kubectl wait --for=condition=Ready node/{{ inventory_hostname }} --timeout=120s

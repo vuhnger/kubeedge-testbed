@@ -1,0 +1,8 @@
+---
+exclude_paths:
+  - .venv
+  - kubeconfig
+skip_list:
+  - var-naming[no-role-prefix]
+  - no-handler
+  - command-instead-of-module

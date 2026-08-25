@@ -18,6 +18,10 @@ const (
 )
 
 func main() {
+	os.Exit(run())
+}
+
+func run() int {
 	sampleInterval := flag.Duration("sample-interval", defaultSampleInterval, "time between samples")
 	procRoot := flag.String("proc-root", defaultProcRoot, "path the host procfs is mounted at")
 	spoolPath := flag.String("spool-path", defaultSpoolPath, "append-only file samples are written to")
@@ -28,21 +32,25 @@ func main() {
 	nodeName, err := requiredEnvironmentVariable("NODE_NAME")
 	if err != nil {
 		logger.Error("missing configuration", "error", err)
-		os.Exit(1)
+		return 1
 	}
 
 	environment, err := requiredEnvironmentVariable("TESTBED_ENVIRONMENT")
 	if err != nil {
 		logger.Error("missing configuration", "error", err)
-		os.Exit(1)
+		return 1
 	}
 
 	spool, err := OpenSpool(*spoolPath)
 	if err != nil {
 		logger.Error("cannot open spool", "error", err, "path", *spoolPath)
-		os.Exit(1)
+		return 1
 	}
-	defer spool.Close()
+	defer func() {
+		if closeErr := spool.Close(); closeErr != nil {
+			logger.Error("the spool did not close cleanly, samples may be missing", "error", closeErr)
+		}
+	}()
 
 	context, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -61,8 +69,10 @@ func main() {
 		Logger:         logger,
 	}); err != nil {
 		logger.Error("collector stopped", "error", err)
-		os.Exit(1)
+		return 1
 	}
+
+	return 0
 }
 
 type collectorSettings struct {

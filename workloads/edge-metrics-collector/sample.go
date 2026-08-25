@@ -23,8 +23,8 @@ type Sample struct {
 	NodeName         string              `json:"nodeName"`
 	Environment      string              `json:"environment"`
 	ObservedAt       time.Time           `json:"observedAt"`
-	CpuBusyJiffies   uint64              `json:"cpuBusyJiffies"`
-	CpuTotalJiffies  uint64              `json:"cpuTotalJiffies"`
+	CPUBusyJiffies   uint64              `json:"cpuBusyJiffies"`
+	CPUTotalJiffies  uint64              `json:"cpuTotalJiffies"`
 	MemoryTotalBytes uint64              `json:"memoryTotalBytes"`
 	MemoryAvailBytes uint64              `json:"memoryAvailableBytes"`
 	Interfaces       []InterfaceCounters `json:"interfaces"`
@@ -39,7 +39,7 @@ func (filesystem ProcFilesystem) path(name string) string {
 }
 
 func (filesystem ProcFilesystem) Sample(nodeName string, environment string, now time.Time) (Sample, error) {
-	busy, total, err := filesystem.readCpuJiffies()
+	busy, total, err := filesystem.readCPUJiffies()
 	if err != nil {
 		return Sample{}, fmt.Errorf("reading cpu jiffies: %w", err)
 	}
@@ -58,20 +58,20 @@ func (filesystem ProcFilesystem) Sample(nodeName string, environment string, now
 		NodeName:         nodeName,
 		Environment:      environment,
 		ObservedAt:       now.UTC(),
-		CpuBusyJiffies:   busy,
-		CpuTotalJiffies:  total,
+		CPUBusyJiffies:   busy,
+		CPUTotalJiffies:  total,
 		MemoryTotalBytes: memoryTotal,
 		MemoryAvailBytes: memoryAvailable,
 		Interfaces:       interfaces,
 	}, nil
 }
 
-func (filesystem ProcFilesystem) readCpuJiffies() (busy uint64, total uint64, err error) {
+func (filesystem ProcFilesystem) readCPUJiffies() (busy uint64, total uint64, err error) {
 	file, err := os.Open(filesystem.path("stat"))
 	if err != nil {
 		return 0, 0, err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 
 	scanner := bufio.NewScanner(file)
 	for scanner.Scan() {
@@ -103,7 +103,7 @@ func (filesystem ProcFilesystem) readMemoryBytes() (total uint64, available uint
 	if err != nil {
 		return 0, 0, err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 
 	wanted := map[string]*uint64{"MemTotal:": &total, "MemAvailable:": &available}
 	scanner := bufio.NewScanner(file)
@@ -136,7 +136,7 @@ func (filesystem ProcFilesystem) readInterfaceCounters() ([]InterfaceCounters, e
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 
 	counters := make([]InterfaceCounters, 0, 8)
 	scanner := bufio.NewScanner(file)

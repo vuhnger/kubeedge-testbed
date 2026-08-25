@@ -14,6 +14,7 @@
 - name: Install the Flux CLI at the pinned version
   ansible.builtin.shell:
     cmd: >
+      set -o pipefail;
       curl --fail --silent --show-error --location --retry 5 --max-time 300 https://fluxcd.io/install.sh
       | FLUX_VERSION={{ flux_version | regex_replace('^v', '') }} bash -
   args:

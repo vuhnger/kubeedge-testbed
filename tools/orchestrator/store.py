@@ -9,6 +9,7 @@ from typing import Any, Protocol
 from .measurements import FlowSample, NodeSample, read_flow_samples, read_node_samples
 
 SCHEMA_DIRECTORY = "experiments/schema"
+PARTS_IN_A_COLLECTED_LOG_NAME = 3
 
 
 class StoreError(RuntimeError):
@@ -27,7 +28,7 @@ def apply_schema(cursor: Cursor, repository_root: Path) -> None:
         cursor.execute(statement_file.read_text())
 
 
-def store_run(cursor: Cursor, repository_root: Path, results_directory: Path) -> str:
+def store_run(cursor: Cursor, results_directory: Path) -> str:
     record = _read_record(results_directory)
     run_id = record["run_id"]
     started_at = _parse(record["started_at"])
@@ -145,7 +146,7 @@ def _read_record(results_directory: Path) -> dict[str, Any]:
 
 def _node_from(filename: str) -> str:
     parts = filename.split(".")
-    if len(parts) != 3 or not all(parts):
+    if len(parts) != PARTS_IN_A_COLLECTED_LOG_NAME or not all(parts):
         raise StoreError(
             f"'{filename}' does not name the node it came from; the collector writes "
             "<node>.<role>.log so a sample can never be attributed to the wrong node"

@@ -1,0 +1,53 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime
+
+
+@dataclass(frozen=True)
+class SentPacket:
+    flow: int
+    sequence: int
+    sent_at: datetime
+    size_bytes: int | None = None
+
+
+@dataclass(frozen=True)
+class ReceivedPacket:
+    flow: int
+    sequence: int
+    received_at: datetime
+
+
+@dataclass(frozen=True)
+class PartitionWindow:
+    repetition: int
+    target_node: str
+    impaired_at: datetime
+    recovered_at: datetime
+
+    @property
+    def injected_seconds(self) -> float:
+        return (self.recovered_at - self.impaired_at).total_seconds()
+
+
+@dataclass(frozen=True)
+class ResourceSample:
+    node: str
+    observed_at: datetime
+    cpu_busy_jiffies: int
+    cpu_total_jiffies: int
+    memory_total_bytes: int
+    memory_available_bytes: int
+
+
+@dataclass(frozen=True)
+class RunObservations:
+    run_id: str
+    plan: str
+    environment: str
+    started_at: datetime
+    sent: tuple[SentPacket, ...] = ()
+    received: tuple[ReceivedPacket, ...] = ()
+    windows: tuple[PartitionWindow, ...] = ()
+    resources: tuple[ResourceSample, ...] = field(default=())
