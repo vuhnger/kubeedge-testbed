@@ -1,6 +1,12 @@
 from __future__ import annotations
 
-from .formatting import UNDEFINED, distribution_summary, median_of, seconds
+from .formatting import (
+    UNDEFINED,
+    WHAT_THE_STORAGE_NUMBER_MEANS,
+    distribution_summary,
+    median_of,
+    seconds,
+)
 from .metrics import (
     LARGEST_CREDIBLE_ONE_WAY_DELAY_SECONDS,
     Delivery,
@@ -146,7 +152,12 @@ def _storage_line(cost: NodeCost) -> str:
             "Storage used in bytes: unmeasured rather than zero. This run was collected before "
             "the node collector sampled statfs, so nothing can be said about disk here."
         )
-    return _distribution_line("Storage used in bytes", cost.storage_used_bytes)
+    return "\n".join(
+        [
+            _distribution_line("Storage used in bytes", cost.storage_used_bytes),
+            WHAT_THE_STORAGE_NUMBER_MEANS,
+        ]
+    )
 
 
 def _control_traffic_section(analysis: RunAnalysis) -> str:
