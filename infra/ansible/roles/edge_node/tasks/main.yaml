@@ -103,6 +103,45 @@
   register: netem_warden
   changed_when: "'changed' in netem_warden.stdout"
 
+- name: Open the EdgeMesh tunnel port to the other testbed nodes
+  ansible.builtin.raw: |
+    wanted="{{ edgemesh_tunnel_peers | join(' ') }}"
+    if [ -z "${wanted}" ]; then
+      echo "no peer addresses to allow, refusing to open the tunnel port to everyone" >&2
+      exit 1
+    fi
+    index=$(uci show firewall | sed -n "s/^firewall\.@rule\[\([0-9]*\)\]\.name='{{ edgemesh_tunnel_rule_name }}'$/\1/p")
+    if [ -n "${index}" ]; then
+      current=$(uci -q get firewall.@rule[${index}].src_ip | tr '\n' ' ')
+      if [ "${current% }" = "${wanted}" ]; then
+        echo unchanged
+        exit 0
+      fi
+      uci -q delete firewall.@rule[${index}]
+    fi
+    uci -q batch <<UCI
+    add firewall rule
+    set firewall.@rule[-1].name='{{ edgemesh_tunnel_rule_name }}'
+    set firewall.@rule[-1].src='wan'
+    set firewall.@rule[-1].proto='tcp'
+    set firewall.@rule[-1].dest_port='{{ edgemesh_tunnel_port }}'
+    set firewall.@rule[-1].target='ACCEPT'
+    UCI
+    for peer in ${wanted}; do
+      uci add_list firewall.@rule[-1].src_ip="${peer}"
+    done
+    uci commit firewall
+    /etc/init.d/firewall reload > /dev/null 2>&1
+    echo changed
+  vars:
+    edgemesh_tunnel_peers: >-
+      {{ groups['all']
+         | map('extract', hostvars, 'ansible_host')
+         | reject('equalto', hostvars[inventory_hostname].ansible_host)
+         | list }}
+  register: edgemesh_tunnel_rule
+  changed_when: "'changed' in edgemesh_tunnel_rule.stdout"
+
 - name: Write the edgecore configuration
   ansible.builtin.raw: |
     mkdir -p /etc/kubeedge/config
