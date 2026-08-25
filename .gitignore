@@ -22,3 +22,6 @@ clouds.yaml
 secure.yaml
 infra/ansible/kubeconfig/
 results/
+
+CONTEXT.md
+docs/
