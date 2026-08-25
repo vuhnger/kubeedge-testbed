@@ -6,17 +6,24 @@ from pathlib import Path
 FIGURE_WIDTH_INCHES = 8.0
 FIGURE_HEIGHT_INCHES = 4.1
 DOTS_PER_INCH = 200
-TITLE_PAD_POINTS = 26
-PUBLICATION_STYLE = ("science", "grid", "no-latex")
+TITLE_PAD_POINTS = 20
+PUBLICATION_STYLE = ("science", "no-latex")
 CAPTION_CHARACTERS_PER_LINE = 108
+SANS_FAMILIES = ["Helvetica Neue", "Helvetica", "Arial", "DejaVu Sans"]
 
-INK = "#1d2733"
-MUTED = "#6d7885"
-RULE = "#e4e1db"
-PAPER = "#fdfcfa"
-PRIMARY = "#1b6b5f"
-SECONDARY = "#3f6f9f"
-PARTITION = "#d4703f"
+INK = "#111111"
+MUTED = "#7a7a78"
+RULE = "#e2e0dc"
+PAPER = "#faf9f7"
+
+SERIES_COLOURS = ("#2b2b2b", "#6e6e6e", "#b3b3b3")
+PRIMARY, SECONDARY, TERTIARY = SERIES_COLOURS
+PARTITION = "#d1495b"
+
+VALUE_LABEL_GAP_FRACTION = 0.012
+VALUE_LABEL_FONT_SIZE = 8.5
+TITLE_FONT_SIZE = 11
+VALUE_AXIS_HEADROOM = 1.18
 
 
 def publication_style():
@@ -30,7 +37,11 @@ def publication_style():
     matplotlib.rcParams.update(
         {
             "axes.titlepad": TITLE_PAD_POINTS,
-            "axes.prop_cycle": matplotlib.cycler(color=[PRIMARY, SECONDARY, PARTITION]),
+            "axes.titlelocation": "left",
+            "axes.prop_cycle": matplotlib.cycler(color=list(SERIES_COLOURS)),
+            "axes.grid": False,
+            "font.family": "sans-serif",
+            "font.sans-serif": SANS_FAMILIES,
             "figure.facecolor": PAPER,
             "savefig.facecolor": PAPER,
             "text.color": INK,
@@ -53,19 +64,46 @@ def blank_axes(width_inches: float = FIGURE_WIDTH_INCHES, height_inches: float =
     figure, axes = pyplot.subplots(figsize=(width_inches, height_inches), dpi=DOTS_PER_INCH)
     figure.patch.set_facecolor(PAPER)
     axes.set_facecolor(PAPER)
-    axes.spines["top"].set_visible(False)
-    axes.spines["right"].set_visible(False)
-    for side in ("left", "bottom"):
-        axes.spines[side].set_color(RULE)
-    axes.tick_params(colors=MUTED, labelsize=9, top=False, right=False)
-    axes.yaxis.grid(visible=True, color=RULE, linewidth=0.5, alpha=0.8)
-    axes.xaxis.grid(visible=False)
+    for side in ("top", "right", "left"):
+        axes.spines[side].set_visible(False)
+    axes.spines["bottom"].set_color(RULE)
+    axes.tick_params(colors=MUTED, labelsize=9, top=False, right=False, length=0)
+    axes.grid(visible=False)
     axes.set_axisbelow(True)
     axes.title.set_color(INK)
-    axes.title.set_fontsize(12)
+    axes.title.set_fontsize(TITLE_FONT_SIZE)
     axes.xaxis.label.set_color(MUTED)
     axes.yaxis.label.set_color(MUTED)
     return figure, axes
+
+
+def label_bar_ends(axes, positions, values, format_value) -> None:
+    reach = max((abs(value) for value in values), default=0.0)
+    if reach == 0:
+        return
+    gap = reach * VALUE_LABEL_GAP_FRACTION
+
+    for position, value in zip(positions, values, strict=True):
+        if value == 0:
+            continue
+        axes.text(
+            value + gap,
+            position,
+            format_value(value),
+            va="center",
+            ha="left",
+            fontsize=VALUE_LABEL_FONT_SIZE,
+            color=MUTED,
+            fontfamily="monospace",
+        )
+
+
+def hide_the_value_axis(axes) -> None:
+    axes.spines["bottom"].set_visible(False)
+    axes.set_xticks([])
+    axes.set_xlabel("")
+    left, right = axes.get_xlim()
+    axes.set_xlim(left, right * VALUE_AXIS_HEADROOM)
 
 
 def caption(figure, text: str) -> None:

@@ -21,8 +21,8 @@ from .style import (
     MUTED,
     PARTITION,
     PRIMARY,
-    RULE,
     SECONDARY,
+    SERIES_COLOURS,
     blank_axes,
     caption,
     save,
@@ -321,7 +321,7 @@ def _resource_over_time(analysis: RunAnalysis, view: ResourceView):
 def memory_per_program(breakdowns: Sequence[MemoryBreakdown]):
     rows = _rows_across(breakdowns)
     figure, axes = blank_axes(height_inches=1.6 + 0.34 * len(rows) * len(breakdowns))
-    colours = (PRIMARY, SECONDARY, PARTITION)
+    colours = SERIES_COLOURS
     bar_height = 0.8 / len(breakdowns)
 
     for position, breakdown in enumerate(breakdowns):
@@ -340,8 +340,6 @@ def memory_per_program(breakdowns: Sequence[MemoryBreakdown]):
     axes.set_xlabel("memory in use (MiB)")
     axes.set_ylabel("program, by the name the kernel reports")
     axes.set_title("Memory per program on the edge nodes")
-    axes.xaxis.grid(visible=True, color=RULE, linewidth=0.5, alpha=0.8)
-    axes.yaxis.grid(visible=False)
     _legend(
         axes,
         [
