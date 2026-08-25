@@ -5,6 +5,12 @@ from .statistics import Distribution
 UNDEFINED = "n/a"
 BYTES_IN_A_MEBIBYTE = 1024 * 1024
 
+WHAT_THE_STORAGE_NUMBER_MEANS = (
+    "Read the level, not the slope. The traffic generator writes its own packet log to this same "
+    "filesystem, and that log accounts for almost all of the growth inside a run, so the rise is "
+    "the instrument rather than a cost KubeEdge or EdgeMesh imposes."
+)
+
 
 def seconds(value: float | None) -> str:
     return UNDEFINED if value is None else f"{value:.3f}"

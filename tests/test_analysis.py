@@ -460,6 +460,36 @@ def test_storage_is_reported_as_unmeasured_when_the_collector_did_not_sample_it(
     )
 
 
+def test_the_report_says_the_storage_slope_belongs_to_the_traffic_generator() -> None:
+    started_at = datetime(2026, 8, 25, 9, 0, tzinfo=UTC)
+    observations = RunObservations(
+        run_id="with-storage",
+        plan="plan",
+        environment="staging",
+        started_at=started_at,
+        resources=tuple(
+            ResourceSample(
+                node="edge",
+                observed_at=started_at + timedelta(seconds=index * 5),
+                cpu_busy_jiffies=index * 20,
+                cpu_total_jiffies=index * 500,
+                memory_total_bytes=2_000_000_000,
+                memory_available_bytes=1_400_000_000,
+                storage_total_bytes=1_000_000_000,
+                storage_free_bytes=400_000_000 - index * 1_000_000,
+            )
+            for index in range(1, 9)
+        ),
+    )
+
+    report = as_markdown(analyse(observations))
+
+    assert "Read the level, not the slope" in report, (
+        "the mgen packet log lands on the same filesystem, so a rising line reads as a KubeEdge "
+        "cost when it is the instrument writing"
+    )
+
+
 def test_storage_used_is_the_size_minus_what_is_free() -> None:
     started_at = datetime(2026, 8, 25, 9, 0, tzinfo=UTC)
     samples = [

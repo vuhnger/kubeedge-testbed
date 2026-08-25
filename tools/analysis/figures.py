@@ -5,7 +5,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from .formatting import BYTES_IN_A_MEBIBYTE
+from .formatting import BYTES_IN_A_MEBIBYTE, WHAT_THE_STORAGE_NUMBER_MEANS
 from .metrics import (
     ImpairmentSpan,
     InterfaceCost,
@@ -323,7 +323,7 @@ def storage_over_time(analysis: RunAnalysis):
             caption=(
                 "statfs on the filesystem holding the metrics spool, which on these nodes is the "
                 "same overlay that carries the container images, the edgecore metaManager database "
-                "and the EdgeMesh state. The axis is zoomed to the observed range."
+                f"and the EdgeMesh state. {WHAT_THE_STORAGE_NUMBER_MEANS}"
                 f"{_installed_storage_clause(analysis)}"
             ),
             starts_at_zero=False,
