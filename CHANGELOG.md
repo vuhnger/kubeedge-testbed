@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.7.0](https://github.com/vuhnger/kubeedge-testbed/compare/v0.6.0...v0.7.0) (2026-08-25)
+
+
+### Features
+
+* **collector:** measure the storage the edge nodes are using ([#49](https://github.com/vuhnger/kubeedge-testbed/issues/49)) ([94b23a0](https://github.com/vuhnger/kubeedge-testbed/commit/94b23a0560abaa29627d6da194ec9c2baf38cd1f))
+* **diagram:** draw the cluster and the promotion pipeline as figures ([#47](https://github.com/vuhnger/kubeedge-testbed/issues/47)) ([88a64a8](https://github.com/vuhnger/kubeedge-testbed/commit/88a64a8e5890c52d2d8f5aa08a61aca279da29e5))
+
+
+### Bug Fixes
+
+* **runner:** refuse a run whose sender stopped partway through ([#50](https://github.com/vuhnger/kubeedge-testbed/issues/50)) ([e19e420](https://github.com/vuhnger/kubeedge-testbed/commit/e19e4205532cffcfd858013d9722a42fc4b66299))
+
 ## [0.6.0](https://github.com/vuhnger/kubeedge-testbed/compare/v0.5.0...v0.6.0) (2026-08-25)
 
 
