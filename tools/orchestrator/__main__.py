@@ -184,7 +184,7 @@ def _inventory(arguments: argparse.Namespace) -> int:
         environment = load_environment(arguments.repository_root.resolve(), arguments.environment)
         shell = environment.remote_shell()
         read = functools.partial(_read_for_the_inventory, shell)
-        inventories = [collect_inventory(node, read) for node in environment.edge_nodes]
+        inventories = [collect_inventory(environment.name, node, read) for node in environment.edge_nodes]
     except (WiringError, CommandFailed, InventoryError) as error:
         return _report(error)
 
