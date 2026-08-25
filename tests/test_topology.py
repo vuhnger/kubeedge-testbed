@@ -235,7 +235,7 @@ def test_every_overlay_pins_images_to_a_commit(path: Path) -> None:
 def test_every_environment_gives_the_edgemesh_agents_a_relay_node(path: Path) -> None:
     rendered = render_all(load_topology(path))
 
-    values = yaml.safe_load(rendered["platform/overlays/{}/edgemesh-values.yaml".format(path.stem)])
+    values = yaml.safe_load(rendered[f"platform/overlays/{path.stem}/edgemesh-values.yaml"])
     relays = values["spec"]["values"]["agent"]["relayNodes"]
 
     assert relays, (
