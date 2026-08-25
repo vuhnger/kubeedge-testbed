@@ -1,6 +1,7 @@
 - name: Ensure the workload namespace exists
   ansible.builtin.shell:
     cmd: >
+      set -o pipefail;
       k3s kubectl create namespace {{ workload_namespace }} --dry-run=client --output=yaml
       | k3s kubectl apply --filename -
   args:

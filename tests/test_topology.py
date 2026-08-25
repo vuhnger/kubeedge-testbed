@@ -63,13 +63,13 @@ def test_two_cloud_nodes_are_rejected(tmp_path: Path) -> None:
 def test_physical_node_without_an_address_is_rejected(tmp_path: Path) -> None:
     edge_without_address = {"name": "unit-edge-1", "role": "edge", "os": "openwrt"}
     document = {**MINIMAL_TOPOLOGY, "nodes": [MINIMAL_TOPOLOGY["nodes"][0], edge_without_address]}
-    with pytest.raises(TopologyError, match="placement.address"):
+    with pytest.raises(TopologyError, match=r"placement\.address"):
         load_topology(write_topology(tmp_path, document))
 
 
 def test_openstack_node_without_a_flavor_is_rejected(tmp_path: Path) -> None:
     document = {**MINIMAL_TOPOLOGY, "provider": "openstack"}
-    with pytest.raises(TopologyError, match="placement.flavor"):
+    with pytest.raises(TopologyError, match=r"placement\.flavor"):
         load_topology(write_topology(tmp_path, document))
 
 

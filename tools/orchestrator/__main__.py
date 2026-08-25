@@ -3,6 +3,8 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
+import time
+from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
 
@@ -13,41 +15,53 @@ from .wiring import WiringError, load_environment, record_as_json
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="orchestrator")
-    parser.add_argument("command", choices=("run", "plan", "ingest", "schema"))
-    parser.add_argument("experiment", type=Path, nargs="?")
-    parser.add_argument("--environment", default=None)
-    parser.add_argument("--repository-root", type=Path, default=Path.cwd())
-    parser.add_argument("--run-id", default=None)
-    parser.add_argument("--log-directory", type=Path, default=None)
-    arguments = parser.parse_args(argv)
-
+    arguments = _parser().parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    return arguments.handler(arguments)
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="orchestrator")
+    parser.add_argument("--repository-root", type=Path, default=Path.cwd())
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    for name, handler, describe in COMMANDS:
+        command = commands.add_parser(name)
+        describe(command)
+        command.set_defaults(handler=handler)
+
+    return parser
+
+
+def _experiment_arguments(command: argparse.ArgumentParser) -> None:
+    command.add_argument("experiment", type=Path)
+    command.add_argument("--environment", default=None)
+    command.add_argument("--run-id", default=None)
+    command.add_argument("--log-directory", type=Path, default=None)
+
+
+def _results_arguments(command: argparse.ArgumentParser) -> None:
+    command.add_argument("results_directory", type=Path)
+
+
+def _run_id_arguments(command: argparse.ArgumentParser) -> None:
+    command.add_argument("run_id")
+    command.add_argument("--output", type=Path, default=None)
+
+
+def _no_arguments(command: argparse.ArgumentParser) -> None:
+    return None
+
+
+def _run(arguments: argparse.Namespace) -> int:
     repository_root = arguments.repository_root.resolve()
-
-    if arguments.command == "schema":
-        return _apply_schema(repository_root)
-
-    if arguments.command == "ingest":
-        return _ingest(repository_root, arguments.experiment)
-
-    if arguments.experiment is None:
-        print("an experiment plan is required", file=sys.stderr)
-        return 1
-
     try:
         plan = load_plan(arguments.experiment)
     except (PlanError, OSError) as error:
-        print(error, file=sys.stderr)
-        return 1
+        return _report(error)
 
     environment_name = arguments.environment or plan.environment
     run_id = arguments.run_id or f"{plan.name}-{utc_now().strftime('%Y%m%dT%H%M%SZ')}"
-
-    if arguments.command == "plan":
-        print(f"{plan.name} on {environment_name} as {run_id}: {plan.total_seconds}s")
-        return 0
-
     log_directory = arguments.log_directory or repository_root / "results" / run_id
 
     try:
@@ -56,58 +70,94 @@ def main(argv: list[str] | None = None) -> int:
             impairment_driver=environment.netem_driver(),
             traffic_driver=environment.traffic_driver(run_id),
             data_interface_of=environment.data_interface_of,
-            sleep=_sleep,
+            sleep=time.sleep,
             now=utc_now,
         ).run(plan, str(log_directory))
     except (WiringError, CommandFailed) as error:
-        print(error, file=sys.stderr)
-        return 1
+        return _report(error)
 
     manifest = log_directory / "run.json"
     manifest.write_text(record_as_json(asdict(record) | {"run_id": run_id, "plan": plan.name}))
-
-    print(f"wrote {manifest}")
+    sys.stdout.write(f"wrote {manifest}\n")
     return 0
 
 
-def _apply_schema(repository_root: Path) -> int:
+def _describe_plan(arguments: argparse.Namespace) -> int:
+    try:
+        plan = load_plan(arguments.experiment)
+    except (PlanError, OSError) as error:
+        return _report(error)
+
+    environment_name = arguments.environment or plan.environment
+    sys.stdout.write(f"{plan.name} on {environment_name}: {plan.total_seconds}s\n")
+    return 0
+
+
+def _apply_schema(arguments: argparse.Namespace) -> int:
     from .database import Connection, DatabaseError, cursor_for
     from .store import apply_schema
 
     try:
         with cursor_for(Connection.from_environment()) as cursor:
-            apply_schema(cursor, repository_root)
+            apply_schema(cursor, arguments.repository_root.resolve())
     except DatabaseError as error:
-        print(error, file=sys.stderr)
-        return 1
+        return _report(error)
 
-    print("schema applied")
+    sys.stdout.write("schema applied\n")
     return 0
 
 
-def _ingest(repository_root: Path, results_directory: Path | None) -> int:
+def _ingest(arguments: argparse.Namespace) -> int:
     from .database import Connection, DatabaseError, cursor_for
     from .store import StoreError, store_run
 
-    if results_directory is None:
-        print("a results directory is required", file=sys.stderr)
-        return 1
-
     try:
         with cursor_for(Connection.from_environment()) as cursor:
-            run_id = store_run(cursor, repository_root, results_directory)
+            run_id = store_run(cursor, arguments.results_directory)
     except (DatabaseError, StoreError) as error:
-        print(error, file=sys.stderr)
-        return 1
+        return _report(error)
 
-    print(f"stored {run_id}")
+    sys.stdout.write(f"stored {run_id}\n")
     return 0
 
 
-def _sleep(seconds: float) -> None:
-    import time
+def _analyse(arguments: argparse.Namespace) -> int:
+    from analysis import analyse, as_markdown, read_run
+    from analysis.queries import UnknownRun
 
-    time.sleep(seconds)
+    from .database import Connection, DatabaseError, cursor_for
+
+    try:
+        with cursor_for(Connection.from_environment()) as cursor:
+            report = as_markdown(analyse(read_run(cursor, arguments.run_id)))
+    except (DatabaseError, UnknownRun) as error:
+        return _report(error)
+
+    if arguments.output is None:
+        sys.stdout.write(report)
+        return 0
+
+    arguments.output.parent.mkdir(parents=True, exist_ok=True)
+    arguments.output.write_text(report)
+    sys.stdout.write(f"wrote {arguments.output}\n")
+    return 0
+
+
+def _report(error: Exception) -> int:
+    sys.stderr.write(f"{error}\n")
+    return 1
+
+
+Describe = Callable[[argparse.ArgumentParser], None]
+Handler = Callable[[argparse.Namespace], int]
+
+COMMANDS: tuple[tuple[str, Handler, Describe], ...] = (
+    ("run", _run, _experiment_arguments),
+    ("plan", _describe_plan, _experiment_arguments),
+    ("schema", _apply_schema, _no_arguments),
+    ("ingest", _ingest, _results_arguments),
+    ("analyse", _analyse, _run_id_arguments),
+)
 
 
 if __name__ == "__main__":

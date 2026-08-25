@@ -1,4 +1,4 @@
-.PHONY: generate check test lint fmt manifests openwrt-vm openwrt-router openwrt-publish provision schema ingest
+.PHONY: generate check test lint lint-python lint-shell lint-ansible lint-terraform lint-go fmt manifests openwrt-vm openwrt-router openwrt-publish provision schema ingest
 
 generate:
 	uv run testbed generate
@@ -10,11 +10,26 @@ test:
 	uv run pytest -q
 	cd workloads/edge-metrics-collector && go test ./...
 
-lint:
+lint: lint-python lint-shell lint-ansible lint-terraform lint-go
+
+lint-python:
 	uv run ruff check .
 	uv run ruff format --check .
+
+lint-shell:
+	shellcheck $$(scripts/list-shell-scripts.sh)
+
+lint-ansible:
+	cd infra/ansible && uv run ansible-lint --offline
+
+lint-terraform:
 	terraform fmt -check -recursive infra/terraform
+
+lint-go:
+	cd workloads/edge-metrics-collector && gofmt -l . | tee /dev/stderr | (! read -r)
 	cd workloads/edge-metrics-collector && go vet ./...
+	@command -v golangci-lint > /dev/null || (echo "golangci-lint is missing: brew install golangci-lint" >&2; exit 1)
+	cd workloads/edge-metrics-collector && golangci-lint run ./...
 
 fmt:
 	uv run ruff format .
