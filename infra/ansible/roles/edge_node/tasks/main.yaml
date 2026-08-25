@@ -179,15 +179,40 @@
 
 - name: Write the CNI configuration
   ansible.builtin.raw: |
-    cat > /etc/cni/net.d/10-testbed-bridge.conflist <<'CNI'
+    mkdir -p /etc/cni/net.d
+    cat > /etc/cni/net.d/10-testbed-bridge.conflist.new <<'CNI'
     {{ lookup('template', 'cni-bridge.conflist.j2', template_vars={'pod_cidr': assigned_pod_cidr.stdout}) }}
     CNI
+    if cmp -s /etc/cni/net.d/10-testbed-bridge.conflist.new /etc/cni/net.d/10-testbed-bridge.conflist; then
+      rm /etc/cni/net.d/10-testbed-bridge.conflist.new
+      echo unchanged
+    else
+      mv /etc/cni/net.d/10-testbed-bridge.conflist.new /etc/cni/net.d/10-testbed-bridge.conflist
+      echo written
+    fi
   register: cni_written
-  changed_when: true
+  changed_when: "'written' in cni_written.stdout"
 
 - name: Restart edgecore so it picks up the CNI configuration
   ansible.builtin.raw: /etc/init.d/edgecore restart
   when: cni_written.changed or edgecore_config.changed
+  register: edgecore_restarted
+
+- name: Rebuild the pods whose mounted volumes the edgecore restart invalidated
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      k3s kubectl get pod --all-namespaces \
+        --field-selector spec.nodeName={{ inventory_hostname }} \
+        --output jsonpath='{range .items[*]}{.metadata.namespace} {.metadata.name}{"\n"}{end}' \
+        | while read -r namespace name; do
+            [ -n "${name}" ] || continue
+            k3s kubectl delete pod --namespace "${namespace}" "${name}" --wait=false
+          done
+    executable: /bin/bash
+  delegate_to: "{{ groups['cloud'] | first }}"
+  become: true
+  when: edgecore_restarted.changed
 
 - name: Confirm the node reports Ready
   ansible.builtin.command:
