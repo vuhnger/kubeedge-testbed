@@ -42,6 +42,19 @@ class ResourceSample:
 
 
 @dataclass(frozen=True)
+class InterfaceSample:
+    node: str
+    interface: str
+    observed_at: datetime
+    received_bytes: int
+    received_packets: int
+    received_drops: int
+    sent_bytes: int
+    sent_packets: int
+    sent_drops: int
+
+
+@dataclass(frozen=True)
 class RunObservations:
     run_id: str
     plan: str
@@ -51,3 +64,4 @@ class RunObservations:
     received: tuple[ReceivedPacket, ...] = ()
     windows: tuple[PartitionWindow, ...] = ()
     resources: tuple[ResourceSample, ...] = field(default=())
+    interfaces: tuple[InterfaceSample, ...] = field(default=())

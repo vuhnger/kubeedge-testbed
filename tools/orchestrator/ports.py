@@ -27,5 +27,9 @@ class TrafficDriver(Protocol):
     def collect_logs(self, destination_directory: str) -> list[str]: ...
 
 
+class NodeMetricsCollector(Protocol):
+    def collect(self, destination_directory: str) -> list[str]: ...
+
+
 class Sleeper(Protocol):
     def __call__(self, seconds: float) -> None: ...

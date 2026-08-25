@@ -48,11 +48,12 @@ class ExperimentPlan:
     traffic: TrafficProfile
     cycles: Sequence[PartitionCycle]
     repetitions: int
+    baseline_seconds: int = 0
 
     @property
     def total_seconds(self) -> int:
         cycle_seconds = sum(cycle.hold_seconds + cycle.recover_seconds for cycle in self.cycles)
-        return self.repetitions * cycle_seconds
+        return self.baseline_seconds + self.repetitions * cycle_seconds
 
 
 SUPPORTED_PROTOCOLS = ("UDP", "TCP")
@@ -72,12 +73,17 @@ def load_plan(path: Path) -> ExperimentPlan:
     if repetitions < 1:
         raise PlanError(f"{path}: 'repetitions' must be at least 1")
 
+    baseline_seconds = int(document.get("baseline_seconds", 0))
+    if baseline_seconds < 0:
+        raise PlanError(f"{path}: 'baseline_seconds' cannot be negative")
+
     return ExperimentPlan(
         name=_required_string(document, "name", path),
         environment=_required_string(document, "environment", path),
         traffic=traffic,
         cycles=cycles,
         repetitions=repetitions,
+        baseline_seconds=baseline_seconds,
     )
 
 

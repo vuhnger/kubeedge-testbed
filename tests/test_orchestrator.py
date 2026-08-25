@@ -6,7 +6,9 @@ from pathlib import Path
 import pytest
 import yaml
 from orchestrator import ExperimentRunner, PlanError, load_plan
+from orchestrator.drivers import RemoteShell
 from orchestrator.plan import Impairment
+from orchestrator.runner import MeasuredTestbed
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 EXPERIMENT_FILES = sorted((REPOSITORY_ROOT / "experiments").glob("*.yaml"))
@@ -63,9 +65,22 @@ class RecordingTrafficDriver:
     def packets_received(self) -> int:
         return self._packets_the_receiver_sees if self._started else 0
 
+
     def collect_logs(self, destination_directory: str) -> list[str]:
         self.calls.append("collect_logs")
         return [f"{destination_directory}/sender.log"]
+
+
+class RecordingNodeMetricsCollector:
+    def __init__(self, nothing_to_collect: bool = False) -> None:
+        self.calls: list[str] = []
+        self._nothing_to_collect = nothing_to_collect
+
+    def collect(self, destination_directory: str) -> list[str]:
+        self.calls.append("collect")
+        if self._nothing_to_collect:
+            raise RuntimeError("the collector wrote nothing on this node")
+        return [f"{destination_directory}/edge.metrics.ndjson"]
 
 
 class FrozenClock:
@@ -85,14 +100,19 @@ def write_plan(directory: Path, document: dict) -> Path:
     return path
 
 
-def build_runner(impairment_driver, traffic_driver, clock: FrozenClock) -> ExperimentRunner:
-    return ExperimentRunner(
+def build_runner(
+    impairment_driver,
+    traffic_driver,
+    clock: FrozenClock,
+    node_metrics_collector=None,
+) -> ExperimentRunner:
+    testbed = MeasuredTestbed(
         impairment_driver=impairment_driver,
         traffic_driver=traffic_driver,
+        node_metrics_collector=node_metrics_collector or RecordingNodeMetricsCollector(),
         data_interface_of=lambda node_name: "eth0",
-        sleep=clock.advance,
-        now=clock,
     )
+    return ExperimentRunner(testbed, sleep=clock.advance, now=clock)
 
 
 @pytest.mark.parametrize("path", EXPERIMENT_FILES, ids=lambda path: path.stem)
@@ -165,8 +185,7 @@ def test_a_full_partition_that_leaves_the_node_reachable_is_a_failure(monkeypatc
 
     monkeypatch.setattr(drivers, "run_command", lambda argv, timeout_seconds: "impaired\n")
     driver = drivers.SshNetemDriver(
-        ssh_user_by_node={"edge": "root"},
-        address_by_node={"edge": "10.0.0.2"},
+        shell=RemoteShell(ssh_user_by_node={"edge": "root"}, address_by_node={"edge": "10.0.0.2"}),
         settle_seconds=0,
     )
 
@@ -180,8 +199,7 @@ def test_the_deadline_reaches_the_node_before_the_link_degrades(monkeypatch) -> 
     issued: list[str] = []
     monkeypatch.setattr(drivers, "run_command", lambda argv, timeout_seconds: issued.append(argv[-1]) or "")
     driver = drivers.SshNetemDriver(
-        ssh_user_by_node={"edge": "root"},
-        address_by_node={"edge": "10.0.0.2"},
+        shell=RemoteShell(ssh_user_by_node={"edge": "root"}, address_by_node={"edge": "10.0.0.2"}),
         settle_seconds=0,
     )
 
@@ -204,8 +222,7 @@ def test_failing_to_impair_a_reachable_node_is_reported(monkeypatch) -> None:
 
     monkeypatch.setattr(drivers, "run_command", fails_once_impairing)
     driver = drivers.SshNetemDriver(
-        ssh_user_by_node={"edge": "root"},
-        address_by_node={"edge": "10.0.0.2"},
+        shell=RemoteShell(ssh_user_by_node={"edge": "root"}, address_by_node={"edge": "10.0.0.2"}),
         settle_seconds=0,
     )
 
@@ -223,8 +240,7 @@ def test_a_node_that_rejects_the_impairment_is_not_mistaken_for_a_partition(monk
 
     monkeypatch.setattr(drivers, "run_command", answers_with_a_missing_program)
     driver = drivers.SshNetemDriver(
-        ssh_user_by_node={"edge": "root"},
-        address_by_node={"edge": "10.0.0.2"},
+        shell=RemoteShell(ssh_user_by_node={"edge": "root"}, address_by_node={"edge": "10.0.0.2"}),
         settle_seconds=0,
     )
 
@@ -240,8 +256,7 @@ def test_a_partial_impairment_that_cannot_be_applied_is_reported(monkeypatch) ->
 
     monkeypatch.setattr(drivers, "run_command", always_fails)
     driver = drivers.SshNetemDriver(
-        ssh_user_by_node={"edge": "root"},
-        address_by_node={"edge": "10.0.0.2"},
+        shell=RemoteShell(ssh_user_by_node={"edge": "root"}, address_by_node={"edge": "10.0.0.2"}),
     )
 
     with pytest.raises(drivers.CommandFailed, match="no route to host"):
@@ -254,9 +269,11 @@ def test_the_impairment_schedules_its_own_restore_on_the_node(monkeypatch) -> No
     issued: list[str] = []
     monkeypatch.setattr(drivers, "run_command", lambda argv, timeout_seconds: issued.append(argv[-1]) or "")
     driver = drivers.SshNetemDriver(
-        ssh_user_by_node={"edge": "root"},
-        address_by_node={"edge": "10.0.0.2"},
-        jump_host="debian@10.0.0.1",
+        shell=RemoteShell(
+            ssh_user_by_node={"edge": "root"},
+            address_by_node={"edge": "10.0.0.2"},
+            jump_host="debian@10.0.0.1",
+        ),
         settle_seconds=0,
     )
 
@@ -344,10 +361,11 @@ def test_the_traffic_driver_reaches_the_edge_nodes_through_the_cloud_node(tmp_pa
     traffic = environment.traffic_driver("unit-run")
     netem = environment.netem_driver()
 
-    assert traffic.jump_host == environment.jump_host
-    assert netem.jump_host == environment.jump_host
+    assert traffic.shell.jump_host == environment.jump_host
+    assert netem.shell.jump_host == environment.jump_host
     assert traffic.sender_node == "unit-edge-1"
     assert traffic.receiver_node == "unit-edge-2"
+    assert environment.node_metrics_collector().nodes == ("unit-edge-1", "unit-edge-2")
 
 
 def test_an_environment_without_an_address_file_says_what_to_run(tmp_path: Path) -> None:
@@ -379,8 +397,7 @@ def test_reachability_is_never_answered_by_a_multiplexed_connection(monkeypatch)
     issued: list[list[str]] = []
     monkeypatch.setattr(drivers, "run_command", lambda argv, timeout_seconds: issued.append(argv) or "")
     driver = drivers.SshNetemDriver(
-        ssh_user_by_node={"edge": "root"},
-        address_by_node={"edge": "10.0.0.2"},
+        shell=RemoteShell(ssh_user_by_node={"edge": "root"}, address_by_node={"edge": "10.0.0.2"}),
     )
 
     driver.clear("edge", "eth0")
@@ -403,9 +420,11 @@ def test_the_reachability_probe_has_its_own_short_deadline(monkeypatch) -> None:
 
     monkeypatch.setattr(drivers, "run_command", record)
     driver = drivers.SshNetemDriver(
-        ssh_user_by_node={"edge": "root"},
-        address_by_node={"edge": "10.0.0.2"},
-        jump_host="debian@10.0.0.1",
+        shell=RemoteShell(
+            ssh_user_by_node={"edge": "root"},
+            address_by_node={"edge": "10.0.0.2"},
+            jump_host="debian@10.0.0.1",
+        ),
         settle_seconds=0,
     )
 
@@ -423,8 +442,7 @@ def test_a_cycle_refuses_to_start_on_a_node_that_is_still_impaired(monkeypatch) 
 
     monkeypatch.setattr(drivers, "run_command", lambda argv, timeout_seconds: "netem\n")
     driver = drivers.SshNetemDriver(
-        ssh_user_by_node={"edge": "root"},
-        address_by_node={"edge": "10.0.0.2"},
+        shell=RemoteShell(ssh_user_by_node={"edge": "root"}, address_by_node={"edge": "10.0.0.2"}),
         reachability_timeout_seconds=0,
         settle_seconds=0,
     )
@@ -438,8 +456,7 @@ def test_a_partition_too_short_to_confirm_is_refused(monkeypatch) -> None:
 
     monkeypatch.setattr(drivers, "run_command", lambda argv, timeout_seconds: "fq_codel")
     driver = drivers.SshNetemDriver(
-        ssh_user_by_node={"edge": "root"},
-        address_by_node={"edge": "10.0.0.2"},
+        shell=RemoteShell(ssh_user_by_node={"edge": "root"}, address_by_node={"edge": "10.0.0.2"}),
     )
 
     with pytest.raises(drivers.CommandFailed, match="leaves no room to confirm itself"):
@@ -450,8 +467,7 @@ def test_the_partition_is_confirmed_long_before_it_expires(monkeypatch) -> None:
     from orchestrator import drivers
 
     driver = drivers.SshNetemDriver(
-        ssh_user_by_node={"edge": "root"},
-        address_by_node={"edge": "10.0.0.2"},
+        shell=RemoteShell(ssh_user_by_node={"edge": "root"}, address_by_node={"edge": "10.0.0.2"}),
     )
     hold_seconds = 20
     spent_confirming = (
@@ -507,4 +523,133 @@ def test_a_run_whose_traffic_never_arrives_is_refused(tmp_path: Path) -> None:
 
     assert not [call for call in impairment_driver.calls if call[0] == "apply"], (
         "impairing a path that already carries nothing measures the path, not the impairment"
+    )
+
+
+def test_a_run_collects_the_node_cost_alongside_the_traffic_logs(tmp_path: Path) -> None:
+    impairment_driver = RecordingImpairmentDriver()
+    traffic_driver = RecordingTrafficDriver()
+    collector = RecordingNodeMetricsCollector()
+    clock = FrozenClock()
+    plan = load_plan(write_plan(tmp_path, MINIMAL_PLAN))
+
+    record = build_runner(impairment_driver, traffic_driver, clock, collector).run(plan, "/tmp/run")
+
+    assert collector.calls == ["collect"], (
+        "cost is one of the questions the thesis asks, so a run that never collects the node "
+        "samples answers it with silence rather than with a number"
+    )
+    assert record.collected_node_metrics == ["/tmp/run/edge.metrics.ndjson"]
+
+
+def test_a_node_with_an_empty_spool_refuses_to_pass_as_zero_cost(monkeypatch) -> None:
+    from orchestrator import drivers
+
+    monkeypatch.setattr(drivers, "run_command", lambda argv, timeout_seconds: "")
+    collector = drivers.SpooledNodeMetricsCollector(
+        shell=RemoteShell(ssh_user_by_node={"edge": "root"}, address_by_node={"edge": "10.0.0.2"}),
+        nodes=("edge",),
+    )
+
+    with pytest.raises(drivers.CommandFailed, match="would report no cost at all"):
+        collector.collect("/tmp/run")
+
+
+def test_node_samples_from_outside_the_run_are_left_out(tmp_path: Path) -> None:
+    import json
+
+    from orchestrator.store import store_run
+
+    def sample(observed_at: str) -> str:
+        return json.dumps(
+            {
+                "nodeName": "edge",
+                "environment": "unit",
+                "observedAt": observed_at,
+                "cpuBusyJiffies": 1,
+                "cpuTotalJiffies": 2,
+                "memoryTotalBytes": 3,
+                "memoryAvailableBytes": 4,
+                "interfaces": [],
+            }
+        )
+
+    (tmp_path / "run.json").write_text(
+        json.dumps(
+            {
+                "run_id": "unit-run",
+                "plan": "unit",
+                "environment": "unit",
+                "started_at": "2026-08-25T10:00:00+00:00",
+                "finished_at": "2026-08-25T10:01:00+00:00",
+                "cycles": [],
+            }
+        )
+    )
+    (tmp_path / "edge.metrics.ndjson").write_text(
+        "\n".join(
+            [
+                sample("2026-08-25T09:00:00Z"),
+                sample("2026-08-25T10:00:30Z"),
+                sample("2026-08-25T11:00:00Z"),
+            ]
+        )
+    )
+
+    cursor = RecordingCursor()
+    store_run(cursor, tmp_path)
+
+    stored = [statement for statement in cursor.statements if "INSERT INTO node_sample" in statement]
+    assert len(stored) == 1, (
+        "the spool is append-only across the node's whole life, so ingesting all of it would "
+        "average a 60s run over hours of idle time"
+    )
+
+
+class RecordingCursor:
+    def __init__(self) -> None:
+        self.statements: list[str] = []
+
+    def execute(self, statement: str, parameters=()) -> None:
+        self.statements.append(statement)
+
+    def executemany(self, statement: str, parameters=()) -> None:
+        for _ in parameters:
+            self.statements.append(statement)
+
+
+def test_a_baseline_is_measured_before_the_first_impairment(tmp_path: Path) -> None:
+    impairment_driver = RecordingImpairmentDriver()
+    traffic_driver = RecordingTrafficDriver()
+    clock = FrozenClock()
+    plan = load_plan(write_plan(tmp_path, {**MINIMAL_PLAN, "baseline_seconds": 45}))
+
+    record = build_runner(impairment_driver, traffic_driver, clock).run(plan, str(tmp_path))
+
+    first_impairment = min(cycle.impaired_at for cycle in record.cycles)
+    assert (first_impairment - record.started_at).total_seconds() >= plan.baseline_seconds, (
+        "the phase before the first partition is the only undisturbed comparison the run has, "
+        "so it needs enough packets to be a baseline rather than a handful"
+    )
+
+
+def test_the_receiver_log_starts_empty_so_an_older_run_cannot_be_counted(monkeypatch) -> None:
+    from orchestrator import drivers
+
+    issued: list[str] = []
+    monkeypatch.setattr(drivers, "run_command", lambda argv, timeout_seconds: issued.append(argv[-1]) or "")
+    driver = drivers.SpooledMgenDriver(
+        shell=RemoteShell(
+            ssh_user_by_node={"sender": "root", "receiver": "root"},
+            address_by_node={"sender": "10.0.0.2", "receiver": "10.0.0.3"},
+        ),
+        sender_node="sender",
+        receiver_node="receiver",
+    )
+
+    driver.start("constant-udp.mgn", 60)
+
+    assert any(command.startswith(": >") for command in issued), (
+        "mgen appends to the receiver log, and sequence numbers restart every run, so an "
+        "untruncated log lets a previous run's packet count as this run's delivery"
     )

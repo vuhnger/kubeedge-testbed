@@ -12,6 +12,9 @@ orchestrator = [
     "psycopg[binary]==3.2.3",
     "kubernetes==31.0.0",
 ]
+figures = [
+    "matplotlib==3.10.7",
+]
 
 [project.scripts]
 testbed = "testbed.__main__:main"
@@ -60,6 +63,7 @@ ignore = [
 "tests/*" = ["ARG", "PLC0415", "PLR2004", "SLF"]
 "tools/orchestrator/__main__.py" = ["ARG001", "PLC0415"]
 "tools/orchestrator/database.py" = ["PLC0415"]
+"tools/analysis/figures.py" = ["PLC0415"]
 "tools/orchestrator/runner.py" = ["BLE001"]
 
 [dependency-groups]

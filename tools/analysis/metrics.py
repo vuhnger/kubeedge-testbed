@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from itertools import pairwise
 
 from .observations import (
+    InterfaceSample,
     PartitionWindow,
     ReceivedPacket,
     ResourceSample,
@@ -71,6 +72,16 @@ class NodeCost:
 
 
 @dataclass(frozen=True)
+class InterfaceCost:
+    node: str
+    interface: str
+    intervals: int
+    sent_bytes_per_second: Distribution | None
+    received_bytes_per_second: Distribution | None
+    dropped_packets: int
+
+
+@dataclass(frozen=True)
 class RunAnalysis:
     run_id: str
     plan: str
@@ -82,6 +93,7 @@ class RunAnalysis:
     median_observed_outage_seconds: float | None
     median_recovery_seconds: float | None
     node_costs: tuple[NodeCost, ...]
+    interface_costs: tuple[InterfaceCost, ...] = ()
 
 
 def analyse(observations: RunObservations) -> RunAnalysis:
@@ -106,6 +118,7 @@ def analyse(observations: RunObservations) -> RunAnalysis:
             [window.recovery_seconds for window in windows if window.recovery_seconds is not None]
         ),
         node_costs=tuple(node_costs_in(observations.resources)),
+        interface_costs=tuple(interface_costs_in(observations.interfaces)),
     )
 
 
@@ -288,3 +301,46 @@ def _cpu_busy_fractions(ordered: Sequence[ResourceSample]) -> list[float]:
         if total > 0 and busy >= 0:
             fractions.append(busy / total)
     return fractions
+
+
+def interface_costs_in(samples: Sequence[InterfaceSample]) -> list[InterfaceCost]:
+    costs: list[InterfaceCost] = []
+    for node, interface in sorted({(sample.node, sample.interface) for sample in samples}):
+        ordered = sorted(
+            (sample for sample in samples if sample.node == node and sample.interface == interface),
+            key=lambda sample: sample.observed_at,
+        )
+        costs.append(
+            InterfaceCost(
+                node=node,
+                interface=interface,
+                intervals=max(0, len(ordered) - 1),
+                sent_bytes_per_second=describe(_rates_of(ordered, lambda sample: sample.sent_bytes)),
+                received_bytes_per_second=describe(_rates_of(ordered, lambda sample: sample.received_bytes)),
+                dropped_packets=_counter_growth(
+                    ordered, lambda sample: sample.sent_drops + sample.received_drops
+                ),
+            )
+        )
+    return costs
+
+
+def _rates_of(
+    ordered: Sequence[InterfaceSample], counter_of: Callable[[InterfaceSample], int]
+) -> list[float]:
+    rates: list[float] = []
+    for earlier, later in pairwise(ordered):
+        seconds = (later.observed_at - earlier.observed_at).total_seconds()
+        grew = counter_of(later) - counter_of(earlier)
+        if seconds > 0 and grew >= 0:
+            rates.append(grew / seconds)
+    return rates
+
+
+def _counter_growth(ordered: Sequence[InterfaceSample], counter_of: Callable[[InterfaceSample], int]) -> int:
+    grown = 0
+    for earlier, later in pairwise(ordered):
+        grew = counter_of(later) - counter_of(earlier)
+        if grew > 0:
+            grown += grew
+    return grown

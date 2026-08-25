@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
@@ -14,6 +15,17 @@ PARTS_IN_A_COLLECTED_LOG_NAME = 3
 
 class StoreError(RuntimeError):
     pass
+
+
+@dataclass(frozen=True)
+class RunWindow:
+    started_at: datetime
+    finished_at: datetime | None
+
+    def contains(self, observed_at: datetime) -> bool:
+        if observed_at < self.started_at:
+            return False
+        return self.finished_at is None or observed_at <= self.finished_at
 
 
 class Cursor(Protocol):
@@ -62,8 +74,16 @@ def store_run(cursor: Cursor, results_directory: Path) -> str:
     )
 
     _store_flow_samples(cursor, run_id, results_directory, started_at)
-    _store_node_samples(cursor, run_id, results_directory)
+    _store_node_samples(cursor, run_id, results_directory, _window_of(record))
     return run_id
+
+
+def _window_of(record: dict[str, Any]) -> RunWindow:
+    finished_at = record.get("finished_at")
+    return RunWindow(
+        started_at=_parse(record["started_at"]),
+        finished_at=_parse(finished_at) if finished_at else None,
+    )
 
 
 def _store_flow_samples(cursor: Cursor, run_id: str, results_directory: Path, started_at: datetime) -> None:
@@ -78,9 +98,11 @@ def _store_flow_samples(cursor: Cursor, run_id: str, results_directory: Path, st
         )
 
 
-def _store_node_samples(cursor: Cursor, run_id: str, results_directory: Path) -> None:
+def _store_node_samples(cursor: Cursor, run_id: str, results_directory: Path, window: RunWindow) -> None:
     for path in sorted(results_directory.glob("*.ndjson")):
         for sample in read_node_samples(path):
+            if not window.contains(sample.observed_at):
+                continue
             cursor.execute(
                 "INSERT INTO node_sample (run_id, node, observed_at, cpu_busy_jiffies, "
                 "cpu_total_jiffies, memory_total_bytes, memory_available_bytes) "

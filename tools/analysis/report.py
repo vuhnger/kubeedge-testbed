@@ -1,15 +1,15 @@
 from __future__ import annotations
 
+from .formatting import UNDEFINED, distribution_summary, median_of, seconds
 from .metrics import (
     LARGEST_CREDIBLE_ONE_WAY_DELAY_SECONDS,
     Delivery,
+    InterfaceCost,
     NodeCost,
     RunAnalysis,
     WindowOutcome,
 )
 from .statistics import SMALLEST_SAMPLE_WORTH_SUMMARISING, Distribution
-
-UNDEFINED = "n/a"
 
 
 def as_markdown(analysis: RunAnalysis) -> str:
@@ -20,6 +20,7 @@ def as_markdown(analysis: RunAnalysis) -> str:
         _outage_section(analysis),
         _delay_section(analysis),
         _cost_section(analysis),
+        _control_traffic_section(analysis),
         _shape_section(analysis),
         _caveats(),
     ]
@@ -68,8 +69,8 @@ def _outage_section(analysis: RunAnalysis) -> str:
     rows += [_outage_row(window) for window in analysis.windows]
     rows += [
         "",
-        f"Median observed outage: {_seconds(analysis.median_observed_outage_seconds)}.",
-        f"Median recovery after the impairment expired: {_seconds(analysis.median_recovery_seconds)}.",
+        f"Median observed outage: {seconds(analysis.median_observed_outage_seconds)}.",
+        f"Median recovery after the impairment expired: {seconds(analysis.median_recovery_seconds)}.",
     ]
     return "\n".join(rows)
 
@@ -77,7 +78,7 @@ def _outage_section(analysis: RunAnalysis) -> str:
 def _outage_row(window: WindowOutcome) -> str:
     return (
         f"| {window.repetition} | {window.target_node} | {window.injected_seconds:.1f} | "
-        f"{_seconds(window.observed_outage_seconds)} | {_seconds(window.recovery_seconds)} |"
+        f"{seconds(window.observed_outage_seconds)} | {seconds(window.recovery_seconds)} |"
     )
 
 
@@ -88,7 +89,7 @@ def _delay_section(analysis: RunAnalysis) -> str:
         "",
         f"Matched packets: {variation.matched_packets}.",
         f"Smallest observed send-to-receive difference: "
-        f"{_seconds(variation.clock_offset_estimate_seconds)}. It carries the clock offset "
+        f"{seconds(variation.clock_offset_estimate_seconds)}. It carries the clock offset "
         "between the two nodes and is not a one-way delay.",
     ]
 
@@ -110,7 +111,15 @@ def _delay_section(analysis: RunAnalysis) -> str:
 
 def _cost_section(analysis: RunAnalysis) -> str:
     if not analysis.node_costs:
-        return ""
+        return "\n".join(
+            [
+                "## Cost on the nodes",
+                "",
+                "No node samples were ingested for this run, so CPU and memory are unmeasured "
+                "rather than low. Collect the metrics spool from every edge node and ingest it "
+                "again before reading any cost claim into this run.",
+            ]
+        )
     rows = ["## Cost on the nodes", ""]
     for cost in analysis.node_costs:
         rows += [f"### {cost.node}", f"Intervals: {cost.intervals}.", _cpu_line(cost), _memory_line(cost)]
@@ -123,6 +132,41 @@ def _cpu_line(cost: NodeCost) -> str:
 
 def _memory_line(cost: NodeCost) -> str:
     return _distribution_line("Memory used in bytes", cost.memory_used_bytes)
+
+
+def _control_traffic_section(analysis: RunAnalysis) -> str:
+    if not analysis.interface_costs:
+        return "\n".join(
+            [
+                "## Traffic on the node interfaces",
+                "",
+                "No interface samples were ingested for this run, so control traffic is "
+                "unmeasured rather than absent.",
+            ]
+        )
+
+    rows = [
+        "## Traffic on the node interfaces",
+        "",
+        "| node | interface | intervals | sent B/s median | received B/s median | dropped packets |",
+        "| --- | --- | ---: | ---: | ---: | ---: |",
+    ]
+    rows += [_interface_row(cost) for cost in analysis.interface_costs]
+    rows += [
+        "",
+        "These are whole-interface counters. Separating control traffic from experiment traffic "
+        "needs the comparison between an idle run and a loaded one, and between a run with "
+        "EdgeMesh and one without, not a finer counter.",
+    ]
+    return "\n".join(rows)
+
+
+def _interface_row(cost: InterfaceCost) -> str:
+    return (
+        f"| {cost.node} | {cost.interface} | {cost.intervals} | "
+        f"{median_of(cost.sent_bytes_per_second)} | {median_of(cost.received_bytes_per_second)} | "
+        f"{cost.dropped_packets} |"
+    )
 
 
 def _shape_section(analysis: RunAnalysis) -> str:
@@ -160,14 +204,4 @@ def _caveats() -> str:
 
 
 def _distribution_line(label: str, distribution: Distribution | None) -> str:
-    if distribution is None:
-        return f"{label}: {UNDEFINED} (too few samples)."
-    return (
-        f"{label}: n={distribution.count}, min {distribution.minimum:.6g}, "
-        f"median {distribution.median:.6g}, p95 {distribution.ninety_fifth_percentile:.6g}, "
-        f"p99 {distribution.ninety_ninth_percentile:.6g}, max {distribution.maximum:.6g}."
-    )
-
-
-def _seconds(value: float | None) -> str:
-    return UNDEFINED if value is None else f"{value:.3f}"
+    return f"{label}: {distribution_summary(distribution)}."

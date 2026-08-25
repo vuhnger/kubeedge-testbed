@@ -1,0 +1,18 @@
+name: staging-repeated-partition
+environment: staging
+repetitions: 3
+baseline_seconds: 45
+
+traffic:
+  script: constant-udp.mgn
+  protocol: UDP
+  duration_seconds: 300
+
+cycles:
+  - target_node: staging-edge-2
+    hold_seconds: 20
+    recover_seconds: 40
+    impairment:
+      delay_ms: 0
+      jitter_ms: 0
+      loss_percent: 100

@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Protocol
 
 from .observations import (
+    InterfaceSample,
     PartitionWindow,
     ReceivedPacket,
     ResourceSample,
@@ -58,6 +59,15 @@ ORDER BY node, observed_at
 """
 
 
+INTERFACES = """
+SELECT node, interface, observed_at, received_bytes, received_packets, received_drops,
+       sent_bytes, sent_packets, sent_drops
+FROM interface_sample
+WHERE run_id = %s
+ORDER BY node, interface, observed_at
+"""
+
+
 def read_run(cursor: Cursor, run_id: str) -> RunObservations:
     cursor.execute(RUN, (run_id,))
     described = cursor.fetchall()
@@ -108,6 +118,32 @@ def read_run(cursor: Cursor, run_id: str) -> RunObservations:
         ) in cursor.fetchall()
     )
 
+    cursor.execute(INTERFACES, (run_id,))
+    interfaces = tuple(
+        InterfaceSample(
+            node=node,
+            interface=interface,
+            observed_at=observed_at,
+            received_bytes=received_bytes,
+            received_packets=received_packets,
+            received_drops=received_drops,
+            sent_bytes=sent_bytes,
+            sent_packets=sent_packets,
+            sent_drops=sent_drops,
+        )
+        for (
+            node,
+            interface,
+            observed_at,
+            received_bytes,
+            received_packets,
+            received_drops,
+            sent_bytes,
+            sent_packets,
+            sent_drops,
+        ) in cursor.fetchall()
+    )
+
     return RunObservations(
         run_id=run_id,
         plan=plan,
@@ -117,4 +153,5 @@ def read_run(cursor: Cursor, run_id: str) -> RunObservations:
         received=received,
         windows=windows,
         resources=resources,
+        interfaces=interfaces,
     )

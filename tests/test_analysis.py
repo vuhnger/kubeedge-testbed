@@ -274,3 +274,92 @@ def test_a_stepped_clock_makes_the_run_report_no_delay_at_all() -> None:
     assert variation.excess_delay_seconds is None, (
         "percentiles over two clock regimes describe the step, not the network"
     )
+
+
+def test_interface_counters_become_rates_and_a_backwards_counter_is_dropped() -> None:
+    from analysis.metrics import interface_costs_in
+    from analysis.observations import InterfaceSample
+
+    def sample(second: float, sent_bytes: int) -> InterfaceSample:
+        return InterfaceSample(
+            node="edge",
+            interface="eth0",
+            observed_at=at(second),
+            received_bytes=0,
+            received_packets=0,
+            received_drops=0,
+            sent_bytes=sent_bytes,
+            sent_packets=0,
+            sent_drops=0,
+        )
+
+    costs = interface_costs_in(
+        [sample(0, 0), sample(1, 100), sample(2, 300), sample(3, 10), sample(4, 110)]
+    )
+
+    assert len(costs) == 1
+    rates = costs[0].sent_bytes_per_second
+    assert rates is None, "four intervals, one of them a counter reset, is too few to summarise"
+    assert costs[0].intervals == 4
+
+
+def test_a_run_without_node_samples_says_so_instead_of_omitting_the_cost() -> None:
+    observations = RunObservations(
+        run_id="unit",
+        plan="unit",
+        environment="unit",
+        started_at=START,
+        sent=sent_every_tenth_of_a_second(10),
+    )
+
+    report = as_markdown(analyse(observations))
+
+    assert "unmeasured rather than low" in report, (
+        "a missing cost section reads as a cost of nothing, which is the opposite of what "
+        "no samples means"
+    )
+    assert "unmeasured rather than absent" in report
+
+
+def test_every_figure_is_written_as_its_own_file(tmp_path) -> None:
+    pytest.importorskip("matplotlib")
+    from analysis.figures import write_figures
+
+    sent = sent_every_tenth_of_a_second(200)
+    observations = RunObservations(
+        run_id="unit-run",
+        plan="unit",
+        environment="unit",
+        started_at=START,
+        sent=sent,
+        received=delivered(sent[:50] + sent[150:]),
+        windows=(
+            PartitionWindow(
+                repetition=1,
+                target_node="edge",
+                impaired_at=at(5),
+                recovered_at=at(15),
+            ),
+        ),
+        resources=tuple(
+            ResourceSample(
+                node="edge",
+                observed_at=at(index * 5),
+                cpu_busy_jiffies=index * 20,
+                cpu_total_jiffies=index * 500,
+                memory_total_bytes=2_000_000_000,
+                memory_available_bytes=1_400_000_000,
+            )
+            for index in range(1, 9)
+        ),
+    )
+
+    written = write_figures(analyse(observations), tmp_path / "figures")
+
+    assert [path.name for path in written] == [
+        "unit-run-timeline-repetition-1.png",
+        "unit-run-delivery-per-phase.png",
+        "unit-run-cpu-per-node.png",
+        "unit-run-memory-per-node.png",
+    ]
+    assert all(path.stat().st_size > 0 for path in written)

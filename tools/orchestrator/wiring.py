@@ -7,7 +7,7 @@ from typing import Any
 
 import yaml
 
-from .drivers import SpooledMgenDriver, SshNetemDriver
+from .drivers import RemoteShell, SpooledMgenDriver, SpooledNodeMetricsCollector, SshNetemDriver
 
 CLOUD_ROLE = "cloud"
 EDGE_ROLE = "edge"
@@ -26,6 +26,7 @@ class Environment:
     data_interface_by_node: dict[str, str]
     node_by_traffic_role: dict[str, str]
     cloud_node: str
+    edge_nodes: tuple[str, ...] = ()
 
     @property
     def jump_host(self) -> str:
@@ -47,21 +48,28 @@ class Environment:
                 f"the {self.name} topology declares no node with '{TRAFFIC_ROLE_LABEL}: {traffic_role}'"
             ) from None
 
-    def netem_driver(self) -> SshNetemDriver:
-        return SshNetemDriver(
+    def remote_shell(self) -> RemoteShell:
+        return RemoteShell(
             ssh_user_by_node=self.ssh_user_by_node,
             address_by_node=self.address_by_node,
             jump_host=self.jump_host,
         )
 
+    def netem_driver(self) -> SshNetemDriver:
+        return SshNetemDriver(shell=self.remote_shell())
+
     def traffic_driver(self, run_id: str) -> SpooledMgenDriver:
         return SpooledMgenDriver(
-            ssh_user_by_node=self.ssh_user_by_node,
-            address_by_node=self.address_by_node,
+            shell=self.remote_shell(),
             sender_node=self.node_with_traffic_role("sender"),
             receiver_node=self.node_with_traffic_role("receiver"),
-            jump_host=self.jump_host,
             run_id=run_id,
+        )
+
+    def node_metrics_collector(self) -> SpooledNodeMetricsCollector:
+        return SpooledNodeMetricsCollector(
+            shell=self.remote_shell(),
+            nodes=self.edge_nodes,
         )
 
 
@@ -92,6 +100,9 @@ def load_environment(repository_root: Path, name: str) -> Environment:
             if TRAFFIC_ROLE_LABEL in (values.get("testbed_labels") or {})
         },
         cloud_node=cloud_nodes[0],
+        edge_nodes=tuple(
+            sorted(node for node, values in hosts.items() if values.get("testbed_role") == EDGE_ROLE)
+        ),
     )
 
 

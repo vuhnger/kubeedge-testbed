@@ -10,7 +10,7 @@ from pathlib import Path
 
 from .drivers import CommandFailed
 from .plan import PlanError, load_plan
-from .runner import ExperimentRunner, utc_now
+from .runner import ExperimentRunner, MeasuredTestbed, utc_now
 from .wiring import WiringError, load_environment, record_as_json
 
 
@@ -49,6 +49,11 @@ def _run_id_arguments(command: argparse.ArgumentParser) -> None:
     command.add_argument("--output", type=Path, default=None)
 
 
+def _figure_arguments(command: argparse.ArgumentParser) -> None:
+    command.add_argument("run_id")
+    command.add_argument("--into", type=Path, required=True)
+
+
 def _no_arguments(command: argparse.ArgumentParser) -> None:
     return None
 
@@ -66,13 +71,13 @@ def _run(arguments: argparse.Namespace) -> int:
 
     try:
         environment = load_environment(repository_root, environment_name)
-        record = ExperimentRunner(
+        testbed = MeasuredTestbed(
             impairment_driver=environment.netem_driver(),
             traffic_driver=environment.traffic_driver(run_id),
+            node_metrics_collector=environment.node_metrics_collector(),
             data_interface_of=environment.data_interface_of,
-            sleep=time.sleep,
-            now=utc_now,
-        ).run(plan, str(log_directory))
+        )
+        record = ExperimentRunner(testbed, sleep=time.sleep, now=utc_now).run(plan, str(log_directory))
     except (WiringError, CommandFailed) as error:
         return _report(error)
 
@@ -143,6 +148,24 @@ def _analyse(arguments: argparse.Namespace) -> int:
     return 0
 
 
+def _figures(arguments: argparse.Namespace) -> int:
+    from analysis import analyse, read_run
+    from analysis.figures import write_figures
+    from analysis.queries import UnknownRun
+
+    from .database import Connection, DatabaseError, cursor_for
+
+    try:
+        with cursor_for(Connection.from_environment()) as cursor:
+            analysis = analyse(read_run(cursor, arguments.run_id))
+    except (DatabaseError, UnknownRun) as error:
+        return _report(error)
+
+    for written in write_figures(analysis, arguments.into.expanduser()):
+        sys.stdout.write(f"wrote {written}\n")
+    return 0
+
+
 def _report(error: Exception) -> int:
     sys.stderr.write(f"{error}\n")
     return 1
@@ -157,6 +180,7 @@ COMMANDS: tuple[tuple[str, Handler, Describe], ...] = (
     ("schema", _apply_schema, _no_arguments),
     ("ingest", _ingest, _results_arguments),
     ("analyse", _analyse, _run_id_arguments),
+    ("figures", _figures, _figure_arguments),
 )
 
 
