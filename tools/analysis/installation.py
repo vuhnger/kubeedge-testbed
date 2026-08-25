@@ -4,8 +4,15 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from testbed.installation import IMAGE_STORE_LABEL, ContainerImage, InventoryError, NodeInventory
+from testbed.installation import (
+    IMAGE_STORE_LABEL,
+    ContainerImage,
+    InventoryError,
+    NodeInventory,
+    as_json,
+)
 
+from .destination import emptied_for_figures
 from .style import (
     SERIES_COLOURS,
     blank_axes,
@@ -69,13 +76,21 @@ def _repository_of(image: ContainerImage) -> str:
     return reference or image.reference
 
 
-def write_installation_figures(
+def write_installation_report(
     inventories: Sequence[NodeInventory], destination_directory: Path
 ) -> list[Path]:
     if not inventories:
-        return []
-    destination_directory.mkdir(parents=True, exist_ok=True)
+        raise InventoryError("no node inventory was collected, so there is nothing to report")
+
+    emptied_for_figures(destination_directory)
+    described = destination_directory / "inventory.json"
+    reported = destination_directory / "installation.md"
+    described.write_text(as_json(inventories))
+    reported.write_text(as_markdown(inventories))
+
     return [
+        described,
+        reported,
         save(storage_per_component(inventories), destination_directory / "storage-per-component.png"),
         save(image_store_contents(inventories), destination_directory / "image-store-contents.png"),
     ]

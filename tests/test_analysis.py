@@ -669,3 +669,17 @@ def test_an_axis_counting_packets_is_not_labelled_with_a_column_of_zeroes() -> N
         f"an all-zero count axis was labelled {labels}, which reads as several different values"
     )
     assert not [label for label in labels if label.startswith("-0")]
+
+
+def test_regenerating_a_run_leaves_no_figure_from_the_run_before(tmp_path) -> None:
+    pytest.importorskip("matplotlib")
+    from analysis.figures import write_figures
+
+    stale = tmp_path / "figures" / "an-earlier-run-delivery-per-phase.png"
+    stale.parent.mkdir(parents=True)
+    stale.write_bytes(b"an earlier run")
+
+    written = write_figures(analyse(observations_of_one_partition()), tmp_path / "figures")
+
+    assert not stale.exists()
+    assert sorted(path.name for path in stale.parent.iterdir()) == sorted(path.name for path in written)
