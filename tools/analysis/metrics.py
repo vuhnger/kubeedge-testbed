@@ -78,6 +78,31 @@ class WindowOutcome:
 
 
 @dataclass(frozen=True)
+class Series:
+    seconds: tuple[float, ...]
+    values: tuple[float, ...]
+
+    @property
+    def is_empty(self) -> bool:
+        return not self.values
+
+
+@dataclass(frozen=True)
+class ResourceTimeline:
+    node: str
+    cpu_busy_fraction: Series
+    memory_used_bytes: Series
+
+
+@dataclass(frozen=True)
+class ImpairmentSpan:
+    repetition: int
+    target_node: str
+    opens_at_seconds: float
+    closes_at_seconds: float
+
+
+@dataclass(frozen=True)
 class NodeCost:
     node: str
     intervals: int
@@ -109,6 +134,8 @@ class RunAnalysis:
     median_recovery_seconds: float | None
     node_costs: tuple[NodeCost, ...]
     interface_costs: tuple[InterfaceCost, ...] = ()
+    resource_timelines: tuple[ResourceTimeline, ...] = ()
+    impairment_spans: tuple[ImpairmentSpan, ...] = ()
 
 
 def analyse(observations: RunObservations) -> RunAnalysis:
@@ -140,7 +167,61 @@ def analyse(observations: RunObservations) -> RunAnalysis:
         ),
         node_costs=tuple(node_costs_in(observations.resources)),
         interface_costs=tuple(interface_costs_in(observations.interfaces)),
+        resource_timelines=tuple(resource_timelines_in(observations.resources, observations.started_at)),
+        impairment_spans=tuple(_impairment_spans_in(ordered_windows, observations.started_at)),
     )
+
+
+def resource_timelines_in(
+    resources: Sequence[ResourceSample], started_at: datetime
+) -> list[ResourceTimeline]:
+    timelines: list[ResourceTimeline] = []
+    for node in sorted({sample.node for sample in resources}):
+        ordered = sorted(
+            (sample for sample in resources if sample.node == node),
+            key=lambda sample: sample.observed_at,
+        )
+        timelines.append(
+            ResourceTimeline(
+                node=node,
+                cpu_busy_fraction=_cpu_series(ordered, started_at),
+                memory_used_bytes=Series(
+                    seconds=tuple(_seconds_since(sample.observed_at, started_at) for sample in ordered),
+                    values=tuple(
+                        float(sample.memory_total_bytes - sample.memory_available_bytes) for sample in ordered
+                    ),
+                ),
+            )
+        )
+    return timelines
+
+
+def _cpu_series(ordered: Sequence[ResourceSample], started_at: datetime) -> Series:
+    seconds: list[float] = []
+    fractions: list[float] = []
+    for earlier, later in pairwise(ordered):
+        total = later.cpu_total_jiffies - earlier.cpu_total_jiffies
+        busy = later.cpu_busy_jiffies - earlier.cpu_busy_jiffies
+        if total > 0 and busy >= 0:
+            seconds.append(_seconds_since(later.observed_at, started_at))
+            fractions.append(busy / total)
+    return Series(seconds=tuple(seconds), values=tuple(fractions))
+
+
+def _impairment_spans_in(windows: Sequence[PartitionWindow], started_at: datetime) -> list[ImpairmentSpan]:
+    return [
+        ImpairmentSpan(
+            repetition=window.repetition,
+            target_node=window.target_node,
+            opens_at_seconds=_seconds_since(window.impaired_at, started_at),
+            closes_at_seconds=_seconds_since(window.recovered_at, started_at),
+        )
+        for window in windows
+    ]
+
+
+def _seconds_since(moment: datetime, started_at: datetime) -> float:
+    return (moment - started_at).total_seconds()
 
 
 def _delivery_time_by_packet(received: Iterable[ReceivedPacket]) -> dict[tuple[int, int], datetime]:

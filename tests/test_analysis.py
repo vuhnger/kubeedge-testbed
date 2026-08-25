@@ -358,6 +358,8 @@ def test_every_figure_is_written_as_its_own_file(tmp_path) -> None:
         "unit-run-delivery-per-phase.png",
         "unit-run-cpu-per-node.png",
         "unit-run-memory-per-node.png",
+        "unit-run-cpu-over-time.png",
+        "unit-run-memory-over-time.png",
         "README.md",
     ]
     assert all(path.stat().st_size > 0 for path in written)

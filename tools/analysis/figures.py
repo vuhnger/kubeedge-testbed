@@ -1,12 +1,20 @@
 from __future__ import annotations
 
 import textwrap
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from .formatting import BYTES_IN_A_MEBIBYTE
-from .metrics import InterfaceCost, NodeCost, RunAnalysis, WindowOutcome
+from .metrics import (
+    ImpairmentSpan,
+    InterfaceCost,
+    NodeCost,
+    ResourceTimeline,
+    RunAnalysis,
+    Series,
+    WindowOutcome,
+)
 from .statistics import Distribution
 
 FIGURE_WIDTH_INCHES = 8.0
@@ -24,6 +32,16 @@ PRIMARY = "#1b6b5f"
 SECONDARY = "#3f6f9f"
 PARTITION = "#d4703f"
 CAPTION_CHARACTERS_PER_LINE = 108
+
+
+@dataclass(frozen=True)
+class ResourceView:
+    series_of: Callable[[ResourceTimeline], Series]
+    scale: float
+    axis_label: str
+    title: str
+    caption: str
+    starts_at_zero: bool
 
 
 @dataclass(frozen=True)
@@ -61,6 +79,20 @@ def write_figures(analysis: RunAnalysis, destination_directory: Path) -> list[Pa
             _save(
                 memory_per_node(analysis.node_costs),
                 destination_directory / f"{analysis.run_id}-memory-per-node.png",
+            )
+        )
+
+    if any(not timeline.cpu_busy_fraction.is_empty for timeline in analysis.resource_timelines):
+        written.append(
+            _save(
+                cpu_over_time(analysis),
+                destination_directory / f"{analysis.run_id}-cpu-over-time.png",
+            )
+        )
+        written.append(
+            _save(
+                memory_over_time(analysis),
+                destination_directory / f"{analysis.run_id}-memory-over-time.png",
             )
         )
 
@@ -207,6 +239,98 @@ def _span_after(window: WindowOutcome, position: int, total: int) -> str:
     if position + 1 == total:
         return "tail"
     return f"between\n{window.repetition}-{window.repetition + 1}"
+
+
+def cpu_over_time(analysis: RunAnalysis):
+    return _resource_over_time(
+        analysis,
+        ResourceView(
+            series_of=lambda timeline: timeline.cpu_busy_fraction,
+            scale=100.0,
+            axis_label="CPU busy\n(per cent of the node's total CPU time)",
+            title="CPU on the edge nodes through the run",
+            starts_at_zero=True,
+            caption=(
+                "Busy time from each node's own /proc/stat, differenced between consecutive samples "
+                "five seconds apart. This is the whole node: edgecore, the EdgeMesh agent, the CNI "
+                "and the traffic generator together."
+            ),
+        ),
+    )
+
+
+def memory_over_time(analysis: RunAnalysis):
+    return _resource_over_time(
+        analysis,
+        ResourceView(
+            series_of=lambda timeline: timeline.memory_used_bytes,
+            scale=1.0 / BYTES_IN_A_MEBIBYTE,
+            axis_label="memory in use\n(MiB, total minus available)",
+            title="Memory on the edge nodes through the run",
+            starts_at_zero=False,
+            caption=(
+                "Total minus available from each node's own /proc/meminfo, sampled every five "
+                "seconds. The axis is zoomed to the observed range, so a flat line here is a "
+                f"few MiB of drift, not a few hundred.{_installed_memory_clause(analysis)}"
+            ),
+        ),
+    )
+
+
+def _resource_over_time(analysis: RunAnalysis, view: ResourceView):
+    figure, axes = _blank_axes()
+    colours = (PRIMARY, SECONDARY, INK)
+    entries: list[tuple[str, float, str]] = []
+
+    for position, timeline in enumerate(analysis.resource_timelines):
+        series = view.series_of(timeline)
+        if series.is_empty:
+            continue
+        colour = colours[position % len(colours)]
+        _plot_series(axes, series, view.scale, colour)
+        entries.append((colour, 1.0, timeline.node))
+
+    _shade_impairments(axes, analysis.impairment_spans)
+    if analysis.impairment_spans:
+        entries.append((PARTITION, 0.12, "link down: netem loss 100%"))
+
+    axes.set_xlabel("time since the run started (seconds)")
+    axes.set_ylabel(view.axis_label)
+    axes.set_title(view.title)
+    if view.starts_at_zero:
+        axes.set_ylim(bottom=0)
+    _legend(axes, entries)
+    _caption(figure, view.caption)
+    return figure
+
+
+def _installed_memory_clause(analysis: RunAnalysis) -> str:
+    totals = {cost.memory_total_bytes for cost in analysis.node_costs if cost.memory_total_bytes}
+    if not totals:
+        return ""
+    return f" Each node has {max(totals) / BYTES_IN_A_MEBIBYTE:.0f} MiB installed."
+
+
+def _plot_series(axes, series: Series, scale: float, colour: str) -> None:
+    axes.plot(
+        series.seconds,
+        [value * scale for value in series.values],
+        color=colour,
+        linewidth=1.4,
+        marker="o",
+        markersize=2.4,
+    )
+
+
+def _shade_impairments(axes, spans: Sequence[ImpairmentSpan]) -> None:
+    for span in spans:
+        axes.axvspan(
+            span.opens_at_seconds,
+            span.closes_at_seconds,
+            color=PARTITION,
+            alpha=0.12,
+            linewidth=0,
+        )
 
 
 def cpu_per_node(costs: Sequence[NodeCost]):
