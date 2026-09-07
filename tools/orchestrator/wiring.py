@@ -9,8 +9,12 @@ from typing import Any
 
 import yaml
 
-from .cluster import KubectlClusterStateProbe
-from .disruptions import NetemDisruptor
+from .cluster import (
+    TRAFFIC_RECEIVER_POD_SELECTOR,
+    WORKLOAD_NAMESPACE,
+    KubectlClusterStateProbe,
+)
+from .disruptions import NetemDisruptor, PodChurnDisruptor
 from .drivers import (
     KubectlOnCloudNode,
     RemoteShell,
@@ -18,8 +22,8 @@ from .drivers import (
     SpooledNodeMetricsCollector,
     SshNetemDriver,
 )
-from .plan import MgenTraffic, PartitionCycle, Traffic
-from .ports import Disruptor, TrafficDriver
+from .plan import MgenTraffic, PartitionCycle, PodChurnCycle, Traffic
+from .ports import Disruptor, Sleeper, TrafficDriver
 
 CLOUD_ROLE = "cloud"
 EDGE_ROLE = "edge"
@@ -70,12 +74,19 @@ class Environment:
     def netem_driver(self) -> SshNetemDriver:
         return SshNetemDriver(shell=self.remote_shell())
 
-    def disruptors(self, now: Callable[[], datetime]) -> dict[str, Disruptor]:
+    def disruptors(self, now: Callable[[], datetime], sleep: Sleeper) -> dict[str, Disruptor]:
         return {
             PartitionCycle.kind: NetemDisruptor(
                 netem=self.netem_driver(),
                 data_interface_of=self.data_interface_of,
                 now=now,
+            ),
+            PodChurnCycle.kind: PodChurnDisruptor(
+                kubectl=self.kubectl(),
+                namespace=WORKLOAD_NAMESPACE,
+                pod_selector=TRAFFIC_RECEIVER_POD_SELECTOR,
+                now=now,
+                sleep=sleep,
             ),
         }
 

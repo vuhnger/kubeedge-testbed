@@ -83,7 +83,7 @@ def _run(arguments: argparse.Namespace) -> int:
     try:
         environment = load_environment(repository_root, environment_name)
         testbed = MeasuredTestbed(
-            disruptor_by_cycle_kind=environment.disruptors(now=utc_now),
+            disruptor_by_cycle_kind=environment.disruptors(now=utc_now, sleep=time.sleep),
             traffic_driver=environment.traffic_driver(plan.traffic, run_id),
             node_metrics_collector=environment.node_metrics_collector(),
             cluster_state=environment.cluster_state_probe(),
