@@ -19,13 +19,15 @@ from .disruptions import NetemDisruptor, PodChurnDisruptor, Sleeper
 from .drivers import (
     KubectlOnCloudNode,
     NoTrafficDriver,
+    ProbeDriver,
     RemoteShell,
+    SpooledConvergenceCollector,
     SpooledMgenDriver,
     SpooledNodeMetricsCollector,
     SshNetemDriver,
 )
-from .plan import MgenTraffic, NoTraffic, PartitionCycle, PodChurnCycle, Traffic
-from .runner import Disruptor, TrafficDriver
+from .plan import MgenTraffic, NoTraffic, PartitionCycle, PodChurnCycle, ProbeTraffic, Traffic
+from .runner import Disruptor, TrafficDriver, utc_now
 
 
 class WiringError(RuntimeError):
@@ -98,6 +100,13 @@ class Environment:
                     protocol=traffic.protocol,
                     run_id=run_id,
                 )
+            case ProbeTraffic():
+                return ProbeDriver(
+                    shell=self.remote_shell(),
+                    sender_node=self.node_with_traffic_role("sender"),
+                    run_id=run_id,
+                    now=utc_now,
+                )
             case NoTraffic():
                 return NoTrafficDriver()
             case _:
@@ -121,6 +130,12 @@ class Environment:
         return SpooledNodeMetricsCollector(
             shell=self.remote_shell(),
             nodes=self.edge_nodes,
+        )
+
+    def convergence_collector(self) -> SpooledConvergenceCollector:
+        return SpooledConvergenceCollector(
+            shell=self.remote_shell(),
+            nodes=tuple(sorted(self.ssh_user_by_node)),
         )
 
 

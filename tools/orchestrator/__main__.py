@@ -80,6 +80,7 @@ def _run(arguments: argparse.Namespace) -> int:
             disruptor_by_cycle_kind=environment.disruptors(now=utc_now, sleep=time.sleep),
             traffic_driver=environment.traffic_driver(plan.traffic, run_id),
             node_metrics_collector=environment.node_metrics_collector(),
+            convergence_collector=environment.convergence_collector(),
             cluster_state=environment.cluster_state_probe(),
         )
         record = ExperimentRunner(testbed, sleep=time.sleep, now=utc_now).run(plan, str(log_directory))

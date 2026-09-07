@@ -97,6 +97,21 @@ class RecordingNodeMetricsCollector:
         return [f"{destination_directory}/edge.metrics.ndjson"]
 
 
+class RecordingConvergenceCollector:
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+        self.marks_handed_to_collect: dict[str, int] | None = None
+
+    def mark(self) -> dict[str, int]:
+        self.calls.append("mark")
+        return {"edge": 41}
+
+    def collect(self, destination_directory: str, marks) -> list[str]:
+        self.calls.append("collect")
+        self.marks_handed_to_collect = dict(marks)
+        return [f"{destination_directory}/edge.convergence.ndjson"]
+
+
 class ClusterRunningEdgemesh:
     def observe(self) -> ClusterState:
         return ClusterState(
@@ -114,6 +129,7 @@ def build_runner(
     traffic_driver,
     clock: FrozenClock,
     node_metrics_collector=None,
+    convergence_collector=None,
 ) -> ExperimentRunner:
     testbed = MeasuredTestbed(
         disruptor_by_cycle_kind={
@@ -125,6 +141,7 @@ def build_runner(
         },
         traffic_driver=traffic_driver,
         node_metrics_collector=node_metrics_collector or RecordingNodeMetricsCollector(),
+        convergence_collector=convergence_collector or RecordingConvergenceCollector(),
         cluster_state=ClusterRunningEdgemesh(),
     )
     return ExperimentRunner(testbed, sleep=clock.advance, now=clock)
@@ -224,6 +241,7 @@ def test_the_runner_asks_the_disruptor_for_the_cycle_kind(tmp_path: Path) -> Non
         disruptor_by_cycle_kind={"partition": partition, "pod-churn": churn},
         traffic_driver=RecordingTrafficDriver(),
         node_metrics_collector=RecordingNodeMetricsCollector(),
+        convergence_collector=RecordingConvergenceCollector(),
         cluster_state=ClusterRunningEdgemesh(),
     )
     plan = load_plan(write_plan(tmp_path, {**MINIMAL_PLAN, "repetitions": 1, "cycles": [CHURN_CYCLE]}))
@@ -271,11 +289,126 @@ def test_the_sender_count_only_counts_packets_of_the_plans_protocol(monkeypatch)
     )
 
 
+class UnknownTraffic:
+    kind = "smoke"
+
+
 def test_a_traffic_kind_without_a_driver_is_refused_by_the_wiring() -> None:
     environment = an_environment(node_by_traffic_role={"sender": "unit-edge-1", "receiver": "unit-edge-2"})
 
-    with pytest.raises(WiringError, match="no driver for 'probe' traffic"):
-        environment.traffic_driver(ProbeTraffic(protocol="TCP", duration_seconds=60), "run")
+    with pytest.raises(WiringError, match="no driver for 'smoke' traffic"):
+        environment.traffic_driver(UnknownTraffic(), "run")
+
+
+def test_probe_traffic_is_wired_to_the_probe_driver() -> None:
+    environment = an_environment(node_by_traffic_role={"sender": "unit-edge-1", "receiver": "unit-edge-2"})
+
+    driver = environment.traffic_driver(ProbeTraffic(protocol="TCP", duration_seconds=60), "run-7")
+
+    assert isinstance(driver, drivers.ProbeDriver)
+    assert driver.sender_node == "unit-edge-1"
+    assert driver.run_id == "run-7"
+
+
+PROBE_PLAN = {**MINIMAL_PLAN, "traffic": {"kind": "probe", "protocol": "UDP", "duration_seconds": 60}}
+
+
+def test_a_probe_run_starts_no_mgen_sender_and_is_not_guarded_for_packets(tmp_path: Path) -> None:
+    traffic_driver = RecordingTrafficDriver(packets_the_receiver_sees=0)
+    plan = load_plan(write_plan(tmp_path, PROBE_PLAN))
+
+    record = build_runner(RecordingImpairmentDriver(), traffic_driver, FrozenClock()).run(
+        plan, str(tmp_path / "logs")
+    )
+
+    assert traffic_driver.calls == ["start", "stop", "collect_logs"]
+    assert record.traffic_kind == "probe", (
+        "the probe is request-driven and counts nothing, so guarding it as an mgen sender would "
+        "abort a healthy run for never emitting a packet it was never meant to emit"
+    )
+
+
+def test_the_probe_request_is_written_to_the_sender_nodes_spool(monkeypatch) -> None:
+    issued: list[str] = []
+    monkeypatch.setattr(drivers, "run_command", lambda argv, timeout_seconds: issued.append(argv[-1]) or "")
+    driver = drivers.ProbeDriver(
+        shell=a_remote_shell("sender"),
+        sender_node="sender",
+        run_id="probe-42",
+        now=FrozenClock(),
+    )
+
+    driver.start("probe", 90)
+
+    assert any(
+        "cat > /srv/testbed/probe/request <<'REQUEST'\nprobe-42\nconstant\n90\n" in command
+        for command in issued
+    ), "the probe watches /srv/testbed/probe for a request naming the run, the profile and the seconds"
+
+
+def test_the_probe_spool_is_collected_as_the_sender_probe_file(monkeypatch, tmp_path: Path) -> None:
+    issued: list[str] = []
+
+    def answer(argv: list[str], timeout_seconds: int) -> str:
+        issued.append(argv[-1])
+        return '{"ok": true}\n'
+
+    monkeypatch.setattr(drivers, "run_command", answer)
+    driver = drivers.ProbeDriver(
+        shell=a_remote_shell("sender"),
+        sender_node="sender",
+        run_id="probe-42",
+        now=FrozenClock(),
+    )
+
+    written = driver.collect_logs(str(tmp_path))
+
+    assert written == [str(tmp_path / "sender.probe.ndjson")]
+    assert (tmp_path / "sender.probe.ndjson").read_text() == '{"ok": true}\n'
+    assert any("cat /srv/testbed/probe/probe-42.ndjson" in command for command in issued)
+
+
+def test_the_convergence_spool_is_marked_before_the_run_and_tailed_after(tmp_path: Path) -> None:
+    convergence = RecordingConvergenceCollector()
+    plan = load_plan(write_plan(tmp_path, MINIMAL_PLAN))
+    logs = str(tmp_path / "logs")
+
+    record = build_runner(
+        RecordingImpairmentDriver(),
+        RecordingTrafficDriver(),
+        FrozenClock(),
+        convergence_collector=convergence,
+    ).run(plan, logs)
+
+    assert convergence.calls == ["mark", "collect"], (
+        "convergence is an append-only spool, so the run owns only the bytes added between the "
+        "pre-run mark and the tail that follows it"
+    )
+    assert convergence.marks_handed_to_collect == {"edge": 41}
+    assert record.collected_convergence == [f"{logs}/edge.convergence.ndjson"]
+
+
+def test_only_the_convergence_appended_during_the_run_is_copied(monkeypatch, tmp_path: Path) -> None:
+    issued: list[str] = []
+
+    def answer(argv: list[str], timeout_seconds: int) -> str:
+        command = argv[-1]
+        issued.append(command)
+        return "100\n" if "ls -l" in command else "converged-during-the-run\n"
+
+    monkeypatch.setattr(drivers, "run_command", answer)
+    collector = drivers.SpooledConvergenceCollector(shell=a_remote_shell("edge"), nodes=("edge",))
+
+    marks = collector.mark()
+    written = collector.collect(str(tmp_path), marks)
+
+    assert marks == {"edge": 100}
+    assert any("tail -c +101 " in command for command in issued), (
+        "tailing from the first byte after the pre-run size copies the run's own lines, not the "
+        "history that was already on the node when it started"
+    )
+    assert (tmp_path / "edge.convergence.ndjson").read_text() == "converged-during-the-run\n"
+    assert written == [str(tmp_path / "edge.convergence.ndjson")]
 
 
 def test_runner_restores_the_node_when_a_cycle_raises(tmp_path: Path) -> None:
