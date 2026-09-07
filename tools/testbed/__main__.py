@@ -6,7 +6,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .diagram import Diagram, cluster_diagram, promotion_pipeline_diagram
-from .excalidraw import as_excalidraw_scene
 from .promotion import PromotionError, environment_facts, promoted_by_a_workflow
 from .renderers import leftover_paths, render_all
 from .topology import TopologyError, load_topology
@@ -78,18 +77,14 @@ def _write_diagrams(repository_root: Path, sources: list[Path], into: Path | Non
         )
 
     for diagram in diagrams:
-        for written in _write_one_diagram(diagram, destination):
-            print(f"wrote {written}")
+        print(f"wrote {_write_one_diagram(diagram, destination)}")
     return 0
 
 
-def _write_one_diagram(diagram: Diagram, destination: Path) -> list[Path]:
-    scene = destination / f"{diagram.name}.excalidraw"
-    scene.write_text(as_excalidraw_scene(diagram))
-
+def _write_one_diagram(diagram: Diagram, destination: Path) -> Path:
     from analysis.diagrams import write_diagram_png
 
-    return [scene, write_diagram_png(diagram, destination / f"{diagram.name}.png")]
+    return write_diagram_png(diagram, destination / f"{diagram.name}.png")
 
 
 def _print_versions(repository_root: Path) -> int:
