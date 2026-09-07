@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from orchestrator import ExperimentRunner, PlanError, load_plan
+from orchestrator import ExperimentRunner, MgenTraffic, PlanError, load_plan
 from orchestrator.disruptions import NetemDisruptor
 from orchestrator.drivers import RemoteShell
 from orchestrator.plan import Impairment
@@ -280,6 +280,81 @@ def test_every_committed_experiment_plan_loads(path: Path) -> None:
     )
 
 
+MGEN_SCRIPT_DIRECTORY = REPOSITORY_ROOT / "workloads" / "base" / "mgen" / "scripts"
+MGEN_KUSTOMIZATION = REPOSITORY_ROOT / "workloads" / "base" / "mgen" / "kustomization.yaml"
+
+
+def protocol_declared_by(script: Path) -> str:
+    for line in script.read_text().splitlines():
+        words = line.split()
+        if len(words) > 3 and words[1] == "ON":
+            return words[3]
+    raise AssertionError(f"{script.name} never turns a flow on")
+
+
+def scripts_shipped_in_the_config_map() -> set[str]:
+    document = yaml.safe_load(MGEN_KUSTOMIZATION.read_text())
+    generator = next(entry for entry in document["configMapGenerator"] if entry["name"] == "mgen-scripts")
+    return {Path(file).name for file in generator["files"]}
+
+
+@pytest.mark.parametrize("path", EXPERIMENT_FILES, ids=lambda path: path.stem)
+def test_a_committed_plan_uses_a_script_of_its_own_protocol(path: Path) -> None:
+    from orchestrator.plan import MgenTraffic
+
+    plan = load_plan(path)
+    if not isinstance(plan.traffic, MgenTraffic):
+        pytest.skip("only mgen traffic runs a script")
+
+    assert plan.traffic.script in scripts_shipped_in_the_config_map(), (
+        f"{plan.traffic.script} is not in the mgen-scripts ConfigMap, so the sender would "
+        "wait for a script that never arrives"
+    )
+    assert protocol_declared_by(MGEN_SCRIPT_DIRECTORY / plan.traffic.script) == plan.traffic.protocol, (
+        "the plan's protocol labels the run and filters the sender count; a script of another "
+        "protocol would make the run refuse its own traffic or file it under the wrong label"
+    )
+
+
+def test_the_sender_count_only_counts_packets_of_the_plans_protocol(monkeypatch) -> None:
+    from orchestrator import drivers
+
+    issued: list[str] = []
+    monkeypatch.setattr(drivers, "run_command", lambda argv, timeout_seconds: issued.append(argv[-1]) or "0")
+    driver = drivers.SpooledMgenDriver(
+        shell=RemoteShell(
+            ssh_user_by_node={"sender": "root", "receiver": "root"},
+            address_by_node={"sender": "10.0.0.2", "receiver": "10.0.0.3"},
+        ),
+        sender_node="sender",
+        receiver_node="receiver",
+        protocol="TCP",
+    )
+
+    driver.packets_sent()
+
+    assert any("SEND proto>TCP" in command for command in issued), (
+        "a UDP flow left over from another script would otherwise count as this run's TCP traffic"
+    )
+
+
+def test_a_traffic_kind_without_a_driver_is_refused_by_the_wiring() -> None:
+    from orchestrator.plan import ProbeTraffic
+    from orchestrator.wiring import Environment, WiringError
+
+    environment = Environment(
+        name="unit",
+        ssh_user_by_node={"unit-cloud-1": "debian"},
+        address_by_node={"unit-cloud-1": "10.0.0.1"},
+        data_interface_by_node={},
+        node_by_traffic_role={"sender": "unit-edge-1", "receiver": "unit-edge-2"},
+        cloud_node="unit-cloud-1",
+    )
+
+    with pytest.raises(WiringError, match="no driver for 'probe' traffic"):
+        environment.traffic_driver(ProbeTraffic(protocol="TCP", duration_seconds=60), "run")
+
+
 def test_runner_impairs_and_restores_once_per_repetition(tmp_path: Path) -> None:
     impairment_driver = RecordingImpairmentDriver()
     traffic_driver = RecordingTrafficDriver()
@@ -517,7 +592,9 @@ def test_the_traffic_driver_reaches_the_edge_nodes_through_the_cloud_node(tmp_pa
     from orchestrator.wiring import load_environment
 
     environment = load_environment(write_inventory(tmp_path), "unit")
-    traffic = environment.traffic_driver("unit-run")
+    traffic = environment.traffic_driver(
+        MgenTraffic(script="constant-udp.mgn", protocol="UDP", duration_seconds=60), "unit-run"
+    )
     netem = environment.netem_driver()
 
     assert traffic.shell.jump_host == environment.jump_host
@@ -824,6 +901,7 @@ def test_the_receiver_log_starts_empty_so_an_older_run_cannot_be_counted(monkeyp
         ),
         sender_node="sender",
         receiver_node="receiver",
+        protocol="UDP",
     )
 
     driver.start("constant-udp.mgn", 60)
@@ -863,6 +941,7 @@ def test_a_sender_that_will_not_fall_silent_stops_the_run_before_it_starts(monke
         ),
         sender_node="sender",
         receiver_node="receiver",
+        protocol="UDP",
         seconds_to_wait_for_the_sender_to_fall_silent=2,
     )
 

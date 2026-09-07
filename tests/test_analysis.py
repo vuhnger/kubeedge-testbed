@@ -23,7 +23,9 @@ def at(second: float) -> datetime:
 
 def sent_every_tenth_of_a_second(count: int, first_sequence: int = 0) -> tuple[SentPacket, ...]:
     return tuple(
-        SentPacket(flow=1, sequence=first_sequence + index, sent_at=at(index / 10), size_bytes=1024)
+        SentPacket(
+            protocol="UDP", flow=1, sequence=first_sequence + index, sent_at=at(index / 10), size_bytes=1024
+        )
         for index in range(count)
     )
 
@@ -31,6 +33,7 @@ def sent_every_tenth_of_a_second(count: int, first_sequence: int = 0) -> tuple[S
 def delivered(packets: tuple[SentPacket, ...], delay_seconds: float = 0.002) -> tuple[ReceivedPacket, ...]:
     return tuple(
         ReceivedPacket(
+            protocol=packet.protocol,
             flow=packet.flow,
             sequence=packet.sequence,
             received_at=packet.sent_at + timedelta(seconds=delay_seconds),
@@ -77,7 +80,8 @@ def test_a_phase_that_sent_nothing_has_no_delivery_ratio() -> None:
 def test_packets_are_matched_by_sequence_and_not_by_timestamp() -> None:
     sent = sent_every_tenth_of_a_second(10)
     arrived_far_too_late = tuple(
-        ReceivedPacket(flow=1, sequence=packet.sequence, received_at=at(9999)) for packet in sent
+        ReceivedPacket(protocol="UDP", flow=1, sequence=packet.sequence, received_at=at(9999))
+        for packet in sent
     )
 
     observations = RunObservations(
@@ -164,7 +168,7 @@ def test_losses_are_counted_as_bursts_not_as_a_scatter() -> None:
     sent = sent_every_tenth_of_a_second(20)
     survived = tuple(packet for packet in sent if packet.sequence not in range(5, 12))
 
-    bursts = loss_bursts_in(sent, {(packet.flow, packet.sequence): packet.sent_at for packet in survived})
+    bursts = loss_bursts_in(sent, {packet.key: packet.sent_at for packet in survived})
 
     assert bursts.burst_count == 1
     assert bursts.longest_burst == 7
@@ -175,6 +179,7 @@ def test_the_clock_offset_is_reported_separately_from_the_delay_it_hides() -> No
     offset = 55.0
     received = tuple(
         ReceivedPacket(
+            protocol="UDP",
             flow=1,
             sequence=packet.sequence,
             received_at=packet.sent_at + timedelta(seconds=offset + packet.sequence / 1000),
@@ -182,9 +187,7 @@ def test_the_clock_offset_is_reported_separately_from_the_delay_it_hides() -> No
         for packet in sent
     )
 
-    variation = delay_variation_of(
-        sent, {(packet.flow, packet.sequence): packet.received_at for packet in received}
-    )
+    variation = delay_variation_of(sent, {packet.key: packet.received_at for packet in received})
 
     assert variation.clock_offset_estimate_seconds == pytest.approx(offset, abs=0.001)
     assert variation.excess_delay_seconds is not None
@@ -259,6 +262,7 @@ def test_a_stepped_clock_makes_the_run_report_no_delay_at_all() -> None:
     sent = sent_every_tenth_of_a_second(10)
     stepped_after_five = tuple(
         ReceivedPacket(
+            protocol="UDP",
             flow=1,
             sequence=packet.sequence,
             received_at=packet.sent_at + timedelta(seconds=0.002 if packet.sequence < 5 else 224.0),
@@ -266,9 +270,7 @@ def test_a_stepped_clock_makes_the_run_report_no_delay_at_all() -> None:
         for packet in sent
     )
 
-    variation = delay_variation_of(
-        sent, {(packet.flow, packet.sequence): packet.received_at for packet in stepped_after_five}
-    )
+    variation = delay_variation_of(sent, {packet.key: packet.received_at for packet in stepped_after_five})
 
     assert variation.clock_stepped_during_the_run
     assert variation.excess_delay_seconds is None, (
@@ -425,8 +427,8 @@ def test_a_packet_sent_just_before_the_partition_is_not_counted_inside_it() -> N
     from analysis.metrics import _delivered_per_second
 
     window = PartitionWindow(repetition=1, target_node="edge", impaired_at=at(10), recovered_at=at(30))
-    just_before = SentPacket(flow=1, sequence=0, sent_at=at(9.5))
-    delivered_at = {(1, 0): at(9.5)}
+    just_before = SentPacket(protocol="UDP", flow=1, sequence=0, sent_at=at(9.5))
+    delivered_at = {("UDP", 1, 0): at(9.5)}
 
     per_second = dict(_delivered_per_second(window, [just_before], delivered_at))
 
@@ -724,4 +726,95 @@ def test_the_report_names_the_impairments_recovery_never_followed() -> None:
     assert "never resumed" in report, (
         "a median taken only over the windows that recovered reads as the typical outcome; "
         "the windows delivery never returned from are the finding, not noise to filter out"
+    )
+
+
+def test_packets_with_the_same_flow_and_sequence_but_different_protocols_never_match() -> None:
+    sent_over_udp = sent_every_tenth_of_a_second(10)
+    received_over_tcp = tuple(
+        ReceivedPacket(
+            protocol="TCP",
+            flow=packet.flow,
+            sequence=packet.sequence,
+            received_at=packet.sent_at + timedelta(seconds=0.002),
+        )
+        for packet in sent_over_udp
+    )
+    observations = RunObservations(
+        run_id="mixed",
+        plan="unit",
+        environment="staging",
+        started_at=START,
+        sent=sent_over_udp,
+        received=received_over_tcp,
+    )
+
+    assert analyse(observations).overall.delivered == 0, (
+        "mgen numbers UDP and TCP flows independently, so a TCP packet with the same flow and "
+        "sequence as a lost UDP packet would otherwise be counted as its delivery"
+    )
+
+
+class CursorAnswering:
+    def __init__(self, rows_by_query: dict[str, list[tuple]]) -> None:
+        self._rows_by_query = rows_by_query
+        self._last_query = ""
+        self.executed: list[tuple[str, tuple[object, ...]]] = []
+
+    def execute(self, query: str, parameters: tuple[object, ...] = ()) -> None:
+        self._last_query = query
+        self.executed.append((query, parameters))
+
+    def fetchall(self) -> list[tuple]:
+        return self._rows_by_query.get(self._last_query, [])
+
+
+def test_a_run_with_udp_and_tcp_is_refused_until_a_protocol_is_named() -> None:
+    from analysis import queries
+    from analysis.queries import MixedProtocols, read_run
+
+    cursor = CursorAnswering(
+        {
+            queries.RUN: [("unit", "staging", START, "edgemesh")],
+            queries.PROTOCOLS: [("TCP",), ("UDP",)],
+        }
+    )
+
+    with pytest.raises(MixedProtocols, match="\\['TCP', 'UDP'\\]"):
+        read_run(cursor, "mixed")
+
+    observations = read_run(cursor, "mixed", protocol="TCP")
+
+    assert observations.protocol == "TCP"
+    assert (queries.SENT, ("mixed", "TCP")) in cursor.executed, (
+        "naming a protocol must filter the packets, not only label the report"
+    )
+
+
+def test_a_run_with_one_protocol_needs_no_protocol_named() -> None:
+    from analysis import queries
+    from analysis.queries import read_run
+
+    cursor = CursorAnswering(
+        {
+            queries.RUN: [("unit", "staging", START, "edgemesh")],
+            queries.PROTOCOLS: [("UDP",)],
+        }
+    )
+
+    assert read_run(cursor, "plain").protocol == "UDP"
+
+
+def test_a_run_that_sent_nothing_has_no_protocol_and_no_packets() -> None:
+    from analysis import queries
+    from analysis.queries import read_run
+
+    cursor = CursorAnswering({queries.RUN: [("unit", "staging", START, "edgemesh")]})
+
+    observations = read_run(cursor, "idle")
+
+    assert observations.protocol is None
+    assert observations.sent == ()
+    assert all(query != queries.SENT for query, _ in cursor.executed), (
+        "an idle run has no protocol to filter on and must not query packets with a null one"
     )

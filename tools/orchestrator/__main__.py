@@ -51,11 +51,13 @@ def _results_arguments(command: argparse.ArgumentParser) -> None:
 def _run_id_arguments(command: argparse.ArgumentParser) -> None:
     command.add_argument("run_id")
     command.add_argument("--output", type=Path, default=None)
+    command.add_argument("--protocol", default=None)
 
 
 def _figure_arguments(command: argparse.ArgumentParser) -> None:
     command.add_argument("run_id")
     command.add_argument("--into", type=Path, required=True)
+    command.add_argument("--protocol", default=None)
 
 
 def _no_arguments(command: argparse.ArgumentParser) -> None:
@@ -82,7 +84,7 @@ def _run(arguments: argparse.Namespace) -> int:
         environment = load_environment(repository_root, environment_name)
         testbed = MeasuredTestbed(
             disruptor_by_cycle_kind=environment.disruptors(now=utc_now),
-            traffic_driver=environment.traffic_driver(run_id),
+            traffic_driver=environment.traffic_driver(plan.traffic, run_id),
             node_metrics_collector=environment.node_metrics_collector(),
             cluster_state=environment.cluster_state_probe(),
         )
@@ -137,14 +139,14 @@ def _ingest(arguments: argparse.Namespace) -> int:
 
 def _analyse(arguments: argparse.Namespace) -> int:
     from analysis import analyse, as_markdown, read_run
-    from analysis.queries import UnknownRun
+    from analysis.queries import MixedProtocols, UnknownRun
 
     from .database import Connection, DatabaseError, cursor_for
 
     try:
         with cursor_for(Connection.from_environment()) as cursor:
-            report = as_markdown(analyse(read_run(cursor, arguments.run_id)))
-    except (DatabaseError, UnknownRun) as error:
+            report = as_markdown(analyse(read_run(cursor, arguments.run_id, arguments.protocol)))
+    except (DatabaseError, UnknownRun, MixedProtocols) as error:
         return _report(error)
 
     if arguments.output is None:
@@ -160,14 +162,14 @@ def _analyse(arguments: argparse.Namespace) -> int:
 def _figures(arguments: argparse.Namespace) -> int:
     from analysis import analyse, read_run
     from analysis.figures import write_figures
-    from analysis.queries import UnknownRun
+    from analysis.queries import MixedProtocols, UnknownRun
 
     from .database import Connection, DatabaseError, cursor_for
 
     try:
         with cursor_for(Connection.from_environment()) as cursor:
-            analysis = analyse(read_run(cursor, arguments.run_id))
-    except (DatabaseError, UnknownRun) as error:
+            analysis = analyse(read_run(cursor, arguments.run_id, arguments.protocol))
+    except (DatabaseError, UnknownRun, MixedProtocols) as error:
         return _report(error)
 
     for written in write_figures(analysis, arguments.into.expanduser()):

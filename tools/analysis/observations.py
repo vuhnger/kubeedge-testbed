@@ -8,19 +8,32 @@ from testbed.arms import DEFAULT_ARM
 SCHEDULED_PARTITION = "partition"
 
 
+PacketKey = tuple[str, int, int]
+
+
 @dataclass(frozen=True)
 class SentPacket:
+    protocol: str
     flow: int
     sequence: int
     sent_at: datetime
     size_bytes: int | None = None
 
+    @property
+    def key(self) -> PacketKey:
+        return (self.protocol, self.flow, self.sequence)
+
 
 @dataclass(frozen=True)
 class ReceivedPacket:
+    protocol: str
     flow: int
     sequence: int
     received_at: datetime
+
+    @property
+    def key(self) -> PacketKey:
+        return (self.protocol, self.flow, self.sequence)
 
 
 @dataclass(frozen=True)
@@ -85,3 +98,4 @@ class RunObservations:
     interfaces: tuple[InterfaceSample, ...] = field(default=())
     processes: tuple[ProcessSample, ...] = field(default=())
     arm: str = DEFAULT_ARM
+    protocol: str | None = None

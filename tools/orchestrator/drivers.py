@@ -230,6 +230,7 @@ class SpooledMgenDriver:
     shell: RemoteShell
     sender_node: str
     receiver_node: str
+    protocol: str
     spool_directory: str = "/srv/testbed/mgen"
     run_id: str = "run"
     seconds_to_wait_for_the_sender_to_fall_silent: int = 15
@@ -284,9 +285,13 @@ class SpooledMgenDriver:
     def _count(self, event: str, node_name: str, path: str) -> int:
         counted = self._remote(
             node_name,
-            f"grep -c {event} {shlex.quote(path)} 2>/dev/null || true",
+            f"grep -c {shlex.quote(self._event_of_this_protocol(event))} {shlex.quote(path)} "
+            "2>/dev/null || true",
         )
         return int(counted.strip() or 0)
+
+    def _event_of_this_protocol(self, event: str) -> str:
+        return f"{event} proto>{self.protocol}"
 
     def collect_logs(self, destination_directory: str) -> list[str]:
         destination = Path(destination_directory)
