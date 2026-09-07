@@ -378,7 +378,7 @@ def test_every_number_drawn_on_a_figure_carries_its_unit() -> None:
                 MemoryBreakdown(
                     node="edge",
                     metric="pss",
-                    processes=(ProcessCost("edgecore", 1, spread, "pss"),),
+                    processes=(ProcessCost("edgecore", 1, spread),),
                     node_used_bytes=4_000.0,
                 )
             ]

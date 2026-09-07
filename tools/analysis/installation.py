@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -14,7 +14,7 @@ from testbed.installation import (
 
 from .destination import emptied_for_figures
 from .formatting import BYTES_IN_A_MEBIBYTE
-from .style import BarGroup, blank_axes, caption, grouped_bars, save
+from .style import BarGroup, blank_axes, caption, grouped_bars, rows_by_largest_value, save
 from .units import MEBIBYTES
 
 FIGURE_HEIGHT_PER_ROW_INCHES = 0.46
@@ -89,22 +89,42 @@ def write_installation_report(
 
 
 def storage_per_component(inventories: Sequence[NodeInventory]):
-    rows = _component_rows_across(inventories)
-    figure, axes = blank_axes(height_inches=_height_for(rows, inventories))
-    grouped_bars(axes, rows, _groups_of(inventories, rows, _component_mebibytes), MEBIBYTES)
-    _legend(axes, inventories)
-    axes.set_title(f"Space occupied on an edge node in {_environment_of(inventories)}")
-    caption(figure, f"{WHAT_A_MEMORY_BACKED_PATH_MEANS} {_filesystem_clause(inventories)}")
-    return figure
+    return _grouped_figure(
+        inventories,
+        _labelled_components_of,
+        title="Space occupied on an edge node",
+        explanation=f"{WHAT_A_MEMORY_BACKED_PATH_MEANS} {_filesystem_clause(inventories)}",
+    )
 
 
 def image_store_contents(inventories: Sequence[NodeInventory]):
-    rows = _repository_rows_across(inventories)
+    return _grouped_figure(
+        inventories,
+        _labelled_repositories_of,
+        title="Space held by every retained image tag",
+        explanation=f"{WHY_THE_IMAGE_STORE_GROWS} {_retention_clause(inventories)}",
+    )
+
+
+def _grouped_figure(
+    inventories: Sequence[NodeInventory],
+    labelled_bytes_of: Callable[[NodeInventory], Iterable[tuple[str, int]]],
+    title: str,
+    explanation: str,
+):
+    rows = rows_by_largest_value(pair for inventory in inventories for pair in labelled_bytes_of(inventory))
     figure, axes = blank_axes(height_inches=_height_for(rows, inventories))
-    grouped_bars(axes, rows, _groups_of(inventories, rows, _repository_mebibytes), MEBIBYTES)
+    groups = [
+        BarGroup(
+            label=inventory.node,
+            values=[_mebibytes_in_row(labelled_bytes_of(inventory), row) for row in rows],
+        )
+        for inventory in inventories
+    ]
+    grouped_bars(axes, rows, groups, MEBIBYTES)
     _legend(axes, inventories)
-    axes.set_title(f"Space held by every retained image tag in {_environment_of(inventories)}")
-    caption(figure, f"{WHY_THE_IMAGE_STORE_GROWS} {_retention_clause(inventories)}")
+    axes.set_title(f"{title} in {_environment_of(inventories)}")
+    caption(figure, explanation)
     return figure
 
 
@@ -118,13 +138,6 @@ def _height_for(rows: Sequence[str], inventories: Sequence[NodeInventory]) -> fl
     return FIGURE_BASE_HEIGHT_INCHES + per_row * len(rows)
 
 
-def _groups_of(inventories: Sequence[NodeInventory], rows: Sequence[str], value_of) -> list[BarGroup]:
-    return [
-        BarGroup(label=inventory.node, values=[value_of(inventory, row) for row in rows])
-        for inventory in inventories
-    ]
-
-
 def _legend(axes, inventories: Sequence[NodeInventory]) -> None:
     axes.legend(
         [inventory.node for inventory in inventories],
@@ -134,42 +147,26 @@ def _legend(axes, inventories: Sequence[NodeInventory]) -> None:
     )
 
 
-def _component_rows_across(inventories: Sequence[NodeInventory]) -> list[str]:
-    largest: dict[str, int] = {}
-    for inventory in inventories:
-        for component in inventory.components:
-            if not component.is_installed:
-                continue
+def _labelled_components_of(inventory: NodeInventory) -> Iterator[tuple[str, int]]:
+    for component in inventory.components:
+        if component.is_installed:
             row = _component_row(component.label, component.costs_memory_rather_than_disk)
-            largest[row] = max(largest.get(row, 0), component.size_bytes or 0)
-    return sorted(largest, key=lambda row: largest[row], reverse=True)
+            yield row, component.size_bytes or 0
 
 
 def _component_row(label: str, held_in_memory: bool) -> str:
     return f"{label}{HELD_IN_MEMORY_SUFFIX}" if held_in_memory else label
 
 
-def _component_mebibytes(inventory: NodeInventory, row: str) -> float:
-    for component in inventory.components:
-        if not component.is_installed:
-            continue
-        if _component_row(component.label, component.costs_memory_rather_than_disk) == row:
-            return _mebibytes(component.size_bytes or 0)
-    return 0.0
-
-
-def _repository_rows_across(inventories: Sequence[NodeInventory]) -> list[str]:
-    largest: dict[str, int] = {}
-    for inventory in inventories:
-        for repository in repositories_on(inventory):
-            largest[repository.name] = max(largest.get(repository.name, 0), repository.unique_bytes)
-    return sorted(largest, key=lambda name: largest[name], reverse=True)
-
-
-def _repository_mebibytes(inventory: NodeInventory, name: str) -> float:
+def _labelled_repositories_of(inventory: NodeInventory) -> Iterator[tuple[str, int]]:
     for repository in repositories_on(inventory):
-        if repository.name == name:
-            return _mebibytes(repository.unique_bytes)
+        yield repository.name, repository.unique_bytes
+
+
+def _mebibytes_in_row(labelled_bytes: Iterable[tuple[str, int]], row: str) -> float:
+    for label, byte_count in labelled_bytes:
+        if label == row:
+            return _mebibytes(byte_count)
     return 0.0
 
 

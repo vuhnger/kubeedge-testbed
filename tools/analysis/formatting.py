@@ -16,10 +16,6 @@ def seconds(value: float | None) -> str:
     return UNDEFINED if value is None else f"{value:.3f}"
 
 
-def percent(fraction: float | None) -> str:
-    return UNDEFINED if fraction is None else f"{fraction * 100:.1f}%"
-
-
 def mebibytes(value: float | None) -> str:
     return UNDEFINED if value is None else f"{value / BYTES_IN_A_MEBIBYTE:.0f}"
 
