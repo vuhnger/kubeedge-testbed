@@ -16,6 +16,10 @@ from analysis import (
 from analysis import (
     figures as drawing,
 )
+from analysis.convergence import (
+    CLOCK_STEPPED_DURING_THE_RUN,
+    derive_convergence,
+)
 from analysis.figures import write_figures
 from analysis.metrics import (
     InterfaceCost,
@@ -30,7 +34,15 @@ from analysis.metrics import (
     memory_breakdowns_in,
     node_costs_in,
 )
-from analysis.observations import InterfaceSample, ProcessSample
+from analysis.observations import (
+    DnsAnswer,
+    EndpointAddress,
+    InterfaceSample,
+    ProbeAttempt,
+    ProcessSample,
+    Responder,
+    StateSample,
+)
 from analysis.queries import MixedProtocols, read_run
 from analysis.report import as_markdown
 from analysis.statistics import (
@@ -651,6 +663,230 @@ def test_a_run_that_sent_nothing_has_no_protocol_and_no_packets() -> None:
     assert observations.sent == ()
     assert all(query != queries.SENT for query, _ in cursor.executed), (
         "an idle run has no protocol to filter on and must not query packets with a null one"
+    )
+
+
+SENDER_NODE = "sender"
+
+
+def probe_attempt(
+    second: float,
+    *,
+    outcome: str = "success",
+    responder: tuple[str, str] | None = None,
+    sequence: int = 0,
+    monotonic_millis: int | None = None,
+) -> ProbeAttempt:
+    ip, pod = responder if responder is not None else (None, None)
+    return ProbeAttempt(
+        node=SENDER_NODE,
+        sequence=sequence,
+        sent_at=at(second),
+        monotonic_millis=int(second * 1000) if monotonic_millis is None else monotonic_millis,
+        transport="tcp",
+        outcome=outcome,
+        failed_phase=None,
+        responder=Responder(pod=pod, ip=ip, node=None),
+    )
+
+
+def endpoints_sample(
+    second: float, ready: tuple[str, ...], *, node: str = "sender", pods: dict[str, str] | None = None
+) -> StateSample:
+    pods = pods or {}
+    return StateSample(
+        node=node,
+        layer="endpoints",
+        observed_at=at(second),
+        monotonic_millis=int(second * 1000),
+        error_class=None,
+        endpoint_addresses=tuple(
+            EndpointAddress(address=ip, pod=pods.get(ip, f"pod-{ip}"), endpoint_node=None, ready=True)
+            for ip in ready
+        ),
+    )
+
+
+def dns_sample(
+    second: float,
+    answers: tuple[str, ...],
+    *,
+    node: str = "sender",
+    monotonic_millis: int | None = None,
+) -> StateSample:
+    return StateSample(
+        node=node,
+        layer="dns",
+        observed_at=at(second),
+        monotonic_millis=int(second * 1000) if monotonic_millis is None else monotonic_millis,
+        error_class=None,
+        dns_answers=tuple(DnsAnswer(address=answer) for answer in answers),
+    )
+
+
+def a_partition(recovered_second: float = 0.0, target: str = "target") -> PartitionWindow:
+    return PartitionWindow(
+        repetition=1,
+        target_node=target,
+        impaired_at=at(recovered_second - 5),
+        recovered_at=at(recovered_second),
+    )
+
+
+def only_ladder(observations: RunObservations):
+    convergence = derive_convergence(observations)
+    assert convergence is not None
+    return convergence.ladders[0]
+
+
+def test_a_response_from_a_pod_the_node_never_listed_is_a_wrong_backend() -> None:
+    ladder = only_ladder(
+        an_observation(
+            windows=(a_partition(),),
+            attempts=(probe_attempt(2, responder=("10.0.0.5", "ghost-pod")),),
+            states=(endpoints_sample(1, ("10.0.0.9",), pods={"10.0.0.9": "good-pod"}),),
+        )
+    )
+
+    assert ladder.wrong_backend_attempts == 1
+    assert ladder.t_first_correct is None, (
+        "a success that reached a pod the node never listed as an endpoint is talking to the "
+        "wrong backend, so it cannot count as the moment the service came back correctly"
+    )
+    assert ladder.t_first_success is not None
+
+
+def test_a_response_with_no_fresh_endpoint_view_is_unknown_not_correct() -> None:
+    ladder = only_ladder(
+        an_observation(
+            windows=(a_partition(),),
+            attempts=(probe_attempt(10, responder=("10.0.0.5", "backend-a")),),
+            states=(endpoints_sample(0, ("10.0.0.5",), pods={"10.0.0.5": "backend-a"}),),
+        )
+    )
+
+    assert ladder.unknown_backend_attempts == 1
+    assert ladder.wrong_backend_attempts == 0
+    assert ladder.t_first_correct is None, (
+        "with the newest endpoints view older than the freshness bound the node cannot say the "
+        "backend was right, so the response is unmeasured rather than counted as a recovery"
+    )
+
+
+def test_stability_needs_the_window_to_hold_until_the_span_closes() -> None:
+    attempts = tuple(
+        probe_attempt(
+            round(index / 10, 1), sequence=index, outcome="failure" if 250 <= index < 260 else "success"
+        )
+        for index in range(300)
+    )
+
+    ladder = only_ladder(an_observation(windows=(a_partition(),), attempts=attempts))
+
+    assert ladder.t_first_success is not None
+    assert ladder.t_stable is None, (
+        "a failure burst inside the last window means the run was not yet stable when the span "
+        "closed, so stability has no time to report rather than an early one"
+    )
+
+
+def test_a_span_shorter_than_the_window_reports_no_stability_rather_than_zero() -> None:
+    attempts = tuple(probe_attempt(round(index / 10, 1), sequence=index) for index in range(25))
+
+    ladder = only_ladder(an_observation(windows=(a_partition(),), attempts=attempts))
+
+    assert ladder.t_first_success is not None
+    assert ladder.t_stable is None, (
+        "fewer than one window of attempts follow the first good one, so nothing confirmed the "
+        "run held; a zero would claim it was stable the instant it recovered"
+    )
+
+
+def test_a_window_too_thin_to_judge_is_not_counted_as_bad() -> None:
+    dense_and_good = tuple(probe_attempt(round(index / 10, 1), sequence=index) for index in range(25))
+    lone_late_failure = probe_attempt(20, sequence=100, outcome="failure")
+
+    ladder = only_ladder(
+        an_observation(windows=(a_partition(),), attempts=(*dense_and_good, lone_late_failure))
+    )
+
+    assert ladder.t_stable == pytest.approx(0.1, abs=0.05), (
+        "the single late failure sits in a window holding too few attempts to judge, so it must "
+        "not be read as instability that pushes stability past the end of the run"
+    )
+
+
+def test_a_layer_that_flaps_settles_when_it_stops_flapping() -> None:
+    flapping_then_steady = (
+        dns_sample(1, ("a",)),
+        dns_sample(2, ("a", "b")),
+        dns_sample(3, ("a",)),
+        dns_sample(4, ("a", "b")),
+        dns_sample(5, ("a", "b")),
+    )
+
+    ladder = only_ladder(
+        an_observation(
+            windows=(a_partition(),),
+            attempts=(probe_attempt(0.5),),
+            states=flapping_then_steady,
+        )
+    )
+
+    dns = ladder.layer("dns")
+    assert dns is not None
+    assert dns.sender_seconds == pytest.approx(4.0), (
+        "the layer settles at the first sample every later sample agrees with, which is when the "
+        "flapping stopped, not the earlier sample that happened to hold the final value once"
+    )
+
+
+def test_a_stepped_probe_clock_blanks_the_reconnect_times() -> None:
+    ladder = only_ladder(
+        an_observation(
+            windows=(a_partition(),),
+            attempts=(
+                probe_attempt(0.5, sequence=0, monotonic_millis=500),
+                probe_attempt(1.0, sequence=1, monotonic_millis=3000),
+            ),
+            states=(dns_sample(2, ("a",)),),
+        )
+    )
+
+    assert ladder.blanked_reason == CLOCK_STEPPED_DURING_THE_RUN, (
+        "the probe process's monotonic and wall clocks disagreed by more than a second, so every "
+        "reconnect time measured from its attempts is untrustworthy and must be blanked"
+    )
+    assert ladder.t_first_success is None
+    dns = ladder.layer("dns")
+    assert dns is not None
+    assert dns.sender_blanked_reason is None, (
+        "the state sampler is a separate process with its own steady clock, so the probe's step "
+        "must not blank the layer attribution the state samples carry"
+    )
+
+
+def test_a_stepped_state_clock_blanks_that_nodes_attribution() -> None:
+    ladder = only_ladder(
+        an_observation(
+            windows=(a_partition(),),
+            attempts=(probe_attempt(0.5, sequence=0),),
+            states=(
+                dns_sample(1, ("a",), monotonic_millis=1000),
+                dns_sample(2, ("a",), monotonic_millis=4000),
+            ),
+        )
+    )
+
+    assert ladder.blanked_reason is None, (
+        "the probe process kept a steady clock, so the reconnect times stay measured even though "
+        "the state sampler on that node stepped"
+    )
+    dns = ladder.layer("dns")
+    assert dns is not None
+    assert dns.sender_blanked_reason == CLOCK_STEPPED_DURING_THE_RUN, (
+        "the state sampler's monotonic and wall clocks disagreed by more than a second on that "
+        "node, so every layer time measured on it is untrustworthy and must be blanked"
     )
 
 

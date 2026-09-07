@@ -8,6 +8,7 @@ from itertools import pairwise
 
 from testbed.arms import DEFAULT_ARM
 
+from .convergence import ConvergenceSummary, derive_convergence
 from .observations import (
     InterfaceSample,
     PacketKey,
@@ -157,6 +158,7 @@ class RunAnalysis:
     memory_breakdowns: tuple[MemoryBreakdown, ...] = ()
     resource_timelines: tuple[ResourceTimeline, ...] = ()
     impairment_spans: tuple[ImpairmentSpan, ...] = ()
+    convergence: ConvergenceSummary | None = None
     arm: str = DEFAULT_ARM
     protocol: str | None = None
 
@@ -201,6 +203,7 @@ def analyse(observations: RunObservations) -> RunAnalysis:
         ),
         resource_timelines=tuple(resource_timelines_in(observations.resources, observations.started_at)),
         impairment_spans=tuple(_impairment_spans_in(ordered_windows, observations.started_at)),
+        convergence=derive_convergence(observations),
     )
 
 
