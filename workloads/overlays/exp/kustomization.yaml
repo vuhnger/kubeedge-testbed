@@ -10,4 +10,4 @@ images:
   - name: ghcr.io/vuhnger/edge-metrics-collector
     newTag: "0.10.0"
   - name: ghcr.io/vuhnger/service-probe
-    newTag: "sha-2cbfd8b"
+    newTag: "sha-27bf284"
