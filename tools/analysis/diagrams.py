@@ -14,6 +14,8 @@ from .style import (
     PARTITION,
     PRIMARY,
     SECONDARY,
+    TITLE_FONT_SIZE,
+    muted_legend,
     publication_style,
     save,
 )
@@ -26,7 +28,6 @@ SIDE_MARGIN = 0.16
 SPACE_ABOVE_FOR_THE_HEADING = 0.66
 SPACE_BELOW_FOR_THE_LEGEND = 0.42
 
-TITLE_FONT_SIZE = 13
 SUBTITLE_FONT_SIZE = 9
 BOX_TITLE_FONT_SIZE = 9.5
 BOX_DETAIL_FONT_SIZE = 8
@@ -285,13 +286,4 @@ def _draw_relation_legend(axes, diagram: Diagram) -> None:
         )
         for relation in relations
     ]
-    legend = axes.legend(
-        handles=handles,
-        loc="lower left",
-        bbox_to_anchor=(0.0, 0.0),
-        ncol=len(handles),
-        frameon=False,
-        fontsize=8,
-    )
-    for text in legend.get_texts():
-        text.set_color(MUTED)
+    muted_legend(axes, handles, fontsize=8, loc="lower left", bbox_to_anchor=(0.0, 0.0), ncol=len(handles))
