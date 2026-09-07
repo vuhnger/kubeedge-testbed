@@ -5,8 +5,23 @@ from dataclasses import fields
 from datetime import datetime, timedelta
 
 import pytest
-from analysis import PartitionWindow, ReceivedPacket, ResourceSample, RunObservations, SentPacket, queries
+from analysis import (
+    PartitionWindow,
+    ReceivedPacket,
+    ResourceSample,
+    RunObservations,
+    SentPacket,
+    queries,
+)
+from analysis import (
+    figures as drawing,
+)
+from analysis.figures import write_figures
 from analysis.metrics import (
+    InterfaceCost,
+    MemoryBreakdown,
+    NodeCost,
+    ProcessCost,
     _delivered_per_second,
     analyse,
     delay_variation_of,
@@ -335,9 +350,6 @@ def numbers_drawn_on(figure) -> list[str]:
 
 def test_every_number_drawn_on_a_figure_carries_its_unit() -> None:
     pytest.importorskip("matplotlib")
-    from analysis import figures as drawing
-    from analysis.metrics import InterfaceCost, MemoryBreakdown, ProcessCost
-
     spread = describe([1_000.0, 1_100.0, 1_200.0, 1_300.0, 1_400.0])
     analysis = analyse(observations_of_one_partition())
     every_figure = [
@@ -371,11 +383,14 @@ def test_every_number_drawn_on_a_figure_carries_its_unit() -> None:
             )
 
 
-def test_every_figure_is_written_as_its_own_file(tmp_path) -> None:
+def test_every_figure_is_written_as_its_own_file_beside_the_report_and_nothing_older(tmp_path) -> None:
     pytest.importorskip("matplotlib")
-    from analysis.figures import write_figures
+    stale = tmp_path / "figures" / "an-earlier-run-delivery-per-phase.png"
+    stale.parent.mkdir(parents=True)
+    stale.write_bytes(b"an earlier run")
+    analysis = analyse(observations_of_one_partition())
 
-    written = write_figures(analyse(observations_of_one_partition()), tmp_path / "figures")
+    written = write_figures(analysis, tmp_path / "figures")
 
     assert [path.name for path in written] == [
         "unit-run-timeline-repetition-1.png",
@@ -388,6 +403,13 @@ def test_every_figure_is_written_as_its_own_file(tmp_path) -> None:
         "README.md",
     ]
     assert all(path.stat().st_size > 0 for path in written)
+    readme = next(path for path in written if path.name == "README.md")
+    assert readme.read_text() == as_markdown(analysis), (
+        "the figures directory and the analyse command described the same run in two wordings, "
+        "and only one of them can be the source a thesis cites"
+    )
+    assert not stale.exists()
+    assert sorted(path.name for path in stale.parent.iterdir()) == sorted(path.name for path in written)
 
 
 def test_a_packet_sent_just_before_the_partition_is_not_counted_inside_it() -> None:
@@ -429,20 +451,6 @@ def test_the_phase_before_a_partition_excludes_the_previous_partition() -> None:
         "second window's baseline, which reads as a service that degrades with every cycle"
     )
     assert second.before.sent > 0
-
-
-def test_the_figures_readme_is_the_run_report(tmp_path) -> None:
-    pytest.importorskip("matplotlib")
-    from analysis.figures import write_figures
-
-    analysis = analyse(observations_of_one_partition())
-    written = write_figures(analysis, tmp_path / "figures")
-
-    readme = next(path for path in written if path.name == "README.md")
-    assert readme.read_text() == as_markdown(analysis), (
-        "the figures directory and the analyse command described the same run in two wordings, "
-        "and only one of them can be the source a thesis cites"
-    )
 
 
 STORAGE_SAMPLED = {
@@ -532,8 +540,6 @@ def test_a_unit_label_states_a_bound_below_its_precision_and_keeps_its_symbol_at
 
 def test_an_axis_counting_packets_is_not_labelled_with_a_column_of_zeroes() -> None:
     pytest.importorskip("matplotlib")
-    from analysis import figures as drawing
-
     nothing_arrived = analyse(
         an_observation(
             run_id="unit-run",
@@ -553,25 +559,8 @@ def test_an_axis_counting_packets_is_not_labelled_with_a_column_of_zeroes() -> N
     assert not [label for label in labels if label.startswith("-0")]
 
 
-def test_regenerating_a_run_leaves_no_figure_from_the_run_before(tmp_path) -> None:
-    pytest.importorskip("matplotlib")
-    from analysis.figures import write_figures
-
-    stale = tmp_path / "figures" / "an-earlier-run-delivery-per-phase.png"
-    stale.parent.mkdir(parents=True)
-    stale.write_bytes(b"an earlier run")
-
-    written = write_figures(analyse(observations_of_one_partition()), tmp_path / "figures")
-
-    assert not stale.exists()
-    assert sorted(path.name for path in stale.parent.iterdir()) == sorted(path.name for path in written)
-
-
 def test_a_node_with_too_few_samples_is_labelled_not_measured_never_zero() -> None:
     pytest.importorskip("matplotlib")
-    from analysis import figures as drawing
-    from analysis.metrics import NodeCost
-
     figure = drawing.cpu_per_node(
         [NodeCost(node="edge-3", intervals=2, cpu_busy_fraction=None, memory_used_bytes=None)]
     )
