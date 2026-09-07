@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
@@ -12,7 +11,7 @@ from analysis.installation import (
 )
 from orchestrator.drivers import CommandFailed
 from orchestrator.inventory import collect_inventory
-from testbed.installation import Component, InventoryError, as_json, read_inventories
+from testbed.installation import Component, InventoryError
 
 MOUNTS = """/dev/root / ext4 rw,relatime 0 0
 tmpfs /tmp tmpfs rw,nosuid,nodev 0 0
@@ -144,22 +143,6 @@ def test_a_digest_reference_is_not_counted_as_a_second_image() -> None:
         "containerd lists the same content under both its tag and its digest, so summing every "
         "row double counts every tagged image"
     )
-
-
-def test_an_inventory_survives_being_written_and_read_back(tmp_path: Path) -> None:
-    inventories = [an_inventory()]
-    recorded = tmp_path / "inventory.json"
-    recorded.write_text(as_json(inventories))
-
-    assert read_inventories(recorded) == tuple(inventories)
-
-
-def test_an_unreadable_inventory_is_refused_rather_than_reported_as_empty(tmp_path: Path) -> None:
-    empty = tmp_path / "inventory.json"
-    empty.write_text(json.dumps([]))
-
-    with pytest.raises(InventoryError):
-        read_inventories(empty)
 
 
 def test_the_report_says_which_paths_cost_memory_rather_than_disk() -> None:

@@ -62,10 +62,10 @@ def _delivery_section(analysis: RunAnalysis) -> str:
 def _delivery_row(scope: str, delivery: Delivery) -> str:
     ratio = delivery.delivery_ratio
     shown = UNDEFINED if ratio is None else f"{ratio:.4f}"
-    return f"| {scope} | {delivery.sent} | {delivered_or_none(delivery)} | {delivery.lost} | {shown} |"
+    return f"| {scope} | {delivery.sent} | {_delivered_or_none(delivery)} | {delivery.lost} | {shown} |"
 
 
-def delivered_or_none(delivery: Delivery) -> str:
+def _delivered_or_none(delivery: Delivery) -> str:
     return UNDEFINED if delivery.sent == 0 else str(delivery.delivered)
 
 

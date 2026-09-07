@@ -5,9 +5,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from itertools import pairwise
 
-from .topology import CLOUD_ROLE, Node, Topology
+from .topology import CLOUD_ROLE, TRAFFIC_ROLE_LABEL, Node, Topology
 
-TRAFFIC_ROLE_LABEL = "testbed.thesis.uio.no/traffic-role"
 ENVIRONMENTS_NEEDED_FOR_A_PIPELINE = 2
 
 

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .destination import emptied_for_figures
-from .formatting import BYTES_IN_A_MEBIBYTE, WHAT_THE_STORAGE_NUMBER_MEANS
+from .formatting import BYTES_IN_A_MEBIBYTE, UNDEFINED, WHAT_THE_STORAGE_NUMBER_MEANS
 from .metrics import (
     ImpairmentSpan,
     InterfaceCost,
@@ -40,7 +40,6 @@ from .units import (
 )
 
 BAR_HALF_WIDTH = 0.19
-NOT_MEASURED = "n/a"
 BAR_WIDTH = 0.42
 BAR_MARGIN = 0.6
 WHISKER_OFFSET_FROM_THE_BAR = 0.24
@@ -606,7 +605,7 @@ def _labelled_bars(axes, bars: Bars, unit: Unit) -> None:
     axes.set_xlim(-BAR_MARGIN, len(bars.labels) - 1 + BAR_MARGIN)
     for position, value in zip(positions, bars.values, strict=True):
         axes.annotate(
-            NOT_MEASURED if value is None else unit.label(value),
+            UNDEFINED if value is None else unit.label(value),
             xy=(position, value or 0.0),
             xytext=(0, 3),
             textcoords="offset points",
@@ -634,7 +633,7 @@ def _bars_or_not_measured(
         if value is not None:
             continue
         axes.annotate(
-            NOT_MEASURED,
+            UNDEFINED,
             xy=(position, 0.0),
             xytext=(0, 3),
             textcoords="offset points",

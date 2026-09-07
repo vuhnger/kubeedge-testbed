@@ -13,6 +13,7 @@ from testbed.installation import (
 )
 
 from .destination import emptied_for_figures
+from .formatting import BYTES_IN_A_MEBIBYTE
 from .style import (
     SERIES_COLOURS,
     blank_axes,
@@ -23,7 +24,6 @@ from .style import (
 )
 from .units import MEBIBYTES
 
-MEBIBYTE = 1024**2
 FIGURE_HEIGHT_PER_ROW_INCHES = 0.46
 FIGURE_HEIGHT_PER_BAR_INCHES = 0.17
 FIGURE_BASE_HEIGHT_INCHES = 1.7
@@ -178,7 +178,7 @@ def _component_mebibytes(inventory: NodeInventory, row: str) -> float:
         if not component.is_installed:
             continue
         if _component_row(component.label, component.costs_memory_rather_than_disk) == row:
-            return (component.size_bytes or 0) / MEBIBYTE
+            return _mebibytes(component.size_bytes or 0)
     return 0.0
 
 
@@ -193,14 +193,14 @@ def _repository_rows_across(inventories: Sequence[NodeInventory]) -> list[str]:
 def _repository_mebibytes(inventory: NodeInventory, name: str) -> float:
     for repository in repositories_on(inventory):
         if repository.name == name:
-            return repository.unique_bytes / MEBIBYTE
+            return _mebibytes(repository.unique_bytes)
     return 0.0
 
 
 def _filesystem_clause(inventories: Sequence[NodeInventory]) -> str:
     described = [
         f"{filesystem.mount_point} is {filesystem.kind} and holds "
-        f"{filesystem.used_bytes / MEBIBYTE:.0f} of {filesystem.total_bytes / MEBIBYTE:.0f} MiB"
+        f"{_mebibytes(filesystem.used_bytes):.0f} of {_mebibytes(filesystem.total_bytes):.0f} MiB"
         for filesystem in inventories[0].filesystems
     ]
     return f"On {inventories[0].node}, {', '.join(described)}."
@@ -209,7 +209,7 @@ def _filesystem_clause(inventories: Sequence[NodeInventory]) -> str:
 def _retention_clause(inventories: Sequence[NodeInventory]) -> str:
     retained = [
         f"{repository.tag_count} tags of {repository.name.rsplit('/', 1)[-1]} "
-        f"at {repository.bytes_per_tag / MEBIBYTE:.1f} MiB each"
+        f"at {_mebibytes(repository.bytes_per_tag):.1f} MiB each"
         for repository in repositories_on(inventories[0])
         if repository.tag_count > 1
     ]
@@ -233,7 +233,7 @@ def as_markdown(inventories: Sequence[NodeInventory]) -> str:
 def _filesystem_table(inventories: Sequence[NodeInventory]) -> str:
     rows = [
         f"| {inventory.node} | {filesystem.mount_point} | {filesystem.kind} | "
-        f"{filesystem.used_bytes / MEBIBYTE:.1f} | {filesystem.total_bytes / MEBIBYTE:.1f} |"
+        f"{_mebibytes(filesystem.used_bytes):.1f} | {_mebibytes(filesystem.total_bytes):.1f} |"
         for inventory in inventories
         for filesystem in inventory.filesystems
     ]
@@ -253,7 +253,7 @@ def _component_table(inventories: Sequence[NodeInventory]) -> str:
 def _repository_table(inventories: Sequence[NodeInventory]) -> str:
     rows = [
         f"| {inventory.node} | {repository.name} | {repository.tag_count} | "
-        f"{repository.bytes_per_tag / MEBIBYTE:.1f} | {repository.unique_bytes / MEBIBYTE:.1f} |"
+        f"{_mebibytes(repository.bytes_per_tag):.1f} | {_mebibytes(repository.unique_bytes):.1f} |"
         for inventory in inventories
         for repository in repositories_on(inventory)
     ]
@@ -264,8 +264,8 @@ def _store_reconciliation(inventories: Sequence[NodeInventory]) -> str:
     rows = []
     for inventory in inventories:
         store = _image_store_of(inventory)
-        occupied = "not measured" if store is None else f"{store / MEBIBYTE:.1f}"
-        rows.append(f"| {inventory.node} | {inventory.unique_image_bytes / MEBIBYTE:.1f} | {occupied} |")
+        occupied = "not measured" if store is None else f"{_mebibytes(store):.1f}"
+        rows.append(f"| {inventory.node} | {_mebibytes(inventory.unique_image_bytes):.1f} | {occupied} |")
     return _table(("node", "MiB downloaded", "MiB the store occupies"), rows)
 
 
@@ -282,10 +282,14 @@ def _table(headers: Sequence[str], rows: Sequence[str]) -> str:
 
 
 def _size(size_bytes: int | None) -> str:
-    return "not installed" if size_bytes is None else f"{size_bytes / MEBIBYTE:.1f}"
+    return "not installed" if size_bytes is None else f"{_mebibytes(size_bytes):.1f}"
 
 
 def _backing(component) -> str:
     if component.filesystem is None:
         return "n/a"
     return "memory" if component.costs_memory_rather_than_disk else "disk"
+
+
+def _mebibytes(byte_count: float) -> float:
+    return byte_count / BYTES_IN_A_MEBIBYTE
