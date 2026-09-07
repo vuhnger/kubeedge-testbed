@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import yaml
-from analysis import ResourceSample
+from analysis import ResourceSample, RunObservations
 from orchestrator import drivers
 from orchestrator.drivers import RemoteShell
 
@@ -35,6 +35,8 @@ MINIMAL_MANIFEST = {
 }
 
 RemoteCommandAnswer = Callable[[list[str], int], str]
+
+START = datetime(2026, 8, 25, 12, 0, tzinfo=UTC)
 
 
 def write_plan(directory: Path, document: dict) -> Path:
@@ -101,6 +103,23 @@ def resource_samples(started_at: datetime, **overrides) -> tuple[ResourceSample,
         return ResourceSample(**fields)
 
     return tuple(sample_at(index) for index in range(1, 9))
+
+
+def an_observation(**overrides) -> RunObservations:
+    return RunObservations(
+        **{"run_id": "unit", "plan": "unit", "environment": "unit", "started_at": START, **overrides}
+    )
+
+
+class FrozenClock:
+    def __init__(self) -> None:
+        self._now = datetime(2026, 8, 24, 12, 0, tzinfo=UTC)
+
+    def advance(self, seconds: float) -> None:
+        self._now += timedelta(seconds=seconds)
+
+    def __call__(self) -> datetime:
+        return self._now
 
 
 class RecordingCursor:

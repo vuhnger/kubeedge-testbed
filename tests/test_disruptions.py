@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
-
 import pytest
+from conftest import FrozenClock
 from orchestrator.disruptions import (
     POD_FIELD_SEPARATOR,
     ChurnNeverRecovered,
@@ -15,17 +14,6 @@ from orchestrator.plan import CYCLE_PARSERS, Impairment, PartitionCycle, PodChur
 TARGET = "staging-edge-2"
 OLD_POD = ("uid-old", "mgen-receiver-old", "10.42.1.9", "True")
 NEW_POD = ("uid-new", "mgen-receiver-new", "10.42.1.10", "True")
-
-
-class TickingClock:
-    def __init__(self) -> None:
-        self._now = datetime(2026, 9, 7, 12, 0, tzinfo=UTC)
-
-    def sleep(self, seconds: float) -> None:
-        self._now += timedelta(seconds=seconds)
-
-    def __call__(self) -> datetime:
-        return self._now
 
 
 class KubectlSeeing:
@@ -45,13 +33,13 @@ class KubectlSeeing:
         return [command for command in self.commands if "delete pod" in command]
 
 
-def a_churn(kubectl: KubectlSeeing, clock: TickingClock) -> PodChurnDisruptor:
+def a_churn(kubectl: KubectlSeeing, clock: FrozenClock) -> PodChurnDisruptor:
     return PodChurnDisruptor(
         kubectl=kubectl,
         namespace="testbed-system",
         pod_selector="app.kubernetes.io/name=mgen-receiver",
         now=clock,
-        sleep=clock.sleep,
+        sleep=clock.advance,
         seconds_between_pod_checks=2,
     )
 
@@ -61,7 +49,7 @@ def a_churn_cycle(ready_timeout_seconds: int = 30) -> PodChurnCycle:
 
 
 def test_a_churn_recovery_is_stamped_when_the_new_pod_is_ready_not_when_it_was_deleted() -> None:
-    clock = TickingClock()
+    clock = FrozenClock()
     terminating = ("uid-old", "mgen-receiver-old", "10.42.1.9", "False")
     pending = ("uid-new", "mgen-receiver-new", "", "")
     kubectl = KubectlSeeing([[OLD_POD], [terminating], [terminating, pending], [pending], [NEW_POD]])
@@ -77,7 +65,7 @@ def test_a_churn_recovery_is_stamped_when_the_new_pod_is_ready_not_when_it_was_d
 
 
 def test_churn_refuses_when_no_ready_receiver_pod_exists_on_the_target_node() -> None:
-    clock = TickingClock()
+    clock = FrozenClock()
     kubectl = KubectlSeeing([[("uid-old", "mgen-receiver-old", "10.42.1.9", "False")]])
 
     with pytest.raises(NoReadyPodToChurn, match="0 ready pods"):
@@ -87,7 +75,7 @@ def test_churn_refuses_when_no_ready_receiver_pod_exists_on_the_target_node() ->
 
 
 def test_churn_refuses_when_two_ready_receiver_pods_share_the_target_node() -> None:
-    clock = TickingClock()
+    clock = FrozenClock()
     kubectl = KubectlSeeing([[OLD_POD, NEW_POD]])
 
     with pytest.raises(NoReadyPodToChurn, match="2 ready pods"):
@@ -100,7 +88,7 @@ def test_churn_refuses_when_two_ready_receiver_pods_share_the_target_node() -> N
 
 
 def test_a_pod_that_never_comes_back_fails_the_cycle_at_the_timeout() -> None:
-    clock = TickingClock()
+    clock = FrozenClock()
     kubectl = KubectlSeeing([[OLD_POD], [("uid-new", "mgen-receiver-new", "", "False")]])
 
     with pytest.raises(ChurnNeverRecovered, match="within 30s"):
@@ -108,7 +96,7 @@ def test_a_pod_that_never_comes_back_fails_the_cycle_at_the_timeout() -> None:
 
 
 def test_the_old_pod_becoming_ready_again_is_not_mistaken_for_recovery() -> None:
-    clock = TickingClock()
+    clock = FrozenClock()
     kubectl = KubectlSeeing([[OLD_POD], [OLD_POD]])
 
     with pytest.raises(ChurnNeverRecovered):
@@ -116,7 +104,7 @@ def test_the_old_pod_becoming_ready_again_is_not_mistaken_for_recovery() -> None
 
 
 def test_restoring_after_churn_never_deletes_anything() -> None:
-    clock = TickingClock()
+    clock = FrozenClock()
     kubectl = KubectlSeeing([[NEW_POD]])
 
     a_churn(kubectl, clock).restore(TARGET)
@@ -125,7 +113,7 @@ def test_restoring_after_churn_never_deletes_anything() -> None:
 
 
 def test_a_pod_without_an_address_yet_is_read_as_not_ready() -> None:
-    clock = TickingClock()
+    clock = FrozenClock()
     kubectl = KubectlSeeing([[("uid-new", "mgen-receiver-new", "", "")]])
 
     with pytest.raises(NoReadyPodToChurn):
@@ -133,7 +121,7 @@ def test_a_pod_without_an_address_yet_is_read_as_not_ready() -> None:
 
 
 def test_the_churn_disruptor_refuses_a_partition_cycle() -> None:
-    clock = TickingClock()
+    clock = FrozenClock()
     partition = PartitionCycle(
         target_node=TARGET,
         impairment=Impairment(delay_ms=0, jitter_ms=0, loss_percent=100.0),
@@ -157,7 +145,7 @@ def test_every_cycle_kind_a_plan_can_name_has_a_disruptor() -> None:
         cloud_node="unit-cloud-1",
     )
 
-    wired = environment.disruptors(now=TickingClock(), sleep=lambda seconds: None)
+    wired = environment.disruptors(now=FrozenClock(), sleep=lambda seconds: None)
 
     assert set(wired) == set(CYCLE_PARSERS), (
         "a cycle kind the plan loader accepts but no environment can drive would be refused "

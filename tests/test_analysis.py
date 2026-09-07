@@ -1,10 +1,22 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+import re
+from dataclasses import fields
+from datetime import datetime, timedelta
 
 import pytest
-from analysis import PartitionWindow, ReceivedPacket, ResourceSample, RunObservations, SentPacket
-from analysis.metrics import analyse, delay_variation_of, loss_bursts_in, node_costs_in
+from analysis import PartitionWindow, ReceivedPacket, ResourceSample, RunObservations, SentPacket, queries
+from analysis.metrics import (
+    _delivered_per_second,
+    analyse,
+    delay_variation_of,
+    interface_costs_in,
+    loss_bursts_in,
+    memory_breakdowns_in,
+    node_costs_in,
+)
+from analysis.observations import InterfaceSample, ProcessSample
+from analysis.queries import MixedProtocols, read_run
 from analysis.report import as_markdown
 from analysis.statistics import (
     SMALLEST_SAMPLE_WORTH_SUMMARISING,
@@ -13,9 +25,8 @@ from analysis.statistics import (
     median_of,
     nearest_rank_percentile,
 )
-from conftest import AnsweringCursor, resource_samples
-
-START = datetime(2026, 8, 25, 12, 0, tzinfo=UTC)
+from analysis.units import MEBIBYTES, PER_CENT
+from conftest import START, AnsweringCursor, an_observation, resource_samples
 
 
 def at(second: float) -> datetime:
@@ -63,11 +74,7 @@ def test_taking_a_percentile_of_nothing_is_an_error_not_a_zero() -> None:
 
 
 def test_a_phase_that_sent_nothing_has_no_delivery_ratio() -> None:
-    observations = RunObservations(
-        run_id="empty",
-        plan="unit",
-        environment="staging",
-        started_at=START,
+    observations = an_observation(
         windows=(PartitionWindow(repetition=1, target_node="edge", impaired_at=at(0), recovered_at=at(20)),),
     )
 
@@ -85,14 +92,7 @@ def test_packets_are_matched_by_sequence_and_not_by_timestamp() -> None:
         for packet in sent
     )
 
-    observations = RunObservations(
-        run_id="offset-clock",
-        plan="unit",
-        environment="staging",
-        started_at=START,
-        sent=sent,
-        received=arrived_far_too_late,
-    )
+    observations = an_observation(sent=sent, received=arrived_far_too_late)
 
     assert analyse(observations).overall.delivered == 10, (
         "the receiver clock can be minutes off, so delivery must be decided by sequence number"
@@ -103,11 +103,7 @@ def test_a_packet_is_assigned_to_a_phase_by_when_its_sender_emitted_it() -> None
     sent = sent_every_tenth_of_a_second(300)
     survived = tuple(packet for packet in sent if packet.sent_at < at(10) or packet.sent_at > at(20))
 
-    observations = RunObservations(
-        run_id="phases",
-        plan="unit",
-        environment="staging",
-        started_at=START,
+    observations = an_observation(
         sent=sent,
         received=delivered(survived),
         windows=(PartitionWindow(repetition=1, target_node="edge", impaired_at=at(10), recovered_at=at(20)),),
@@ -126,11 +122,7 @@ def test_the_observed_outage_can_outlast_the_impairment_that_caused_it() -> None
     reconverged_at = at(35)
     survived = tuple(packet for packet in sent if packet.sent_at < at(10) or packet.sent_at >= reconverged_at)
 
-    observations = RunObservations(
-        run_id="backoff",
-        plan="unit",
-        environment="staging",
-        started_at=START,
+    observations = an_observation(
         sent=sent,
         received=delivered(survived),
         windows=(PartitionWindow(repetition=1, target_node="edge", impaired_at=at(10), recovered_at=at(20)),),
@@ -149,11 +141,7 @@ def test_a_partition_that_never_recovers_reports_no_recovery_rather_than_zero() 
     sent = sent_every_tenth_of_a_second(300)
     survived = tuple(packet for packet in sent if packet.sent_at < at(10))
 
-    observations = RunObservations(
-        run_id="never-came-back",
-        plan="unit",
-        environment="staging",
-        started_at=START,
+    observations = an_observation(
         sent=sent,
         received=delivered(survived),
         windows=(PartitionWindow(repetition=1, target_node="edge", impaired_at=at(10), recovered_at=at(20)),),
@@ -243,20 +231,30 @@ def test_a_counter_that_went_backwards_is_dropped_rather_than_reported_as_negati
     assert cost.cpu_busy_fraction is None
 
 
-def test_the_report_names_every_undefined_number_instead_of_printing_a_zero() -> None:
-    observations = RunObservations(
-        run_id="nothing-happened",
-        plan="unit",
-        environment="staging",
-        started_at=START,
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "n/a",
+        "nearest-rank",
+        "unmeasured rather than low",
+        "unmeasured rather than absent",
+        "no kube-proxy",
+        "netem loss 100%",
+        "matched by flow and sequence number, never by timestamp",
+    ],
+)
+def test_the_report_names_what_it_did_not_measure_and_how_it_read_what_it_did(phrase: str) -> None:
+    observations = an_observation(
         windows=(PartitionWindow(repetition=1, target_node="edge", impaired_at=at(0), recovered_at=at(20)),),
     )
 
     report = as_markdown(analyse(observations))
 
-    assert "n/a" in report
+    assert phrase in report, (
+        "a missing cost section reads as a cost of nothing, a zero reads as total loss, and a "
+        "delivery ratio means nothing to a reader who does not know EdgeMesh proxies the service"
+    )
     assert "0.0000" not in report
-    assert "nearest-rank" in report
 
 
 def test_a_stepped_clock_makes_the_run_report_no_delay_at_all() -> None:
@@ -280,9 +278,6 @@ def test_a_stepped_clock_makes_the_run_report_no_delay_at_all() -> None:
 
 
 def test_interface_counters_become_rates_and_a_backwards_counter_is_dropped() -> None:
-    from analysis.metrics import interface_costs_in
-    from analysis.observations import InterfaceSample
-
     def sample(second: float, sent_bytes: int) -> InterfaceSample:
         return InterfaceSample(
             node="edge",
@@ -304,33 +299,13 @@ def test_interface_counters_become_rates_and_a_backwards_counter_is_dropped() ->
     assert costs[0].intervals == 4
 
 
-def test_a_run_without_node_samples_says_so_instead_of_omitting_the_cost() -> None:
-    observations = RunObservations(
-        run_id="unit",
-        plan="unit",
-        environment="unit",
-        started_at=START,
-        sent=sent_every_tenth_of_a_second(10),
-    )
-
-    report = as_markdown(analyse(observations))
-
-    assert "unmeasured rather than low" in report, (
-        "a missing cost section reads as a cost of nothing, which is the opposite of what no samples means"
-    )
-    assert "unmeasured rather than absent" in report
-
-
 UNIT_SYMBOLS = ("%", "MiB", "B/s", "pkt/s", "s")
 
 
 def observations_of_one_partition() -> RunObservations:
     sent = sent_every_tenth_of_a_second(200)
-    return RunObservations(
+    return an_observation(
         run_id="unit-run",
-        plan="unit",
-        environment="unit",
-        started_at=START,
         sent=sent,
         received=delivered(sent[:50] + sent[150:]),
         windows=(
@@ -362,7 +337,6 @@ def test_every_number_drawn_on_a_figure_carries_its_unit() -> None:
     pytest.importorskip("matplotlib")
     from analysis import figures as drawing
     from analysis.metrics import InterfaceCost, MemoryBreakdown, ProcessCost
-    from analysis.statistics import describe
 
     spread = describe([1_000.0, 1_100.0, 1_200.0, 1_300.0, 1_400.0])
     analysis = analyse(observations_of_one_partition())
@@ -417,8 +391,6 @@ def test_every_figure_is_written_as_its_own_file(tmp_path) -> None:
 
 
 def test_a_packet_sent_just_before_the_partition_is_not_counted_inside_it() -> None:
-    from analysis.metrics import _delivered_per_second
-
     window = PartitionWindow(repetition=1, target_node="edge", impaired_at=at(10), recovered_at=at(30))
     just_before = SentPacket(protocol="UDP", flow=1, sequence=0, sent_at=at(9.5))
     delivered_at = {("UDP", 1, 0): at(9.5)}
@@ -437,11 +409,7 @@ def test_the_phase_before_a_partition_excludes_the_previous_partition() -> None:
     lost_in_the_first_partition = {
         (packet.flow, packet.sequence) for packet in sent if at(10) <= packet.sent_at <= at(20)
     }
-    observations = RunObservations(
-        run_id="unit",
-        plan="unit",
-        environment="unit",
-        started_at=START,
+    observations = an_observation(
         sent=sent,
         received=delivered(
             tuple(
@@ -463,25 +431,6 @@ def test_the_phase_before_a_partition_excludes_the_previous_partition() -> None:
     assert second.before.sent > 0
 
 
-def test_the_report_says_why_the_service_path_needs_edgemesh() -> None:
-    observations = RunObservations(
-        run_id="unit",
-        plan="unit",
-        environment="unit",
-        started_at=START,
-        sent=sent_every_tenth_of_a_second(10),
-    )
-
-    report = as_markdown(analyse(observations))
-
-    assert "no kube-proxy" in report, (
-        "a delivery ratio means nothing to a reader who does not know that the "
-        "service name only resolves because EdgeMesh proxies it"
-    )
-    assert "netem loss 100%" in report
-    assert "matched by flow and sequence number, never by timestamp" in report
-
-
 def test_the_figures_readme_is_the_run_report(tmp_path) -> None:
     pytest.importorskip("matplotlib")
     from analysis.figures import write_figures
@@ -496,49 +445,33 @@ def test_the_figures_readme_is_the_run_report(tmp_path) -> None:
     )
 
 
-def test_storage_is_reported_as_unmeasured_when_the_collector_did_not_sample_it() -> None:
-    started_at = datetime(2026, 8, 25, 9, 0, tzinfo=UTC)
-    observations = RunObservations(
-        run_id="no-storage",
-        plan="plan",
-        environment="staging",
-        started_at=started_at,
-        resources=resource_samples(started_at),
-    )
+STORAGE_SAMPLED = {
+    "storage_total_bytes": 1_000_000_000,
+    "storage_free_bytes": lambda index: 400_000_000 - index * 1_000_000,
+}
+
+
+@pytest.mark.parametrize(
+    ("storage", "phrase"),
+    [
+        pytest.param({}, "unmeasured rather than zero", id="collected before statfs was sampled"),
+        pytest.param(STORAGE_SAMPLED, "Read the level, not the slope", id="storage sampled"),
+    ],
+)
+def test_the_report_says_what_the_storage_number_does_and_does_not_mean(storage: dict, phrase: str) -> None:
+    observations = an_observation(resources=resource_samples(START, **storage))
 
     report = as_markdown(analyse(observations))
 
-    assert "unmeasured rather than zero" in report, (
+    assert phrase in report, (
         "a run collected before statfs sampling existed has no storage number, and a zero would "
-        "read as an empty disk"
-    )
-
-
-def test_the_report_says_the_storage_slope_belongs_to_the_traffic_generator() -> None:
-    started_at = datetime(2026, 8, 25, 9, 0, tzinfo=UTC)
-    observations = RunObservations(
-        run_id="with-storage",
-        plan="plan",
-        environment="staging",
-        started_at=started_at,
-        resources=resource_samples(
-            started_at,
-            storage_total_bytes=1_000_000_000,
-            storage_free_bytes=lambda index: 400_000_000 - index * 1_000_000,
-        ),
-    )
-
-    report = as_markdown(analyse(observations))
-
-    assert "Read the level, not the slope" in report, (
-        "the mgen packet log lands on the same filesystem, so a rising line reads as a KubeEdge "
-        "cost when it is the instrument writing"
+        "read as an empty disk; once sampled, the mgen packet log lands on the same filesystem, so "
+        "a rising line reads as a KubeEdge cost when it is the instrument writing"
     )
 
 
 def test_storage_used_is_the_size_minus_what_is_free() -> None:
-    started_at = datetime(2026, 8, 25, 9, 0, tzinfo=UTC)
-    samples = resource_samples(started_at, storage_total_bytes=1_000_000_000, storage_free_bytes=400_000_000)
+    samples = resource_samples(START, storage_total_bytes=1_000_000_000, storage_free_bytes=400_000_000)
 
     cost = node_costs_in(samples)[0]
 
@@ -547,14 +480,12 @@ def test_storage_used_is_the_size_minus_what_is_free() -> None:
     assert cost.storage_total_bytes == 1_000_000_000
 
 
-def _process_samples(started_at: datetime) -> tuple:
-    from analysis.observations import ProcessSample
-
+def _process_samples() -> tuple[ProcessSample, ...]:
     programs = {"edgecore": 716_800_000, "edgemesh-agent": 41_000_000, "containerd": 90_000_000}
     return tuple(
         ProcessSample(
             node="edge",
-            observed_at=started_at + timedelta(seconds=index * 5),
+            observed_at=at(index * 5),
             process=program,
             process_count=1,
             memory_bytes=bytes_used,
@@ -566,12 +497,9 @@ def _process_samples(started_at: datetime) -> tuple:
 
 
 def test_the_memory_the_processes_do_not_explain_is_reported_as_its_own_share() -> None:
-    from analysis.metrics import memory_breakdowns_in, node_costs_in
+    resources = resource_samples(START, memory_available_bytes=1_000_000_000)
 
-    started_at = datetime(2026, 8, 25, 9, 0, tzinfo=UTC)
-    resources = resource_samples(started_at, memory_available_bytes=1_000_000_000)
-
-    breakdown = memory_breakdowns_in(_process_samples(started_at), node_costs_in(resources))[0]
+    breakdown = memory_breakdowns_in(_process_samples(), node_costs_in(resources))[0]
 
     assert breakdown.attributed_bytes == 847_800_000
     assert breakdown.unattributed_bytes == 152_200_000, (
@@ -581,11 +509,7 @@ def test_the_memory_the_processes_do_not_explain_is_reported_as_its_own_share() 
 
 
 def test_the_programs_are_ordered_by_how_much_they_use() -> None:
-    from analysis.metrics import memory_breakdowns_in
-
-    started_at = datetime(2026, 8, 25, 9, 0, tzinfo=UTC)
-
-    breakdown = memory_breakdowns_in(_process_samples(started_at), [])[0]
+    breakdown = memory_breakdowns_in(_process_samples(), [])[0]
 
     assert [process.process for process in breakdown.processes] == [
         "edgecore",
@@ -598,16 +522,9 @@ def test_the_programs_are_ordered_by_how_much_they_use() -> None:
     )
 
 
-def test_a_size_too_small_to_round_is_stated_as_a_bound_rather_than_zero() -> None:
-    from analysis.units import MEBIBYTES
-
+def test_a_unit_label_states_a_bound_below_its_precision_and_keeps_its_symbol_at_any_precision() -> None:
     assert MEBIBYTES.label(0.04) == "<0.1 MiB"
     assert MEBIBYTES.label(0.0) == "0.0 MiB"
-
-
-def test_asking_for_fewer_decimals_keeps_the_unit() -> None:
-    from analysis.units import PER_CENT
-
     assert PER_CENT.label(23.34) == "23.3%"
     assert PER_CENT.rounded_to(0).label(23.34) == "23%"
     assert PER_CENT.rounded_to(2).label(23.34) == "23.34%"
@@ -618,11 +535,8 @@ def test_an_axis_counting_packets_is_not_labelled_with_a_column_of_zeroes() -> N
     from analysis import figures as drawing
 
     nothing_arrived = analyse(
-        RunObservations(
+        an_observation(
             run_id="unit-run",
-            plan="unit",
-            environment="unit",
-            started_at=START,
             sent=sent_every_tenth_of_a_second(200),
             received=(),
             windows=observations_of_one_partition().windows,
@@ -672,15 +586,10 @@ def test_a_node_with_too_few_samples_is_labelled_not_measured_never_zero() -> No
 
 
 def test_the_report_names_the_impairments_recovery_never_followed() -> None:
-    from analysis.report import as_markdown
-
     sent = sent_every_tenth_of_a_second(200)
     analysis = analyse(
-        RunObservations(
+        an_observation(
             run_id="unit-run",
-            plan="unit",
-            environment="unit",
-            started_at=START,
             sent=sent,
             received=delivered(sent[:50]),
             windows=observations_of_one_partition().windows,
@@ -706,14 +615,7 @@ def test_packets_with_the_same_flow_and_sequence_but_different_protocols_never_m
         )
         for packet in sent_over_udp
     )
-    observations = RunObservations(
-        run_id="mixed",
-        plan="unit",
-        environment="staging",
-        started_at=START,
-        sent=sent_over_udp,
-        received=received_over_tcp,
-    )
+    observations = an_observation(sent=sent_over_udp, received=received_over_tcp)
 
     assert analyse(observations).overall.delivered == 0, (
         "mgen numbers UDP and TCP flows independently, so a TCP packet with the same flow and "
@@ -722,9 +624,6 @@ def test_packets_with_the_same_flow_and_sequence_but_different_protocols_never_m
 
 
 def test_a_run_with_udp_and_tcp_is_refused_until_a_protocol_is_named() -> None:
-    from analysis import queries
-    from analysis.queries import MixedProtocols, read_run
-
     cursor = AnsweringCursor(
         {
             queries.RUN: [("unit", "staging", START, "edgemesh")],
@@ -744,9 +643,6 @@ def test_a_run_with_udp_and_tcp_is_refused_until_a_protocol_is_named() -> None:
 
 
 def test_a_run_with_one_protocol_needs_no_protocol_named() -> None:
-    from analysis import queries
-    from analysis.queries import read_run
-
     cursor = AnsweringCursor(
         {
             queries.RUN: [("unit", "staging", START, "edgemesh")],
@@ -758,9 +654,6 @@ def test_a_run_with_one_protocol_needs_no_protocol_named() -> None:
 
 
 def test_a_run_that_sent_nothing_has_no_protocol_and_no_packets() -> None:
-    from analysis import queries
-    from analysis.queries import read_run
-
     cursor = AnsweringCursor({queries.RUN: [("unit", "staging", START, "edgemesh")]})
 
     observations = read_run(cursor, "idle")
@@ -773,12 +666,6 @@ def test_a_run_that_sent_nothing_has_no_protocol_and_no_packets() -> None:
 
 
 def test_each_query_names_its_columns_in_the_order_of_the_dataclass_it_fills() -> None:
-    import re
-    from dataclasses import fields
-
-    from analysis import queries
-    from analysis.observations import InterfaceSample, ProcessSample
-
     filled_by = (
         (queries.SENT, SentPacket),
         (queries.RECEIVED, ReceivedPacket),

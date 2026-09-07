@@ -9,6 +9,9 @@ from testbed import TopologyError, load_topology, load_versions, render_all
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 TOPOLOGY_FILES = sorted((REPOSITORY_ROOT / "topology").glob("*.yaml"))
 MOVING_IMAGE_TAGS = ("main", "latest", "")
+EDGE_METRICS_COLLECTOR_DAEMONSET = yaml.safe_load(
+    (REPOSITORY_ROOT / "workloads/base/edge-metrics-collector/daemonset.yaml").read_text()
+)
 
 MINIMAL_TOPOLOGY = {
     "environment": "unit",
@@ -25,12 +28,6 @@ def write_topology(directory: Path, document: dict) -> Path:
     path = directory / "unit.yaml"
     path.write_text(yaml.safe_dump(document))
     return path
-
-
-@pytest.mark.parametrize("path", TOPOLOGY_FILES, ids=lambda path: path.stem)
-def test_every_committed_topology_loads(path: Path) -> None:
-    topology = load_topology(path)
-    assert topology.nodes
 
 
 @pytest.mark.parametrize("path", TOPOLOGY_FILES, ids=lambda path: path.stem)
@@ -188,11 +185,9 @@ def test_workloads_that_schedule_on_edge_nodes_are_labelled_for_edge_dns(path: P
 
 
 def test_the_metrics_collector_runs_as_the_user_that_owns_its_spool() -> None:
-    daemonset_path = REPOSITORY_ROOT / "workloads/base/edge-metrics-collector/daemonset.yaml"
     defaults_path = REPOSITORY_ROOT / "infra/ansible/roles/edge_node/defaults/main.yaml"
 
-    daemonset = yaml.safe_load(daemonset_path.read_text())
-    container = daemonset["spec"]["template"]["spec"]["containers"][0]
+    container = EDGE_METRICS_COLLECTOR_DAEMONSET["spec"]["template"]["spec"]["containers"][0]
     declared_user = container["securityContext"]["runAsUser"]
 
     expected_owner = yaml.safe_load(defaults_path.read_text())["edge_spool_owner_uid"]
@@ -204,10 +199,7 @@ def test_the_metrics_collector_runs_as_the_user_that_owns_its_spool() -> None:
 
 
 def test_the_spool_lives_outside_the_tmpfs_that_openwrt_mounts_on_var() -> None:
-    daemonset = yaml.safe_load(
-        (REPOSITORY_ROOT / "workloads/base/edge-metrics-collector/daemonset.yaml").read_text()
-    )
-    volumes = daemonset["spec"]["template"]["spec"]["volumes"]
+    volumes = EDGE_METRICS_COLLECTOR_DAEMONSET["spec"]["template"]["spec"]["volumes"]
     spool = next(volume for volume in volumes if volume["name"] == "spool")
 
     assert not spool["hostPath"]["path"].startswith("/var/"), (

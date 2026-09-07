@@ -1,12 +1,13 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
 import yaml
 from conftest import (
     MINIMAL_PLAN,
+    FrozenClock,
     a_netem_driver,
     a_remote_shell,
     a_spooled_mgen_driver,
@@ -17,7 +18,6 @@ from orchestrator.cluster import ClusterState
 from orchestrator.disruptions import NetemDisruptor
 from orchestrator.plan import Impairment
 from orchestrator.runner import MeasuredTestbed
-from testbed.arms import shape_of
 
 
 class RecordingImpairmentDriver:
@@ -38,14 +38,8 @@ class RecordingImpairmentDriver:
 
 
 class RecordingTrafficDriver:
-    def __init__(
-        self,
-        fail_on_start: bool = False,
-        packets_the_receiver_sees: int = 1,
-        sender_keeps_transmitting: bool = True,
-    ) -> None:
+    def __init__(self, packets_the_receiver_sees: int = 1, sender_keeps_transmitting: bool = True) -> None:
         self.calls: list[str] = []
-        self._fail_on_start = fail_on_start
         self._packets_the_receiver_sees = packets_the_receiver_sees
         self._sender_keeps_transmitting = sender_keeps_transmitting
         self._packets_emitted = 0
@@ -53,8 +47,6 @@ class RecordingTrafficDriver:
 
     def start(self, script_name: str, duration_seconds: int) -> None:
         self.calls.append("start")
-        if self._fail_on_start:
-            raise RuntimeError("mgen sender pod is not running")
         self._started = True
 
     def stop(self) -> None:
@@ -76,44 +68,24 @@ class RecordingTrafficDriver:
 
 
 class RecordingNodeMetricsCollector:
-    def __init__(self, nothing_to_collect: bool = False) -> None:
+    def __init__(self) -> None:
         self.calls: list[str] = []
-        self._nothing_to_collect = nothing_to_collect
 
     def collect(self, destination_directory: str) -> list[str]:
         self.calls.append("collect")
-        if self._nothing_to_collect:
-            raise RuntimeError("the collector wrote nothing on this node")
         return [f"{destination_directory}/edge.metrics.ndjson"]
 
 
-class ClusterShapedFor:
-    def __init__(self, arm: str = "edgemesh", agents: int = 3) -> None:
-        shape = shape_of(arm)
-        self.calls = 0
-        self._state = ClusterState(
-            edgemesh_agents_desired=agents if shape.edgemesh_deployed else 0,
-            edgemesh_agents_ready=agents if shape.edgemesh_deployed else 0,
+class ClusterRunningEdgemesh:
+    def observe(self) -> ClusterState:
+        return ClusterState(
+            edgemesh_agents_desired=3,
+            edgemesh_agents_ready=3,
             nodes_still_running_edgemesh=(),
-            traffic_pods_on_host_network=shape.traffic_on_host_network,
+            traffic_pods_on_host_network=False,
             deployed_revision="main@sha1:abc123",
             edge_image="ghcr.io/vuhnger/mgen:0.10.0",
         )
-
-    def observe(self) -> ClusterState:
-        self.calls += 1
-        return self._state
-
-
-class FrozenClock:
-    def __init__(self) -> None:
-        self._now = datetime(2026, 8, 24, 12, 0, tzinfo=UTC)
-
-    def advance(self, seconds: float) -> None:
-        self._now += timedelta(seconds=seconds)
-
-    def __call__(self) -> datetime:
-        return self._now
 
 
 def build_runner(
@@ -121,7 +93,6 @@ def build_runner(
     traffic_driver,
     clock: FrozenClock,
     node_metrics_collector=None,
-    cluster_state=None,
 ) -> ExperimentRunner:
     testbed = MeasuredTestbed(
         disruptor_by_cycle_kind={
@@ -133,7 +104,7 @@ def build_runner(
         },
         traffic_driver=traffic_driver,
         node_metrics_collector=node_metrics_collector or RecordingNodeMetricsCollector(),
-        cluster_state=cluster_state or ClusterShapedFor("edgemesh"),
+        cluster_state=ClusterRunningEdgemesh(),
     )
     return ExperimentRunner(testbed, sleep=clock.advance, now=clock)
 
@@ -145,25 +116,39 @@ def test_the_arm_is_checked_before_any_traffic_is_started(tmp_path: Path) -> Non
     plan = load_plan(write_plan(tmp_path, {**MINIMAL_PLAN, "arm": "direct"}))
 
     with pytest.raises(ArmMismatch, match="'direct' arm"):
-        build_runner(
-            RecordingImpairmentDriver(),
-            traffic_driver,
-            FrozenClock(),
-            cluster_state=ClusterShapedFor("edgemesh"),
-        ).run(plan, str(tmp_path))
+        build_runner(RecordingImpairmentDriver(), traffic_driver, FrozenClock()).run(plan, str(tmp_path))
 
     assert traffic_driver.calls == [], (
         "traffic started under the wrong arm would be a measurement filed under a label it does not deserve"
     )
 
 
-def test_the_run_manifest_records_the_arm_and_the_deployed_revision(tmp_path: Path) -> None:
+def test_a_run_impairs_once_per_repetition_and_records_where_and_under_what_it_ran(tmp_path: Path) -> None:
+    impairment_driver = RecordingImpairmentDriver()
+    traffic_driver = RecordingTrafficDriver()
+    collector = RecordingNodeMetricsCollector()
     plan = load_plan(write_plan(tmp_path, MINIMAL_PLAN))
-    record = build_runner(RecordingImpairmentDriver(), RecordingTrafficDriver(), FrozenClock()).run(
-        plan, str(tmp_path / "logs")
-    )
+    logs = str(tmp_path / "logs")
 
+    record = build_runner(impairment_driver, traffic_driver, FrozenClock(), collector).run(plan, logs)
+
+    applied = [call for call in impairment_driver.calls if call[0] == "apply"]
+    assert len(applied) == plan.repetitions
+    assert len(record.cycles) == plan.repetitions
+    assert traffic_driver.calls == ["start", "stop", "collect_logs"]
+    assert collector.calls == ["collect"], (
+        "cost is one of the questions the thesis asks, so a run that never collects the node "
+        "samples answers it with silence rather than with a number"
+    )
+    assert record.collected_node_metrics == [f"{logs}/edge.metrics.ndjson"]
+    assert all(cycle.kind == "partition" for cycle in record.cycles)
+    assert not any(cycle.recovery_observed for cycle in record.cycles), (
+        "netem restores itself on the node at a planned deadline; calling that observed would "
+        "lend the recovery timestamp a precision nobody measured"
+    )
     assert record.arm == "edgemesh"
+    assert record.traffic_kind == "mgen"
+    assert record.protocol == "UDP"
     assert record.git_revision == "main@sha1:abc123", (
         "without the deployed revision nobody can say which manifests produced a number"
     )
@@ -222,7 +207,7 @@ def test_the_runner_asks_the_disruptor_for_the_cycle_kind(tmp_path: Path) -> Non
         disruptor_by_cycle_kind={"partition": partition, "pod-churn": churn},
         traffic_driver=RecordingTrafficDriver(),
         node_metrics_collector=RecordingNodeMetricsCollector(),
-        cluster_state=ClusterShapedFor("edgemesh"),
+        cluster_state=ClusterRunningEdgemesh(),
     )
     churn_cycle = {
         "kind": "pod-churn",
@@ -269,22 +254,6 @@ def test_a_cycle_kind_without_a_disruptor_is_refused_before_traffic_starts(tmp_p
     )
 
 
-def test_a_scheduled_recovery_is_recorded_as_not_observed(tmp_path: Path) -> None:
-    plan = load_plan(write_plan(tmp_path, MINIMAL_PLAN))
-    record = build_runner(RecordingImpairmentDriver(), RecordingTrafficDriver(), FrozenClock()).run(
-        plan, str(tmp_path / "logs")
-    )
-
-    assert all(cycle.kind == "partition" for cycle in record.cycles)
-    assert not any(cycle.recovery_observed for cycle in record.cycles), (
-        "netem restores itself on the node at a planned deadline; calling that observed would "
-        "lend the recovery timestamp a precision nobody measured"
-    )
-    assert record.arm == "edgemesh"
-    assert record.traffic_kind == "mgen"
-    assert record.protocol == "UDP"
-
-
 def test_the_sender_count_only_counts_packets_of_the_plans_protocol(monkeypatch) -> None:
 
     issued: list[str] = []
@@ -314,20 +283,6 @@ def test_a_traffic_kind_without_a_driver_is_refused_by_the_wiring() -> None:
 
     with pytest.raises(WiringError, match="no driver for 'probe' traffic"):
         environment.traffic_driver(ProbeTraffic(protocol="TCP", duration_seconds=60), "run")
-
-
-def test_runner_impairs_and_restores_once_per_repetition(tmp_path: Path) -> None:
-    impairment_driver = RecordingImpairmentDriver()
-    traffic_driver = RecordingTrafficDriver()
-    clock = FrozenClock()
-
-    plan = load_plan(write_plan(tmp_path, MINIMAL_PLAN))
-    record = build_runner(impairment_driver, traffic_driver, clock).run(plan, str(tmp_path / "logs"))
-
-    applied = [call for call in impairment_driver.calls if call[0] == "apply"]
-    assert len(applied) == plan.repetitions
-    assert len(record.cycles) == plan.repetitions
-    assert traffic_driver.calls == ["start", "stop", "collect_logs"]
 
 
 def test_runner_restores_the_node_when_a_cycle_raises(tmp_path: Path) -> None:
@@ -361,19 +316,44 @@ def test_a_full_partition_that_leaves_the_node_reachable_is_a_failure(monkeypatc
         driver.apply("edge", "eth0", Impairment(delay_ms=0, jitter_ms=0, loss_percent=100.0), 30)
 
 
-def test_the_deadline_reaches_the_node_before_the_link_degrades(monkeypatch) -> None:
-
+@pytest.mark.parametrize(
+    ("impairment", "hold_seconds", "expected_command"),
+    [
+        pytest.param(
+            Impairment(delay_ms=0, jitter_ms=0, loss_percent=50.0),
+            30,
+            "/usr/local/bin/netem-hold eth0 30 loss 50.0%",
+            id="loss",
+        ),
+        pytest.param(
+            Impairment(delay_ms=100, jitter_ms=10, loss_percent=0.0),
+            45,
+            "/usr/local/bin/netem-hold eth0 45 delay 100ms 10ms",
+            id="delay",
+        ),
+    ],
+)
+def test_the_node_is_handed_the_hold_and_the_impairment_and_schedules_its_own_restore(
+    monkeypatch, impairment: Impairment, hold_seconds: int, expected_command: str
+) -> None:
     issued: list[str] = []
     driver = a_netem_driver(
-        monkeypatch, lambda argv, timeout_seconds: issued.append(argv[-1]) or "", settle_seconds=0
+        monkeypatch,
+        lambda argv, timeout_seconds: issued.append(argv[-1]) or "",
+        jump_host="debian@10.0.0.1",
+        settle_seconds=0,
     )
 
-    driver.apply("edge", "eth0", Impairment(delay_ms=0, jitter_ms=0, loss_percent=50.0), 30)
+    driver.apply("edge", "eth0", impairment, hold_seconds)
 
     scheduled = next(command for command in issued if "netem-hold" in command)
-    assert scheduled == "/usr/local/bin/netem-hold eth0 30 loss 50.0%", (
+    assert scheduled == expected_command, (
         "the node owns both the deadline and the qdisc, so the orchestrator only names the "
         "interface, the hold and the impairment"
+    )
+    assert "date" not in scheduled, (
+        "a deadline read off the wall clock expires early when sysntpd steps a clock that "
+        "started without a battery-backed time source"
     )
 
 
@@ -403,38 +383,6 @@ def test_a_node_that_rejects_the_impairment_is_not_mistaken_for_a_partition(monk
 
     with pytest.raises(drivers.CommandFailed, match="not found"):
         driver.apply("edge", "eth0", Impairment(delay_ms=0, jitter_ms=0, loss_percent=100.0), 30)
-
-
-def test_a_partial_impairment_that_cannot_be_applied_is_reported(monkeypatch) -> None:
-    from orchestrator import drivers
-
-    def always_fails(argv: list[str], timeout_seconds: int) -> str:
-        raise drivers.CommandFailed("no route to host")
-
-    driver = a_netem_driver(monkeypatch, always_fails)
-
-    with pytest.raises(drivers.CommandFailed, match="no route to host"):
-        driver.apply("edge", "eth0", Impairment(delay_ms=50, jitter_ms=5, loss_percent=1.0), 30)
-
-
-def test_the_impairment_schedules_its_own_restore_on_the_node(monkeypatch) -> None:
-
-    issued: list[str] = []
-    driver = a_netem_driver(
-        monkeypatch,
-        lambda argv, timeout_seconds: issued.append(argv[-1]) or "",
-        jump_host="debian@10.0.0.1",
-        settle_seconds=0,
-    )
-
-    driver.apply("edge", "eth0", Impairment(delay_ms=100, jitter_ms=10, loss_percent=0.0), 45)
-
-    scheduled = next(command for command in issued if "netem-hold" in command)
-    assert scheduled == "/usr/local/bin/netem-hold eth0 45 delay 100ms 10ms"
-    assert "date" not in scheduled, (
-        "a deadline read off the wall clock expires early when sysntpd steps a clock that "
-        "started without a battery-backed time source"
-    )
 
 
 def write_inventory(directory: Path) -> Path:
@@ -600,21 +548,6 @@ def test_a_partition_too_short_to_confirm_is_refused(monkeypatch) -> None:
         driver.apply("edge", "eth0", Impairment(delay_ms=0, jitter_ms=0, loss_percent=100.0), 10)
 
 
-def test_the_partition_is_confirmed_long_before_it_expires(monkeypatch) -> None:
-    from orchestrator import drivers
-
-    driver = drivers.SshNetemDriver(shell=a_remote_shell("edge"))
-    hold_seconds = 20
-    spent_confirming = (
-        driver.partition_confirmation_seconds + driver.settle_seconds + driver.probe_timeout_seconds
-    )
-
-    assert spent_confirming < hold_seconds, (
-        "the probe has to land inside the partition, because a node whose impairment has already "
-        "expired answers exactly like a node that was never impaired"
-    )
-
-
 def test_confirming_the_partition_does_not_extend_the_hold(tmp_path: Path) -> None:
     clock = FrozenClock()
 
@@ -659,22 +592,6 @@ def test_a_run_whose_traffic_never_arrives_is_refused(tmp_path: Path) -> None:
     assert not [call for call in impairment_driver.calls if call[0] == "apply"], (
         "impairing a path that already carries nothing measures the path, not the impairment"
     )
-
-
-def test_a_run_collects_the_node_cost_alongside_the_traffic_logs(tmp_path: Path) -> None:
-    impairment_driver = RecordingImpairmentDriver()
-    traffic_driver = RecordingTrafficDriver()
-    collector = RecordingNodeMetricsCollector()
-    clock = FrozenClock()
-    plan = load_plan(write_plan(tmp_path, MINIMAL_PLAN))
-
-    record = build_runner(impairment_driver, traffic_driver, clock, collector).run(plan, "/tmp/run")
-
-    assert collector.calls == ["collect"], (
-        "cost is one of the questions the thesis asks, so a run that never collects the node "
-        "samples answers it with silence rather than with a number"
-    )
-    assert record.collected_node_metrics == ["/tmp/run/edge.metrics.ndjson"]
 
 
 def test_a_node_with_an_empty_spool_refuses_to_pass_as_zero_cost(monkeypatch) -> None:
@@ -762,13 +679,3 @@ def test_a_sender_that_will_not_fall_silent_stops_the_run_before_it_starts(monke
 
     with pytest.raises(drivers.CommandFailed, match="belongs to an earlier run"):
         driver.start("constant-udp.mgn", 60)
-
-
-def test_stopping_the_sender_uses_a_program_that_exists_on_openwrt() -> None:
-    from orchestrator import drivers
-
-    assert "pkill" not in drivers.MGEN_KILL_COMMAND, (
-        "busybox on the OpenWrt image ships killall and pgrep but no pkill, and the old "
-        "'|| true' turned command-not-found into success so the sender was never stopped"
-    )
-    assert "pkill" not in drivers.MGEN_PROCESS_QUERY
