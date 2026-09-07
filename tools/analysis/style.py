@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import textwrap
+from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 from .units import Unit
@@ -32,6 +34,7 @@ VALUE_LABEL_FONT_SIZE = 8.5
 LABEL_FONT_SIZE = 9
 TITLE_FONT_SIZE = 13
 VALUE_AXIS_HEADROOM = 1.18
+GROUPED_BAR_SPAN = 0.8
 
 
 def register_the_vendored_fonts() -> tuple[str, str]:
@@ -129,6 +132,30 @@ def blank_axes(width_inches: float = FIGURE_WIDTH_INCHES, height_inches: float =
     axes.xaxis.label.set_color(MUTED)
     axes.yaxis.label.set_color(MUTED)
     return figure, axes
+
+
+@dataclass(frozen=True)
+class BarGroup:
+    label: str
+    values: Sequence[float]
+
+
+def series_colour(position: int) -> str:
+    return SERIES_COLOURS[position % len(SERIES_COLOURS)]
+
+
+def grouped_bars(axes, rows: Sequence[str], groups: Sequence[BarGroup], unit: Unit) -> None:
+    bar_height = GROUPED_BAR_SPAN / len(groups)
+    for position, group in enumerate(groups):
+        centred = (position - (len(groups) - 1) / 2) * bar_height
+        offsets = [index + centred for index in range(len(rows))]
+        axes.barh(offsets, group.values, height=bar_height, color=series_colour(position), linewidth=0)
+        label_bar_ends(axes, offsets, group.values, unit)
+
+    axes.set_yticks(range(len(rows)))
+    axes.set_yticklabels(rows, fontsize=9)
+    axes.invert_yaxis()
+    hide_the_value_axis(axes)
 
 
 def label_bar_ends(axes, positions, values, unit: Unit) -> None:

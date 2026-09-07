@@ -14,20 +14,12 @@ from testbed.installation import (
 
 from .destination import emptied_for_figures
 from .formatting import BYTES_IN_A_MEBIBYTE
-from .style import (
-    SERIES_COLOURS,
-    blank_axes,
-    caption,
-    hide_the_value_axis,
-    label_bar_ends,
-    save,
-)
+from .style import BarGroup, blank_axes, caption, grouped_bars, save
 from .units import MEBIBYTES
 
 FIGURE_HEIGHT_PER_ROW_INCHES = 0.46
 FIGURE_HEIGHT_PER_BAR_INCHES = 0.17
 FIGURE_BASE_HEIGHT_INCHES = 1.7
-BAR_SPAN = 0.8
 HELD_IN_MEMORY_SUFFIX = " (in RAM)"
 
 WHAT_A_MEMORY_BACKED_PATH_MEANS = (
@@ -99,11 +91,8 @@ def write_installation_report(
 def storage_per_component(inventories: Sequence[NodeInventory]):
     rows = _component_rows_across(inventories)
     figure, axes = blank_axes(height_inches=_height_for(rows, inventories))
-    _grouped_bars(axes, inventories, rows, _component_mebibytes)
-
-    axes.set_yticks(range(len(rows)))
-    axes.set_yticklabels(rows, fontsize=9)
-    axes.invert_yaxis()
+    grouped_bars(axes, rows, _groups_of(inventories, rows, _component_mebibytes), MEBIBYTES)
+    _legend(axes, inventories)
     axes.set_title(f"Space occupied on an edge node in {_environment_of(inventories)}")
     caption(figure, f"{WHAT_A_MEMORY_BACKED_PATH_MEANS} {_filesystem_clause(inventories)}")
     return figure
@@ -112,11 +101,8 @@ def storage_per_component(inventories: Sequence[NodeInventory]):
 def image_store_contents(inventories: Sequence[NodeInventory]):
     rows = _repository_rows_across(inventories)
     figure, axes = blank_axes(height_inches=_height_for(rows, inventories))
-    _grouped_bars(axes, inventories, rows, _repository_mebibytes)
-
-    axes.set_yticks(range(len(rows)))
-    axes.set_yticklabels(rows, fontsize=9)
-    axes.invert_yaxis()
+    grouped_bars(axes, rows, _groups_of(inventories, rows, _repository_mebibytes), MEBIBYTES)
+    _legend(axes, inventories)
     axes.set_title(f"Space held by every retained image tag in {_environment_of(inventories)}")
     caption(figure, f"{WHY_THE_IMAGE_STORE_GROWS} {_retention_clause(inventories)}")
     return figure
@@ -132,30 +118,20 @@ def _height_for(rows: Sequence[str], inventories: Sequence[NodeInventory]) -> fl
     return FIGURE_BASE_HEIGHT_INCHES + per_row * len(rows)
 
 
-def _grouped_bars(axes, inventories: Sequence[NodeInventory], rows: Sequence[str], value_of) -> None:
-    colours = SERIES_COLOURS
-    bar_height = BAR_SPAN / len(inventories)
+def _groups_of(inventories: Sequence[NodeInventory], rows: Sequence[str], value_of) -> list[BarGroup]:
+    return [
+        BarGroup(label=inventory.node, values=[value_of(inventory, row) for row in rows])
+        for inventory in inventories
+    ]
 
-    for position, inventory in enumerate(inventories):
-        centred = (position - (len(inventories) - 1) / 2) * bar_height
-        offsets = [index + centred for index in range(len(rows))]
-        measured = [value_of(inventory, row) for row in rows]
-        axes.barh(
-            offsets,
-            measured,
-            height=bar_height,
-            color=colours[position % len(colours)],
-            linewidth=0,
-        )
-        label_bar_ends(axes, offsets, measured, MEBIBYTES)
 
+def _legend(axes, inventories: Sequence[NodeInventory]) -> None:
     axes.legend(
         [inventory.node for inventory in inventories],
         loc="lower right",
         frameon=False,
         fontsize=8.5,
     )
-    hide_the_value_axis(axes)
 
 
 def _component_rows_across(inventories: Sequence[NodeInventory]) -> list[str]:
