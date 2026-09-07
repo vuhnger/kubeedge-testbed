@@ -410,8 +410,7 @@ def _layer_median(layer: str, ladders: Sequence[AttributionLadder]) -> LayerMedi
 
 def _probe_clock_stepped(observations: RunObservations) -> bool:
     offsets = [
-        _offset_seconds(attempt.sent_at, attempt.monotonic_millis)
-        for attempt in observations.attempts
+        _offset_seconds(attempt.sent_at, attempt.monotonic_millis) for attempt in observations.attempts
     ]
     return _offsets_stepped(offsets)
 
