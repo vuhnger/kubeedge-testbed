@@ -1,12 +1,8 @@
 package main
 
 import (
-	"bufio"
 	"context"
-	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -52,35 +48,24 @@ func (ConntrackLayer) Name() string {
 
 func (layer ConntrackLayer) Sample(context.Context) LayerSample {
 	entries := []ConntrackEntry{}
-
-	path := filepath.Join(layer.ProcRoot, conntrackTableFile)
-	file, err := os.Open(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return LayerSample{Items: entries, Err: fmt.Errorf("%w: %s is missing", errUnavailable, path)}
-	}
-	if err != nil {
-		return LayerSample{Items: entries, Err: fmt.Errorf("opening %s: %w", path, err)}
-	}
-	defer func() { _ = file.Close() }()
-
 	truncated := false
-	scanner := bufio.NewScanner(file)
-	for scanner.Scan() {
-		entry, err := parseConntrackLine(scanner.Text())
+	err := scanProcTable(layer.ProcRoot, conntrackTableFile, func(line string) (bool, error) {
+		entry, err := parseConntrackLine(line)
 		if err != nil {
-			return LayerSample{Items: entries, Err: fmt.Errorf("parsing %s: %w", path, err)}
+			return false, err
 		}
 		if !layer.watchesPort(entry.Original.DestinationPort) {
-			continue
+			return true, nil
 		}
 		if len(entries) >= layer.MaxEntries {
 			truncated = true
-			break
+			return false, nil
 		}
 		entries = append(entries, entry)
-	}
-	if err := scanner.Err(); err != nil {
-		return LayerSample{Items: entries, Err: fmt.Errorf("reading %s: %w", path, err)}
+		return true, nil
+	})
+	if err != nil {
+		return LayerSample{Items: entries, Err: err}
 	}
 	return LayerSample{Items: entries, Truncated: truncated}
 }

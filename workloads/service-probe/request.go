@@ -54,14 +54,6 @@ func ParseRequest(content string) (RunRequest, error) {
 	return RunRequest{RunID: runID, Profile: profile, Duration: time.Duration(seconds) * time.Second}, nil
 }
 
-func ReadRequest(path string) (RunRequest, error) {
-	content, err := os.ReadFile(path)
-	if err != nil {
-		return RunRequest{}, err
-	}
-	return ParseRequest(string(content))
-}
-
 func WatchForRequests(
 	ctx context.Context,
 	directory string,
@@ -86,9 +78,13 @@ func WatchForRequests(
 
 func serveOneRequestIfPresent(ctx context.Context, directory string, logger *slog.Logger, handle RequestHandler) error {
 	requestPath := filepath.Join(directory, requestFileName)
-	request, err := ReadRequest(requestPath)
+	content, err := os.ReadFile(requestPath)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
+	}
+	var request RunRequest
+	if err == nil {
+		request, err = ParseRequest(string(content))
 	}
 	if removeErr := os.Remove(requestPath); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
 		return fmt.Errorf("removing request file: %w", removeErr)

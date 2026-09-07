@@ -33,25 +33,25 @@ type Target struct {
 	DNSServer string `json:"dnsServer"`
 }
 
-type DNSPhase struct {
-	Addresses     []string `json:"addresses"`
-	LatencyMillis float64  `json:"latencyMillis"`
-	ErrorClass    string   `json:"errorClass"`
-	Error         string   `json:"error"`
-}
-
-type ConnectPhase struct {
-	Address       string  `json:"address"`
+type phaseResult struct {
 	LatencyMillis float64 `json:"latencyMillis"`
 	ErrorClass    string  `json:"errorClass"`
 	Error         string  `json:"error"`
 }
 
+type DNSPhase struct {
+	Addresses []string `json:"addresses"`
+	phaseResult
+}
+
+type ConnectPhase struct {
+	Address string `json:"address"`
+	phaseResult
+}
+
 type ResponsePhase struct {
-	LatencyMillis float64  `json:"latencyMillis"`
-	ErrorClass    string   `json:"errorClass"`
-	Error         string   `json:"error"`
-	Responder     Identity `json:"responder"`
+	phaseResult
+	Responder Identity `json:"responder"`
 }
 
 type ProbeRecord struct {
@@ -141,7 +141,7 @@ func (prober Prober) Attempt(ctx context.Context, sequence int64) ProbeRecord {
 		return prober.failed(record, started, phaseResponse, record.Response.ErrorClass)
 	}
 
-	record.Response.Responder = reply.Responder()
+	record.Response.Responder = reply.Identity
 	record.TotalLatencyMillis = millisecondsOf(prober.Clock.Since(started))
 	record.Outcome = outcomeSuccess
 	return record

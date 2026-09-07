@@ -30,18 +30,24 @@ var (
 	errNotFound          = errors.New("not found")
 )
 
+var sentinelErrorClasses = []struct {
+	err   error
+	class string
+}{
+	{errMalformedResponse, errorClassMalformedResponse},
+	{errOverloaded, errorClassOverloaded},
+	{errUnavailable, errorClassUnavailable},
+	{errNotFound, errorClassNotFound},
+}
+
 func ClassifyError(err error) string {
-	switch {
-	case err == nil:
+	if err == nil {
 		return ""
-	case errors.Is(err, errMalformedResponse):
-		return errorClassMalformedResponse
-	case errors.Is(err, errOverloaded):
-		return errorClassOverloaded
-	case errors.Is(err, errUnavailable):
-		return errorClassUnavailable
-	case errors.Is(err, errNotFound):
-		return errorClassNotFound
+	}
+	for _, sentinel := range sentinelErrorClasses {
+		if errors.Is(err, sentinel.err) {
+			return sentinel.class
+		}
 	}
 
 	var dnsError *net.DNSError

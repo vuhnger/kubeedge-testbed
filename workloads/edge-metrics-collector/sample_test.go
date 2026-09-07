@@ -36,19 +36,16 @@ func TestSampleReadsCpuMemoryAndInterfaces(t *testing.T) {
 	if sample.NodeName != "exp-edge-1" || sample.Environment != "exp" {
 		t.Errorf("node identity = %q/%q, want exp-edge-1/exp", sample.NodeName, sample.Environment)
 	}
-}
 
-func TestInterfaceCountersIncludeDrops(t *testing.T) {
-	sample, err := testFilesystem().Sample("exp-edge-1", "exp", time.Now())
-	if err != nil {
-		t.Fatalf("Sample returned an error: %v", err)
+	var ethernet InterfaceCounters
+	for _, candidate := range sample.Interfaces {
+		if candidate.Name == "eth0" {
+			ethernet = candidate
+		}
 	}
-
-	ethernet, found := interfaceNamed(sample.Interfaces, "eth0")
-	if !found {
+	if ethernet.Name == "" {
 		t.Fatalf("eth0 missing from %+v", sample.Interfaces)
 	}
-
 	if ethernet.ReceivedBytes != 5000000 || ethernet.SentBytes != 2500000 {
 		t.Errorf("byte counters = %d/%d, want 5000000/2500000", ethernet.ReceivedBytes, ethernet.SentBytes)
 	}
@@ -62,15 +59,6 @@ func TestSampleFailsLoudlyWhenProcfsIsMissing(t *testing.T) {
 	if err == nil {
 		t.Fatal("Sample should fail when procfs is not mounted")
 	}
-}
-
-func interfaceNamed(counters []InterfaceCounters, name string) (InterfaceCounters, bool) {
-	for _, candidate := range counters {
-		if candidate.Name == name {
-			return candidate, true
-		}
-	}
-	return InterfaceCounters{}, false
 }
 
 type fixedStorageProbe struct {
@@ -124,14 +112,13 @@ func TestTheStoragePathFallsBackToTheDirectoryHoldingTheSpool(t *testing.T) {
 
 func testProcessProbe() ProcessProbe {
 	return ProcessProbe{
-		Root:                     "testdata/proc",
-		SmallestReportedBytes:    1024 * 1024,
-		NameForEverythingSmaller: "everything smaller",
-		PageSizeBytes:            4096,
+		Root:                  "testdata/proc",
+		SmallestReportedBytes: 1024 * 1024,
+		PageSizeBytes:         4096,
 	}
 }
 
-func TestProcessMemoryIsGroupedByProgramName(t *testing.T) {
+func TestProcessMemoryIsGroupedFoldedAndOrderedByProgramName(t *testing.T) {
 	processes, err := testProcessProbe().Usage()
 	if err != nil {
 		t.Fatalf("reading process memory failed: %v", err)
@@ -148,32 +135,15 @@ func TestProcessMemoryIsGroupedByProgramName(t *testing.T) {
 	if byName["edgecore"].Metric != "pss" {
 		t.Fatalf("smaps_rollup was readable, so the metric must say pss, got %q", byName["edgecore"].Metric)
 	}
-}
-
-func TestProcessesBelowTheThresholdAreSummedRatherThanDropped(t *testing.T) {
-	processes, err := testProcessProbe().Usage()
-	if err != nil {
-		t.Fatalf("reading process memory failed: %v", err)
+	if _, reportedAlone := byName["tiny"]; reportedAlone {
+		t.Fatal("a process under the threshold must not be reported on its own")
 	}
-
-	for _, process := range processes {
-		if process.Name == "tiny" {
-			t.Fatal("a process under the threshold must not be reported on its own")
-		}
-		if process.Name == "everything smaller" {
-			if process.MemoryBytes != 64*4096 {
-				t.Fatalf("the small ones have to be counted, not dropped, got %+v", process)
-			}
-			return
-		}
+	smaller, folded := byName[nameForEverythingSmaller]
+	if !folded {
+		t.Fatal("the entry summing the small processes is missing, so the parts would not add up")
 	}
-	t.Fatal("the entry summing the small processes is missing, so the parts would not add up")
-}
-
-func TestTheBiggestProcessComesFirst(t *testing.T) {
-	processes, err := testProcessProbe().Usage()
-	if err != nil {
-		t.Fatalf("reading process memory failed: %v", err)
+	if smaller.MemoryBytes != 64*4096 {
+		t.Fatalf("the small ones have to be counted, not dropped, got %+v", smaller)
 	}
 
 	for index := 1; index < len(processes); index++ {
@@ -191,7 +161,7 @@ func TestAMissingMemAvailableIsAnErrorNotAFullNode(t *testing.T) {
 }
 
 func TestTheFoldedBucketIsLabelledPssOnlyWhenEveryMemberIsPss(t *testing.T) {
-	probe := ProcessProbe{NameForEverythingSmaller: "everything smaller", SmallestReportedBytes: 1 << 20}
+	probe := ProcessProbe{SmallestReportedBytes: 1 << 20}
 	folded := probe.foldSmallOnesTogether(map[string]*ProcessMemory{
 		"tiny-pss": {Name: "tiny-pss", ProcessCount: 1, MemoryBytes: 100, Metric: "pss"},
 		"tiny-rss": {Name: "tiny-rss", ProcessCount: 1, MemoryBytes: 100, Metric: "rss"},
