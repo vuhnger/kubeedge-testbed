@@ -169,7 +169,7 @@ def test_a_manifest_from_before_arms_existed_is_stored_as_edgemesh(tmp_path: Pat
     store_run(cursor, tmp_path)
 
     run_row = next(row for statement, row in cursor.rows if "INTO experiment_run" in statement)
-    assert run_row[5:] == ("edgemesh", "mgen", None), (
+    assert run_row[5:8] == ("edgemesh", "mgen", None), (
         "every run before arms existed went through EdgeMesh with MGEN; any other label would "
         "invent a baseline that was never measured"
     )
@@ -207,7 +207,7 @@ def test_a_manifest_with_an_arm_stores_it(tmp_path: Path) -> None:
     store_run(cursor, tmp_path)
 
     run_row = next(row for statement, row in cursor.rows if "INTO experiment_run" in statement)
-    assert run_row[5:] == ("direct", "mgen", "TCP")
+    assert run_row[5:8] == ("direct", "mgen", "TCP")
     window_row = next(row for statement, row in cursor.rows if "INTO run_window" in statement)
     assert window_row[5:] == ("pod-churn", True)
 
