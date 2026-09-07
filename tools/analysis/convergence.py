@@ -92,7 +92,8 @@ class _Derivation:
     observations: RunObservations
     sender_node: str | None
     endpoint_view: EndpointView
-    stepped_nodes: frozenset[str]
+    probe_clock_stepped: bool
+    state_stepped_nodes: frozenset[str]
 
 
 class EndpointView:
@@ -155,7 +156,8 @@ def derive_convergence(observations: RunObservations) -> ConvergenceSummary | No
         observations=observations,
         sender_node=sender_node,
         endpoint_view=EndpointView(sender_node, observations.states),
-        stepped_nodes=_nodes_whose_clock_stepped(observations),
+        probe_clock_stepped=_probe_clock_stepped(observations),
+        state_stepped_nodes=_state_nodes_whose_clock_stepped(observations),
     )
 
     ladders = tuple(
@@ -204,7 +206,7 @@ def _ladder_for(derivation: _Derivation, window: PartitionWindow, span: _Span) -
         (attempt for attempt in derivation.observations.attempts if attempt.node == derivation.sender_node),
         key=lambda attempt: attempt.sent_at,
     )
-    sender_stepped = derivation.sender_node in derivation.stepped_nodes
+    sender_stepped = derivation.probe_clock_stepped
 
     first_success = _first_after(span, sender_attempts, lambda attempt: attempt.outcome == SUCCESS)
     first_correct = _first_after(span, sender_attempts, lambda attempt: is_correct(attempt, endpoint_view))
@@ -322,7 +324,7 @@ def _settled_on_node(
 ) -> tuple[float | None, str | None]:
     if node is None:
         return None, None
-    if node in derivation.stepped_nodes:
+    if node in derivation.state_stepped_nodes:
         return None, CLOCK_STEPPED_DURING_THE_RUN
     samples = sorted(
         (
@@ -406,21 +408,27 @@ def _layer_median(layer: str, ladders: Sequence[AttributionLadder]) -> LayerMedi
     )
 
 
-def _nodes_whose_clock_stepped(observations: RunObservations) -> frozenset[str]:
+def _probe_clock_stepped(observations: RunObservations) -> bool:
+    offsets = [
+        _offset_seconds(attempt.sent_at, attempt.monotonic_millis)
+        for attempt in observations.attempts
+    ]
+    return _offsets_stepped(offsets)
+
+
+def _state_nodes_whose_clock_stepped(observations: RunObservations) -> frozenset[str]:
     offsets_by_node: dict[str, list[float]] = {}
-    for attempt in observations.attempts:
-        offsets_by_node.setdefault(attempt.node, []).append(
-            _offset_seconds(attempt.sent_at, attempt.monotonic_millis)
-        )
     for sample in observations.states:
         offsets_by_node.setdefault(sample.node, []).append(
             _offset_seconds(sample.observed_at, sample.monotonic_millis)
         )
-    return frozenset(
-        node
-        for node, offsets in offsets_by_node.items()
-        if max(offsets) - min(offsets) > LARGEST_CREDIBLE_CLOCK_DRIFT_SECONDS
-    )
+    return frozenset(node for node, offsets in offsets_by_node.items() if _offsets_stepped(offsets))
+
+
+def _offsets_stepped(offsets: Sequence[float]) -> bool:
+    if not offsets:
+        return False
+    return max(offsets) - min(offsets) > LARGEST_CREDIBLE_CLOCK_DRIFT_SECONDS
 
 
 def _offset_seconds(moment: datetime, monotonic_millis: int) -> float:

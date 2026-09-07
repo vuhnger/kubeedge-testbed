@@ -707,12 +707,18 @@ def endpoints_sample(
     )
 
 
-def dns_sample(second: float, answers: tuple[str, ...], *, node: str = "sender") -> StateSample:
+def dns_sample(
+    second: float,
+    answers: tuple[str, ...],
+    *,
+    node: str = "sender",
+    monotonic_millis: int | None = None,
+) -> StateSample:
     return StateSample(
         node=node,
         layer="dns",
         observed_at=at(second),
-        monotonic_millis=int(second * 1000),
+        monotonic_millis=int(second * 1000) if monotonic_millis is None else monotonic_millis,
         error_class=None,
         dns_answers=tuple(DnsAnswer(address=answer) for answer in answers),
     )
@@ -835,7 +841,7 @@ def test_a_layer_that_flaps_settles_when_it_stops_flapping() -> None:
     )
 
 
-def test_a_stepped_node_clock_blanks_that_nodes_attribution() -> None:
+def test_a_stepped_probe_clock_blanks_the_reconnect_times() -> None:
     ladder = only_ladder(
         an_observation(
             windows=(a_partition(),),
@@ -847,13 +853,40 @@ def test_a_stepped_node_clock_blanks_that_nodes_attribution() -> None:
         )
     )
 
-    assert ladder.blanked_reason == CLOCK_STEPPED_DURING_THE_RUN
+    assert ladder.blanked_reason == CLOCK_STEPPED_DURING_THE_RUN, (
+        "the probe process's monotonic and wall clocks disagreed by more than a second, so every "
+        "reconnect time measured from its attempts is untrustworthy and must be blanked"
+    )
     assert ladder.t_first_success is None
     dns = ladder.layer("dns")
     assert dns is not None
+    assert dns.sender_blanked_reason is None, (
+        "the state sampler is a separate process with its own steady clock, so the probe's step "
+        "must not blank the layer attribution the state samples carry"
+    )
+
+
+def test_a_stepped_state_clock_blanks_that_nodes_attribution() -> None:
+    ladder = only_ladder(
+        an_observation(
+            windows=(a_partition(),),
+            attempts=(probe_attempt(0.5, sequence=0),),
+            states=(
+                dns_sample(1, ("a",), monotonic_millis=1000),
+                dns_sample(2, ("a",), monotonic_millis=4000),
+            ),
+        )
+    )
+
+    assert ladder.blanked_reason is None, (
+        "the probe process kept a steady clock, so the reconnect times stay measured even though "
+        "the state sampler on that node stepped"
+    )
+    dns = ladder.layer("dns")
+    assert dns is not None
     assert dns.sender_blanked_reason == CLOCK_STEPPED_DURING_THE_RUN, (
-        "the monotonic and wall clocks disagreed by more than a second on that node, so every "
-        "relative time measured on it is untrustworthy and must be blanked with the reason"
+        "the state sampler's monotonic and wall clocks disagreed by more than a second on that "
+        "node, so every layer time measured on it is untrustworthy and must be blanked"
     )
 
 
