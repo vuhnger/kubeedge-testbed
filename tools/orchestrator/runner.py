@@ -4,8 +4,10 @@ import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from typing import Protocol
 
 from .cluster import require_cluster_to_match
+from .drivers import NoTrafficDriver
 from .plan import Cycle, ExperimentPlan, MgenTraffic, NoTraffic, Traffic
 from .ports import ClusterStateProbe, Disruptor, NodeMetricsCollector, Sleeper, TrafficDriver
 
@@ -50,10 +52,33 @@ class NoDisruptorForCycleKind(RuntimeError):
     pass
 
 
+class SenderWatch(Protocol):
+    def require_the_traffic_to_reach_the_receiver(self) -> None: ...
+
+    def require_the_sender_to_have_moved_on(self, before_what: str) -> None: ...
+
+
 @dataclass
 class SenderProgress:
     packets_sent: Callable[[], int]
+    packets_received: Callable[[], int]
+    sleep: Sleeper
+    attempts_before_giving_up_on_the_receiver: int = 10
+    seconds_between_receiver_checks: int = 3
     seen_so_far: int = 0
+
+    def require_the_traffic_to_reach_the_receiver(self) -> None:
+        for _ in range(self.attempts_before_giving_up_on_the_receiver):
+            self.sleep(self.seconds_between_receiver_checks)
+            if self._this_run_is_the_one_transmitting():
+                logger.info("this run's own traffic is reaching the receiver, the cycles can start")
+                return
+        raise TrafficNeverArrived(
+            "no packet of this run's own flow reached the receiver within "
+            f"{self.attempts_before_giving_up_on_the_receiver * self.seconds_between_receiver_checks}s. "
+            "Either the service path is already broken, or another run is still transmitting and "
+            "the measurement would belong to it rather than to this impairment"
+        )
 
     def require_the_sender_to_have_moved_on(self, before_what: str) -> None:
         emitted = self.packets_sent()
@@ -67,6 +92,19 @@ class SenderProgress:
             "traffic that was never sent, which reads as a clean run rather than a broken one"
         )
 
+    def _this_run_is_the_one_transmitting(self) -> bool:
+        if self.packets_sent() == 0:
+            return False
+        return self.packets_received() > 0
+
+
+class NothingToWatch:
+    def require_the_traffic_to_reach_the_receiver(self) -> None:
+        return None
+
+    def require_the_sender_to_have_moved_on(self, before_what: str) -> None:
+        logger.debug("there is no sender to watch before %s", before_what)
+
 
 @dataclass(frozen=True)
 class MeasuredTestbed:
@@ -77,9 +115,6 @@ class MeasuredTestbed:
 
 
 class ExperimentRunner:
-    attempts_before_giving_up_on_the_receiver = 10
-    seconds_between_receiver_checks = 3
-
     def __init__(self, testbed: MeasuredTestbed, sleep: Sleeper, now: Callable[[], datetime]) -> None:
         self._disruptor_by_cycle_kind = testbed.disruptor_by_cycle_kind
         self._traffic_driver = testbed.traffic_driver
@@ -103,26 +138,36 @@ class ExperimentRunner:
             started_at=self._now(),
         )
 
-        traffic = plan.traffic
-        if not isinstance(traffic, MgenTraffic):
-            raise NotImplementedError(f"the runner cannot drive '{traffic.kind}' traffic yet")
-
-        self._traffic_driver.start(traffic.script, traffic.duration_seconds)
-        progress = SenderProgress(packets_sent=self._traffic_driver.packets_sent)
+        driver, watch = self._start(plan.traffic)
         try:
-            self._require_the_traffic_to_reach_the_receiver()
+            watch.require_the_traffic_to_reach_the_receiver()
             self._measure_the_undisturbed_baseline(plan.baseline_seconds)
             for repetition in range(1, plan.repetitions + 1):
-                record.cycles.extend(self._run_cycles(plan.cycles, repetition, progress))
-            progress.require_the_sender_to_have_moved_on("the run finished")
+                record.cycles.extend(self._run_cycles(plan.cycles, repetition, watch))
+            watch.require_the_sender_to_have_moved_on("the run finished")
         finally:
-            self._traffic_driver.stop()
+            driver.stop()
             self._restore_every_touched_node(record.cycles)
 
-        record.collected_logs = self._traffic_driver.collect_logs(log_directory)
+        record.collected_logs = driver.collect_logs(log_directory)
         record.collected_node_metrics = self._node_metrics_collector.collect(log_directory)
         record.finished_at = self._now()
         return record
+
+    def _start(self, traffic: Traffic) -> tuple[TrafficDriver, SenderWatch]:
+        match traffic:
+            case MgenTraffic():
+                self._traffic_driver.start(traffic.script, traffic.duration_seconds)
+                return self._traffic_driver, SenderProgress(
+                    packets_sent=self._traffic_driver.packets_sent,
+                    packets_received=self._traffic_driver.packets_received,
+                    sleep=self._sleep,
+                )
+            case NoTraffic():
+                logger.info("idle run: no traffic is started, only cost and cycles are measured")
+                return NoTrafficDriver(), NothingToWatch()
+            case _:
+                raise NotImplementedError(f"the runner cannot drive '{traffic.kind}' traffic yet")
 
     def _require_a_disruptor_for_every_cycle_kind(self, plan: ExperimentPlan) -> None:
         missing = sorted({cycle.kind for cycle in plan.cycles} - set(self._disruptor_by_cycle_kind))
@@ -133,12 +178,10 @@ class ExperimentRunner:
                 "traffic starts, so no half-run has to be thrown away"
             )
 
-    def _run_cycles(
-        self, cycles: Sequence[Cycle], repetition: int, progress: SenderProgress
-    ) -> list[CycleRecord]:
+    def _run_cycles(self, cycles: Sequence[Cycle], repetition: int, watch: SenderWatch) -> list[CycleRecord]:
         completed: list[CycleRecord] = []
         for cycle in cycles:
-            progress.require_the_sender_to_have_moved_on(
+            watch.require_the_sender_to_have_moved_on(
                 f"repetition {repetition} could disrupt {cycle.target_node}"
             )
             disruptor = self._disruptor_by_cycle_kind[cycle.kind]
@@ -159,24 +202,6 @@ class ExperimentRunner:
                 )
             )
         return completed
-
-    def _require_the_traffic_to_reach_the_receiver(self) -> None:
-        for _ in range(self.attempts_before_giving_up_on_the_receiver):
-            self._sleep(self.seconds_between_receiver_checks)
-            if self._this_run_is_the_one_transmitting():
-                logger.info("this run's own traffic is reaching the receiver, the cycles can start")
-                return
-        raise TrafficNeverArrived(
-            "no packet of this run's own flow reached the receiver within "
-            f"{self.attempts_before_giving_up_on_the_receiver * self.seconds_between_receiver_checks}s. "
-            "Either the service path is already broken, or another run is still transmitting and "
-            "the measurement would belong to it rather than to this impairment"
-        )
-
-    def _this_run_is_the_one_transmitting(self) -> bool:
-        if self._traffic_driver.packets_sent() == 0:
-            return False
-        return self._traffic_driver.packets_received() > 0
 
     def _measure_the_undisturbed_baseline(self, baseline_seconds: int) -> None:
         if baseline_seconds <= 0:

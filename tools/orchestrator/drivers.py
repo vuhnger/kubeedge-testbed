@@ -93,6 +93,27 @@ class RemoteShell:
         return run_command(argv, timeout_seconds)
 
 
+class NoTrafficDriver:
+    def start(self, script_name: str, duration_seconds: int) -> None:
+        raise RuntimeError(
+            f"an idle run has no traffic to start, yet the runner asked for {script_name} "
+            f"over {duration_seconds}s"
+        )
+
+    def stop(self) -> None:
+        return None
+
+    def packets_sent(self) -> int:
+        return 0
+
+    def packets_received(self) -> int:
+        return 0
+
+    def collect_logs(self, destination_directory: str) -> list[str]:
+        logger.info("no traffic was run, so nothing is collected into %s", destination_directory)
+        return []
+
+
 KUBECTL_TIMEOUT_SECONDS = 30
 KUBECTL_ON_THE_CLOUD_NODE = "sudo k3s kubectl"
 
