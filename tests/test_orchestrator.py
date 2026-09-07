@@ -88,7 +88,11 @@ class RecordingNodeMetricsCollector:
     def __init__(self) -> None:
         self.calls: list[str] = []
 
-    def collect(self, destination_directory: str) -> list[str]:
+    def mark(self) -> dict[str, int]:
+        self.calls.append("mark")
+        return {"edge": 0}
+
+    def collect(self, destination_directory: str, marks) -> list[str]:
         self.calls.append("collect")
         return [f"{destination_directory}/edge.metrics.ndjson"]
 
@@ -151,7 +155,7 @@ def test_a_run_impairs_once_per_repetition_and_records_where_and_under_what_it_r
     assert len(applied) == plan.repetitions
     assert len(record.cycles) == plan.repetitions
     assert traffic_driver.calls == ["start", "stop", "collect_logs"]
-    assert collector.calls == ["collect"], (
+    assert collector.calls == ["mark", "collect"], (
         "cost is one of the questions the thesis asks, so a run that never collects the node "
         "samples answers it with silence rather than with a number"
     )
@@ -194,7 +198,7 @@ def test_an_idle_run_starts_no_traffic_and_still_collects_cost(tmp_path: Path) -
         "an idle run is the cost of the platform with nothing to carry; any packet sent would "
         "put load into the number it exists to isolate"
     )
-    assert collector.calls == ["collect"]
+    assert collector.calls == ["mark", "collect"]
     assert record.traffic_kind == "none"
     assert record.protocol is None
     assert record.collected_logs == []
@@ -585,7 +589,31 @@ def test_a_node_with_an_empty_spool_refuses_to_pass_as_zero_cost(monkeypatch) ->
     collector = drivers.SpooledNodeMetricsCollector(shell=a_remote_shell("edge"), nodes=("edge",))
 
     with pytest.raises(drivers.CommandFailed, match="would report no cost at all"):
-        collector.collect("/tmp/run")
+        collector.collect("/tmp/run", {"edge": 0})
+
+
+def test_only_the_samples_appended_during_the_run_are_copied_off_the_node(monkeypatch, tmp_path) -> None:
+    commands: list[str] = []
+
+    def record(argv: list[str], timeout_seconds: int) -> str:
+        command = argv[-1]
+        commands.append(command)
+        if command.startswith("ls -l"):
+            return "598412707\n"
+        return "a sample line\n"
+
+    monkeypatch.setattr(drivers, "run_command", record)
+    collector = drivers.SpooledNodeMetricsCollector(shell=a_remote_shell("edge"), nodes=("edge",))
+
+    marks = collector.mark()
+    collector.collect(str(tmp_path), marks)
+
+    assert marks == {"edge": 598412707}
+    assert any(command.startswith("tail -c +598412708 ") for command in commands), (
+        "the spool grows for the life of the node, so copying it whole runs past the transfer "
+        "timeout; only the bytes appended during the run may cross the link"
+    )
+    assert not any(command.startswith("cat ") for command in commands)
 
 
 def test_a_baseline_is_measured_before_the_first_impairment(tmp_path: Path) -> None:

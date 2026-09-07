@@ -4,7 +4,7 @@ import logging
 import shlex
 import subprocess
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -335,16 +335,29 @@ class SpooledNodeMetricsCollector:
     nodes: tuple[str, ...]
     spool_path: str = "/srv/testbed/metrics.ndjson"
 
-    def collect(self, destination_directory: str) -> list[str]:
+    def mark(self) -> dict[str, int]:
+        return {node: self._bytes_spooled_on(node) for node in self.nodes}
+
+    def collect(self, destination_directory: str, marks: Mapping[str, int]) -> list[str]:
         return _write_each(
             destination_directory,
-            ((f"{node}.metrics.ndjson", self._read_samples_from(node)) for node in self.nodes),
+            (
+                (f"{node}.metrics.ndjson", self._read_samples_from(node, marks.get(node, 0)))
+                for node in self.nodes
+            ),
         )
 
-    def _read_samples_from(self, node: str) -> str:
+    def _bytes_spooled_on(self, node: str) -> int:
+        size = self.shell.read(
+            node,
+            f"ls -l {shlex.quote(self.spool_path)} 2>/dev/null | awk '{{print $5}}'",
+        ).strip()
+        return int(size or 0)
+
+    def _read_samples_from(self, node: str, already_spooled_bytes: int) -> str:
         samples = self.shell.read(
             node,
-            f"cat {shlex.quote(self.spool_path)} 2>/dev/null || true",
+            f"tail -c +{already_spooled_bytes + 1} {shlex.quote(self.spool_path)} 2>/dev/null || true",
             LOG_COPY_TIMEOUT_SECONDS,
         )
         if samples.strip():
