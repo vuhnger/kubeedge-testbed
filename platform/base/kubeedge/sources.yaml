@@ -11,17 +11,3 @@ spec:
   ignore: |
     /*
     !/manifests/charts/
----
-apiVersion: source.toolkit.fluxcd.io/v1
-kind: GitRepository
-metadata:
-  name: edgemesh
-  namespace: flux-system
-spec:
-  interval: 24h
-  url: https://github.com/kubeedge/edgemesh
-  ref:
-    tag: v1.17.0
-  ignore: |
-    /*
-    !/build/helm/

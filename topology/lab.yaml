@@ -10,6 +10,7 @@ ssh:
 cluster:
   advertise_address: 10.10.0.10
   edge_node_limit: 10
+  arm: edgemesh
 
 nodes:
   - name: lab-cloud-1

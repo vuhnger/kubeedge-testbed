@@ -6,6 +6,7 @@ metadata:
   labels:
     testbed.thesis.uio.no/schedules-on: edge
     app.kubernetes.io/name: mgen-receiver
+    testbed.thesis.uio.no/traffic-endpoint: mgen
 spec:
   replicas: 1
   strategy:
