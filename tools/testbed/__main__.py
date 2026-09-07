@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import argparse
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 from .diagram import Diagram, cluster_diagram, promotion_pipeline_diagram
 from .excalidraw import as_excalidraw_scene
 from .promotion import PromotionError, environment_facts, promoted_by_a_workflow
-from .renderers import render_all
+from .renderers import leftover_paths, render_all
 from .topology import TopologyError, load_topology
 from .versions import VersionsError, load_versions
 
@@ -109,37 +110,52 @@ def _topology_sources(repository_root: Path, environments: list[str] | None) -> 
     return sorted(directory.glob("*.yaml"))
 
 
-def _render_every_topology(repository_root: Path, sources: list[Path]) -> dict[str, str]:
-    rendered: dict[str, str] = {}
+@dataclass(frozen=True)
+class Rendering:
+    files: dict[str, str]
+    leftovers: list[str]
+
+
+def _render_every_topology(repository_root: Path, sources: list[Path]) -> Rendering:
+    rendering = Rendering(files={}, leftovers=[])
     for source in sources:
         if not source.exists():
             raise TopologyError(f"{source}: no such topology file")
         topology = load_topology(source.relative_to(repository_root))
-        rendered.update(render_all(topology))
-    return rendered
+        rendered = render_all(topology)
+        rendering.files.update(rendered)
+        rendering.leftovers.extend(leftover_paths(topology, rendered))
+    return rendering
 
 
-def _write_files(repository_root: Path, rendered: dict[str, str]) -> int:
-    for relative_path, content in sorted(rendered.items()):
+def _write_files(repository_root: Path, rendering: Rendering) -> int:
+    for relative_path, content in sorted(rendering.files.items()):
         target = repository_root / relative_path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content)
         print(f"wrote {relative_path}")
+    for relative_path in rendering.leftovers:
+        if (repository_root / relative_path).exists():
+            (repository_root / relative_path).unlink()
+            print(f"removed {relative_path}, which belongs to another arm")
     return 0
 
 
-def _report_drift(repository_root: Path, rendered: dict[str, str]) -> int:
+def _report_drift(repository_root: Path, rendering: Rendering) -> int:
     stale = [
         relative_path
-        for relative_path, content in sorted(rendered.items())
+        for relative_path, content in sorted(rendering.files.items())
         if not (repository_root / relative_path).exists()
         or (repository_root / relative_path).read_text() != content
     ]
-    if not stale:
-        print(f"{len(rendered)} generated files are up to date")
+    left_over = [path for path in rendering.leftovers if (repository_root / path).exists()]
+    if not stale and not left_over:
+        print(f"{len(rendering.files)} generated files are up to date")
         return 0
     for relative_path in stale:
         print(f"out of date: {relative_path}", file=sys.stderr)
+    for relative_path in left_over:
+        print(f"left over from another arm: {relative_path}", file=sys.stderr)
     print("run 'uv run testbed generate' and commit the result", file=sys.stderr)
     return 1
 

@@ -7,6 +7,8 @@ from typing import Any
 
 import yaml
 
+from .arms import DEFAULT_ARM, SUPPORTED_ARMS, ArmShape, shape_of
+
 CLOUD_ROLE = "cloud"
 EDGE_ROLE = "edge"
 SUPPORTED_ROLES = (CLOUD_ROLE, EDGE_ROLE)
@@ -59,6 +61,14 @@ class Topology:
     cluster: Mapping[str, Any]
     nodes: Sequence[Node]
 
+    @property
+    def arm(self) -> str:
+        return str(self.cluster.get("arm", DEFAULT_ARM))
+
+    @property
+    def shape(self) -> ArmShape:
+        return shape_of(self.arm)
+
     def nodes_with_role(self, role: str) -> Sequence[Node]:
         return [node for node in self.nodes if node.role == role]
 
@@ -95,6 +105,7 @@ def load_topology(path: Path) -> Topology:
     )
 
     _reject_duplicate_names(topology)
+    _require_a_supported_arm(topology)
     _require_exactly_one_cloud_node(topology)
     _require_at_least_one_edge_node(topology)
     _require_every_traffic_role_to_have_its_counterpart(topology)
@@ -171,6 +182,13 @@ def _reject_duplicate_names(topology: Topology) -> None:
         if node.name in seen:
             raise TopologyError(f"{topology.source_path}: node name '{node.name}' appears twice")
         seen.add(node.name)
+
+
+def _require_a_supported_arm(topology: Topology) -> None:
+    if topology.arm not in SUPPORTED_ARMS:
+        raise TopologyError(
+            f"{topology.source_path}: cluster.arm '{topology.arm}' is not one of {SUPPORTED_ARMS}"
+        )
 
 
 def _require_exactly_one_cloud_node(topology: Topology) -> None:

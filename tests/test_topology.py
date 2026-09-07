@@ -233,7 +233,10 @@ def test_every_overlay_pins_images_to_a_commit(path: Path) -> None:
 
 @pytest.mark.parametrize("path", TOPOLOGY_FILES, ids=lambda path: path.stem)
 def test_every_environment_gives_the_edgemesh_agents_a_relay_node(path: Path) -> None:
-    rendered = render_all(load_topology(path))
+    topology = load_topology(path)
+    if not topology.shape.edgemesh_deployed:
+        pytest.skip(f"{path.stem} runs the '{topology.arm}' arm, which deploys no EdgeMesh")
+    rendered = render_all(topology)
 
     values = yaml.safe_load(rendered[f"platform/overlays/{path.stem}/edgemesh-values.yaml"])
     relays = values["spec"]["values"]["agent"]["relayNodes"]
@@ -243,6 +246,84 @@ def test_every_environment_gives_the_edgemesh_agents_a_relay_node(path: Path) ->
         "dial fails with 'failed to find any peer in table' while the pods all look healthy"
     )
     assert relays[0]["advertiseAddress"]
+
+
+def a_cluster_topology(arm: str) -> dict:
+    return {**MINIMAL_TOPOLOGY, "cluster": {"advertise_address": "10.0.0.1", "arm": arm}}
+
+
+def test_a_platform_less_topology_renders_no_edgemesh_release_and_no_edge_dns(tmp_path: Path) -> None:
+    rendered = render_all(load_topology(write_topology(tmp_path, a_cluster_topology("platform-less"))))
+
+    platform = yaml.safe_load(rendered["platform/overlays/unit/kustomization.yaml"])
+    workloads = yaml.safe_load(rendered["workloads/overlays/unit/generated/kustomization.yaml"])
+
+    assert "platform/overlays/unit/edgemesh-values.yaml" not in rendered
+    assert all("edgemesh" not in resource for resource in platform["resources"]), (
+        "with the HelmRelease still in the overlay Flux would keep EdgeMesh installed and the "
+        "arm guard would refuse every platform-less plan"
+    )
+    assert "components" not in workloads, (
+        "edge-dns points the pods at the EdgeMesh resolver, which does not exist in this arm"
+    )
+
+
+def test_a_direct_topology_puts_the_traffic_pods_on_the_host_network(tmp_path: Path) -> None:
+    rendered = render_all(load_topology(write_topology(tmp_path, a_cluster_topology("direct"))))
+
+    workloads = yaml.safe_load(rendered["workloads/overlays/unit/generated/kustomization.yaml"])
+    patch = yaml.safe_load(rendered["workloads/overlays/unit/generated/traffic-network.yaml"])
+
+    assert workloads["patches"][0]["target"]["labelSelector"] == "testbed.thesis.uio.no/traffic-endpoint=mgen"
+    assert {"op": "add", "path": "/spec/template/spec/hostNetwork", "value": True} in patch, (
+        "on the pod network the sender's packets to the receiver's node address are never "
+        "masqueraded and the reply has no route back, so a direct run would deliver nothing"
+    )
+    assert "platform/overlays/unit/edgemesh-values.yaml" in rendered
+
+
+def test_a_generated_file_left_over_from_another_arm_is_reported_as_drift(tmp_path: Path) -> None:
+    from testbed.renderers import leftover_paths
+
+    topology = load_topology(write_topology(tmp_path, a_cluster_topology("edgemesh")))
+
+    assert leftover_paths(topology, render_all(topology)) == [
+        "workloads/overlays/unit/generated/traffic-network.yaml"
+    ], "a stale host-network patch would keep bypassing the mesh after the arm was switched back"
+
+
+def test_a_topology_with_an_unknown_arm_is_rejected(tmp_path: Path) -> None:
+    with pytest.raises(TopologyError, match=r"cluster\.arm 'mesh-less'"):
+        load_topology(write_topology(tmp_path, a_cluster_topology("mesh-less")))
+
+
+@pytest.mark.parametrize("path", TOPOLOGY_FILES, ids=lambda path: path.stem)
+def test_an_environment_with_a_smoke_gate_keeps_the_edgemesh_arm(path: Path) -> None:
+    topology = load_topology(path)
+    smoke = REPOSITORY_ROOT / "workloads/overlays" / topology.environment / "smoke"
+    if not smoke.exists():
+        pytest.skip(f"{path.stem} has no smoke gate")
+
+    assert topology.shape.edgemesh_deployed, (
+        "the smoke job dials the receiver through its Service, which only EdgeMesh serves on the "
+        "edge; without it every promotion would fail at the gate rather than at the cause"
+    )
+
+
+@pytest.mark.parametrize(
+    "path",
+    sorted((REPOSITORY_ROOT / "workloads/base/mgen").glob("*.yaml")),
+    ids=lambda path: path.stem,
+)
+def test_every_traffic_deployment_carries_the_traffic_endpoint_label(path: Path) -> None:
+    for document in yaml.safe_load_all(path.read_text()):
+        if not isinstance(document, dict) or document.get("kind") != "Deployment":
+            continue
+        labels = document["metadata"].get("labels") or {}
+        assert labels.get("testbed.thesis.uio.no/traffic-endpoint") == "mgen", (
+            f"{document['metadata']['name']} would stay on the pod network under the direct arm "
+            "and the run would measure a path its label does not claim"
+        )
 
 
 def test_an_environment_without_an_advertise_address_is_refused(tmp_path: Path) -> None:
