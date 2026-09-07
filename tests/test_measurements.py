@@ -5,6 +5,7 @@ from datetime import date
 from pathlib import Path
 
 import pytest
+from conftest import RecordingCursor, write_manifest
 from orchestrator.measurements import read_flow_samples, read_node_samples
 from orchestrator.store import StoreError, store_run
 
@@ -38,17 +39,12 @@ NODE_SAMPLE = {
     ],
 }
 
-
-class RecordingCursor:
-    def __init__(self) -> None:
-        self.statements: list[tuple[str, int]] = []
-
-    def execute(self, statement, parameters=()):
-        self.statements.append((statement.split()[0], 1))
-
-    def executemany(self, statement, parameters):
-        rows = list(parameters)
-        self.statements.append((statement.split()[0], len(rows)))
+A_RECORDED_PARTITION_CYCLE = {
+    "repetition": 1,
+    "target_node": "staging-edge-2",
+    "impaired_at": "2026-08-25T06:28:19+00:00",
+    "recovered_at": "2026-08-25T06:28:39+00:00",
+}
 
 
 def test_only_send_and_receive_lines_become_samples(tmp_path: Path) -> None:
@@ -95,18 +91,7 @@ def test_storing_a_directory_without_a_record_is_refused(tmp_path: Path) -> None
 
 
 def test_a_log_that_does_not_name_its_node_is_refused(tmp_path: Path) -> None:
-    (tmp_path / "run.json").write_text(
-        json.dumps(
-            {
-                "run_id": "unit",
-                "plan": "unit",
-                "environment": "staging",
-                "started_at": "2026-08-25T06:28:07+00:00",
-                "finished_at": "2026-08-25T06:29:07+00:00",
-                "cycles": [],
-            }
-        )
-    )
+    write_manifest(tmp_path)
     (tmp_path / "anonymous.log").write_text(MGEN_LOG)
 
     with pytest.raises(StoreError, match="does not name the node"):
@@ -114,58 +99,22 @@ def test_a_log_that_does_not_name_its_node_is_refused(tmp_path: Path) -> None:
 
 
 def test_a_complete_directory_is_stored(tmp_path: Path) -> None:
-    (tmp_path / "run.json").write_text(
-        json.dumps(
-            {
-                "run_id": "unit",
-                "plan": "unit",
-                "environment": "staging",
-                "started_at": "2026-08-25T06:28:07+00:00",
-                "finished_at": "2026-08-25T06:29:07+00:00",
-                "cycles": [
-                    {
-                        "repetition": 1,
-                        "target_node": "staging-edge-2",
-                        "impaired_at": "2026-08-25T06:28:19+00:00",
-                        "recovered_at": "2026-08-25T06:28:39+00:00",
-                    }
-                ],
-            }
-        )
-    )
+    write_manifest(tmp_path, cycles=[A_RECORDED_PARTITION_CYCLE])
     (tmp_path / "staging-edge-1.sender.log").write_text(MGEN_LOG)
     (tmp_path / "staging-edge-1.metrics.ndjson").write_text(json.dumps(NODE_SAMPLE) + "\n")
 
     cursor = RecordingCursor()
     assert store_run(cursor, tmp_path) == "unit"
 
-    inserted = {statement for statement, _ in cursor.statements}
+    inserted = {statement.split()[0] for statement, _ in cursor.executions}
     assert inserted == {"DELETE", "INSERT"}
-    assert any(count == 5 for statement, count in cursor.statements)
+    assert any(count == 5 for statement, count in cursor.executions)
 
 
 def test_a_manifest_from_before_arms_existed_is_stored_as_edgemesh(tmp_path: Path) -> None:
-    (tmp_path / "run.json").write_text(
-        json.dumps(
-            {
-                "run_id": "unit",
-                "plan": "unit",
-                "environment": "staging",
-                "started_at": "2026-08-25T06:28:07+00:00",
-                "finished_at": "2026-08-25T06:29:07+00:00",
-                "cycles": [
-                    {
-                        "repetition": 1,
-                        "target_node": "staging-edge-2",
-                        "impaired_at": "2026-08-25T06:28:19+00:00",
-                        "recovered_at": "2026-08-25T06:28:39+00:00",
-                    }
-                ],
-            }
-        )
-    )
+    write_manifest(tmp_path, cycles=[A_RECORDED_PARTITION_CYCLE])
 
-    cursor = ParameterRecordingCursor()
+    cursor = RecordingCursor()
     store_run(cursor, tmp_path)
 
     run_row = next(row for statement, row in cursor.rows if "INTO experiment_run" in statement)
@@ -178,32 +127,23 @@ def test_a_manifest_from_before_arms_existed_is_stored_as_edgemesh(tmp_path: Pat
 
 
 def test_a_manifest_with_an_arm_stores_it(tmp_path: Path) -> None:
-    (tmp_path / "run.json").write_text(
-        json.dumps(
+    write_manifest(
+        tmp_path,
+        environment="exp",
+        arm="direct",
+        traffic_kind="mgen",
+        protocol="TCP",
+        cycles=[
             {
-                "run_id": "unit",
-                "plan": "unit",
-                "environment": "exp",
-                "arm": "direct",
-                "traffic_kind": "mgen",
-                "protocol": "TCP",
-                "started_at": "2026-08-25T06:28:07+00:00",
-                "finished_at": "2026-08-25T06:29:07+00:00",
-                "cycles": [
-                    {
-                        "repetition": 1,
-                        "kind": "pod-churn",
-                        "target_node": "exp-edge-2",
-                        "impaired_at": "2026-08-25T06:28:19+00:00",
-                        "recovered_at": "2026-08-25T06:28:39+00:00",
-                        "recovery_observed": True,
-                    }
-                ],
+                **A_RECORDED_PARTITION_CYCLE,
+                "kind": "pod-churn",
+                "target_node": "exp-edge-2",
+                "recovery_observed": True,
             }
-        )
+        ],
     )
 
-    cursor = ParameterRecordingCursor()
+    cursor = RecordingCursor()
     store_run(cursor, tmp_path)
 
     run_row = next(row for statement, row in cursor.rows if "INTO experiment_run" in statement)
@@ -213,34 +153,11 @@ def test_a_manifest_with_an_arm_stores_it(tmp_path: Path) -> None:
 
 
 def test_a_spool_file_of_unknown_kind_is_refused_rather_than_skipped(tmp_path: Path) -> None:
-    (tmp_path / "run.json").write_text(
-        json.dumps(
-            {
-                "run_id": "unit",
-                "plan": "unit",
-                "environment": "staging",
-                "started_at": "2026-08-25T06:28:07+00:00",
-                "finished_at": "2026-08-25T06:29:07+00:00",
-                "cycles": [],
-            }
-        )
-    )
+    write_manifest(tmp_path)
     (tmp_path / "staging-edge-1.mystery.ndjson").write_text("{}\n")
 
     with pytest.raises(StoreError, match="role 'mystery', which no reader knows"):
         store_run(RecordingCursor(), tmp_path)
-
-
-class ParameterRecordingCursor:
-    def __init__(self) -> None:
-        self.rows: list[tuple[str, tuple]] = []
-
-    def execute(self, statement, parameters=()):
-        self.rows.append((statement, tuple(parameters)))
-
-    def executemany(self, statement, parameters):
-        for row in parameters:
-            self.rows.append((statement, tuple(row)))
 
 
 def test_a_small_backwards_clock_step_is_not_mistaken_for_midnight(tmp_path: Path) -> None:

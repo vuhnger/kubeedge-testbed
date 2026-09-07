@@ -5,9 +5,17 @@ from pathlib import Path
 
 import pytest
 import yaml
+from conftest import (
+    MINIMAL_PLAN,
+    RecordingCursor,
+    a_netem_driver,
+    a_remote_shell,
+    a_spooled_mgen_driver,
+    write_manifest,
+    write_plan,
+)
 from orchestrator import ExperimentRunner, MgenTraffic, PlanError, load_plan
 from orchestrator.disruptions import NetemDisruptor
-from orchestrator.drivers import RemoteShell
 from orchestrator.plan import Impairment
 from orchestrator.ports import ClusterState
 from orchestrator.runner import MeasuredTestbed
@@ -15,21 +23,6 @@ from testbed.arms import shape_of
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 EXPERIMENT_FILES = sorted((REPOSITORY_ROOT / "experiments").glob("*.yaml"))
-
-MINIMAL_PLAN = {
-    "name": "unit",
-    "environment": "staging",
-    "repetitions": 2,
-    "traffic": {"script": "constant-udp.mgn", "protocol": "UDP", "duration_seconds": 60},
-    "cycles": [
-        {
-            "target_node": "staging-edge-2",
-            "hold_seconds": 5,
-            "recover_seconds": 5,
-            "impairment": {"loss_percent": 100},
-        }
-    ],
-}
 
 
 class RecordingImpairmentDriver:
@@ -126,12 +119,6 @@ class FrozenClock:
 
     def __call__(self) -> datetime:
         return self._now
-
-
-def write_plan(directory: Path, document: dict) -> Path:
-    path = directory / "unit.yaml"
-    path.write_text(yaml.safe_dump(document))
-    return path
 
 
 def build_runner(
@@ -348,18 +335,10 @@ def test_a_committed_plan_uses_a_script_of_its_own_protocol(path: Path) -> None:
 
 
 def test_the_sender_count_only_counts_packets_of_the_plans_protocol(monkeypatch) -> None:
-    from orchestrator import drivers
 
     issued: list[str] = []
-    monkeypatch.setattr(drivers, "run_command", lambda argv, timeout_seconds: issued.append(argv[-1]) or "0")
-    driver = drivers.SpooledMgenDriver(
-        shell=RemoteShell(
-            ssh_user_by_node={"sender": "root", "receiver": "root"},
-            address_by_node={"sender": "10.0.0.2", "receiver": "10.0.0.3"},
-        ),
-        sender_node="sender",
-        receiver_node="receiver",
-        protocol="TCP",
+    driver = a_spooled_mgen_driver(
+        monkeypatch, lambda argv, timeout_seconds: issued.append(argv[-1]) or "0", protocol="TCP"
     )
 
     driver.packets_sent()
@@ -448,24 +427,17 @@ def test_total_seconds_covers_every_repetition(tmp_path: Path) -> None:
 def test_a_full_partition_that_leaves_the_node_reachable_is_a_failure(monkeypatch) -> None:
     from orchestrator import drivers
 
-    monkeypatch.setattr(drivers, "run_command", lambda argv, timeout_seconds: "impaired\n")
-    driver = drivers.SshNetemDriver(
-        shell=RemoteShell(ssh_user_by_node={"edge": "root"}, address_by_node={"edge": "10.0.0.2"}),
-        settle_seconds=0,
-    )
+    driver = a_netem_driver(monkeypatch, lambda argv, timeout_seconds: "impaired\n", settle_seconds=0)
 
     with pytest.raises(drivers.CommandFailed, match="still answers management traffic"):
         driver.apply("edge", "eth0", Impairment(delay_ms=0, jitter_ms=0, loss_percent=100.0), 30)
 
 
 def test_the_deadline_reaches_the_node_before_the_link_degrades(monkeypatch) -> None:
-    from orchestrator import drivers
 
     issued: list[str] = []
-    monkeypatch.setattr(drivers, "run_command", lambda argv, timeout_seconds: issued.append(argv[-1]) or "")
-    driver = drivers.SshNetemDriver(
-        shell=RemoteShell(ssh_user_by_node={"edge": "root"}, address_by_node={"edge": "10.0.0.2"}),
-        settle_seconds=0,
+    driver = a_netem_driver(
+        monkeypatch, lambda argv, timeout_seconds: issued.append(argv[-1]) or "", settle_seconds=0
     )
 
     driver.apply("edge", "eth0", Impairment(delay_ms=0, jitter_ms=0, loss_percent=50.0), 30)
@@ -485,11 +457,7 @@ def test_failing_to_impair_a_reachable_node_is_reported(monkeypatch) -> None:
             raise drivers.CommandFailed("no route to host")
         return "fq_codel"
 
-    monkeypatch.setattr(drivers, "run_command", fails_once_impairing)
-    driver = drivers.SshNetemDriver(
-        shell=RemoteShell(ssh_user_by_node={"edge": "root"}, address_by_node={"edge": "10.0.0.2"}),
-        settle_seconds=0,
-    )
+    driver = a_netem_driver(monkeypatch, fails_once_impairing, settle_seconds=0)
 
     with pytest.raises(drivers.CommandFailed, match="no route to host"):
         driver.apply("edge", "eth0", Impairment(delay_ms=50, jitter_ms=5, loss_percent=1.0), 30)
@@ -503,11 +471,7 @@ def test_a_node_that_rejects_the_impairment_is_not_mistaken_for_a_partition(monk
             raise drivers.CommandFailed("netem-hold: not found", exit_code=127)
         return "fq_codel"
 
-    monkeypatch.setattr(drivers, "run_command", answers_with_a_missing_program)
-    driver = drivers.SshNetemDriver(
-        shell=RemoteShell(ssh_user_by_node={"edge": "root"}, address_by_node={"edge": "10.0.0.2"}),
-        settle_seconds=0,
-    )
+    driver = a_netem_driver(monkeypatch, answers_with_a_missing_program, settle_seconds=0)
 
     with pytest.raises(drivers.CommandFailed, match="not found"):
         driver.apply("edge", "eth0", Impairment(delay_ms=0, jitter_ms=0, loss_percent=100.0), 30)
@@ -519,26 +483,19 @@ def test_a_partial_impairment_that_cannot_be_applied_is_reported(monkeypatch) ->
     def always_fails(argv: list[str], timeout_seconds: int) -> str:
         raise drivers.CommandFailed("no route to host")
 
-    monkeypatch.setattr(drivers, "run_command", always_fails)
-    driver = drivers.SshNetemDriver(
-        shell=RemoteShell(ssh_user_by_node={"edge": "root"}, address_by_node={"edge": "10.0.0.2"}),
-    )
+    driver = a_netem_driver(monkeypatch, always_fails)
 
     with pytest.raises(drivers.CommandFailed, match="no route to host"):
         driver.apply("edge", "eth0", Impairment(delay_ms=50, jitter_ms=5, loss_percent=1.0), 30)
 
 
 def test_the_impairment_schedules_its_own_restore_on_the_node(monkeypatch) -> None:
-    from orchestrator import drivers
 
     issued: list[str] = []
-    monkeypatch.setattr(drivers, "run_command", lambda argv, timeout_seconds: issued.append(argv[-1]) or "")
-    driver = drivers.SshNetemDriver(
-        shell=RemoteShell(
-            ssh_user_by_node={"edge": "root"},
-            address_by_node={"edge": "10.0.0.2"},
-            jump_host="debian@10.0.0.1",
-        ),
+    driver = a_netem_driver(
+        monkeypatch,
+        lambda argv, timeout_seconds: issued.append(argv[-1]) or "",
+        jump_host="debian@10.0.0.1",
         settle_seconds=0,
     )
 
@@ -659,13 +616,9 @@ def test_a_missing_traffic_role_names_the_environment() -> None:
 
 
 def test_reachability_is_never_answered_by_a_multiplexed_connection(monkeypatch) -> None:
-    from orchestrator import drivers
 
     issued: list[list[str]] = []
-    monkeypatch.setattr(drivers, "run_command", lambda argv, timeout_seconds: issued.append(argv) or "")
-    driver = drivers.SshNetemDriver(
-        shell=RemoteShell(ssh_user_by_node={"edge": "root"}, address_by_node={"edge": "10.0.0.2"}),
-    )
+    driver = a_netem_driver(monkeypatch, lambda argv, timeout_seconds: issued.append(argv) or "")
 
     driver.clear("edge", "eth0")
 
@@ -685,15 +638,7 @@ def test_the_reachability_probe_has_its_own_short_deadline(monkeypatch) -> None:
         timeouts.append(timeout_seconds)
         return ""
 
-    monkeypatch.setattr(drivers, "run_command", record)
-    driver = drivers.SshNetemDriver(
-        shell=RemoteShell(
-            ssh_user_by_node={"edge": "root"},
-            address_by_node={"edge": "10.0.0.2"},
-            jump_host="debian@10.0.0.1",
-        ),
-        settle_seconds=0,
-    )
+    driver = a_netem_driver(monkeypatch, record, jump_host="debian@10.0.0.1", settle_seconds=0)
 
     with pytest.raises(drivers.CommandFailed):
         driver.apply("edge", "eth0", Impairment(delay_ms=0, jitter_ms=0, loss_percent=100.0), 20)
@@ -707,9 +652,9 @@ def test_the_reachability_probe_has_its_own_short_deadline(monkeypatch) -> None:
 def test_a_cycle_refuses_to_start_on_a_node_that_is_still_impaired(monkeypatch) -> None:
     from orchestrator import drivers
 
-    monkeypatch.setattr(drivers, "run_command", lambda argv, timeout_seconds: "netem\n")
-    driver = drivers.SshNetemDriver(
-        shell=RemoteShell(ssh_user_by_node={"edge": "root"}, address_by_node={"edge": "10.0.0.2"}),
+    driver = a_netem_driver(
+        monkeypatch,
+        lambda argv, timeout_seconds: "netem\n",
         reachability_timeout_seconds=0,
         settle_seconds=0,
     )
@@ -721,10 +666,7 @@ def test_a_cycle_refuses_to_start_on_a_node_that_is_still_impaired(monkeypatch) 
 def test_a_partition_too_short_to_confirm_is_refused(monkeypatch) -> None:
     from orchestrator import drivers
 
-    monkeypatch.setattr(drivers, "run_command", lambda argv, timeout_seconds: "fq_codel")
-    driver = drivers.SshNetemDriver(
-        shell=RemoteShell(ssh_user_by_node={"edge": "root"}, address_by_node={"edge": "10.0.0.2"}),
-    )
+    driver = a_netem_driver(monkeypatch, lambda argv, timeout_seconds: "fq_codel")
 
     with pytest.raises(drivers.CommandFailed, match="leaves no room to confirm itself"):
         driver.apply("edge", "eth0", Impairment(delay_ms=0, jitter_ms=0, loss_percent=100.0), 10)
@@ -733,9 +675,7 @@ def test_a_partition_too_short_to_confirm_is_refused(monkeypatch) -> None:
 def test_the_partition_is_confirmed_long_before_it_expires(monkeypatch) -> None:
     from orchestrator import drivers
 
-    driver = drivers.SshNetemDriver(
-        shell=RemoteShell(ssh_user_by_node={"edge": "root"}, address_by_node={"edge": "10.0.0.2"}),
-    )
+    driver = drivers.SshNetemDriver(shell=a_remote_shell("edge"))
     hold_seconds = 20
     spent_confirming = (
         driver.partition_confirmation_seconds + driver.settle_seconds + driver.probe_timeout_seconds
@@ -813,10 +753,7 @@ def test_a_node_with_an_empty_spool_refuses_to_pass_as_zero_cost(monkeypatch) ->
     from orchestrator import drivers
 
     monkeypatch.setattr(drivers, "run_command", lambda argv, timeout_seconds: "")
-    collector = drivers.SpooledNodeMetricsCollector(
-        shell=RemoteShell(ssh_user_by_node={"edge": "root"}, address_by_node={"edge": "10.0.0.2"}),
-        nodes=("edge",),
-    )
+    collector = drivers.SpooledNodeMetricsCollector(shell=a_remote_shell("edge"), nodes=("edge",))
 
     with pytest.raises(drivers.CommandFailed, match="would report no cost at all"):
         collector.collect("/tmp/run")
@@ -841,17 +778,12 @@ def test_node_samples_from_outside_the_run_are_left_out(tmp_path: Path) -> None:
             }
         )
 
-    (tmp_path / "run.json").write_text(
-        json.dumps(
-            {
-                "run_id": "unit-run",
-                "plan": "unit",
-                "environment": "unit",
-                "started_at": "2026-08-25T10:00:00+00:00",
-                "finished_at": "2026-08-25T10:01:00+00:00",
-                "cycles": [],
-            }
-        )
+    write_manifest(
+        tmp_path,
+        run_id="unit-run",
+        environment="unit",
+        started_at="2026-08-25T10:00:00+00:00",
+        finished_at="2026-08-25T10:01:00+00:00",
     )
     (tmp_path / "edge.metrics.ndjson").write_text(
         "\n".join(
@@ -866,23 +798,11 @@ def test_node_samples_from_outside_the_run_are_left_out(tmp_path: Path) -> None:
     cursor = RecordingCursor()
     store_run(cursor, tmp_path)
 
-    stored = [statement for statement in cursor.statements if "INSERT INTO node_sample" in statement]
+    stored = [statement for statement, _ in cursor.rows if "INSERT INTO node_sample" in statement]
     assert len(stored) == 1, (
         "the spool is append-only across the node's whole life, so ingesting all of it would "
         "average a 60s run over hours of idle time"
     )
-
-
-class RecordingCursor:
-    def __init__(self) -> None:
-        self.statements: list[str] = []
-
-    def execute(self, statement: str, parameters=()) -> None:
-        self.statements.append(statement)
-
-    def executemany(self, statement: str, parameters=()) -> None:
-        for _ in parameters:
-            self.statements.append(statement)
 
 
 def test_a_baseline_is_measured_before_the_first_impairment(tmp_path: Path) -> None:
@@ -921,19 +841,9 @@ def test_a_run_is_refused_when_the_sender_stops_partway_through(tmp_path: Path) 
 
 
 def test_the_receiver_log_starts_empty_so_an_older_run_cannot_be_counted(monkeypatch) -> None:
-    from orchestrator import drivers
 
     issued: list[str] = []
-    monkeypatch.setattr(drivers, "run_command", lambda argv, timeout_seconds: issued.append(argv[-1]) or "")
-    driver = drivers.SpooledMgenDriver(
-        shell=RemoteShell(
-            ssh_user_by_node={"sender": "root", "receiver": "root"},
-            address_by_node={"sender": "10.0.0.2", "receiver": "10.0.0.3"},
-        ),
-        sender_node="sender",
-        receiver_node="receiver",
-        protocol="UDP",
-    )
+    driver = a_spooled_mgen_driver(monkeypatch, lambda argv, timeout_seconds: issued.append(argv[-1]) or "")
 
     driver.start("constant-udp.mgn", 60)
 
@@ -963,17 +873,9 @@ def test_a_sender_that_will_not_fall_silent_stops_the_run_before_it_starts(monke
     def always_transmitting(argv: list[str], timeout_seconds: int) -> str:
         return "4711\n" if drivers.MGEN_PROCESS_QUERY in argv[-1] else ""
 
-    monkeypatch.setattr(drivers, "run_command", always_transmitting)
     monkeypatch.setattr(drivers.time, "sleep", lambda seconds: None)
-    driver = drivers.SpooledMgenDriver(
-        shell=RemoteShell(
-            ssh_user_by_node={"sender": "root", "receiver": "root"},
-            address_by_node={"sender": "10.0.0.2", "receiver": "10.0.0.3"},
-        ),
-        sender_node="sender",
-        receiver_node="receiver",
-        protocol="UDP",
-        seconds_to_wait_for_the_sender_to_fall_silent=2,
+    driver = a_spooled_mgen_driver(
+        monkeypatch, always_transmitting, seconds_to_wait_for_the_sender_to_fall_silent=2
     )
 
     with pytest.raises(drivers.CommandFailed, match="belongs to an earlier run"):

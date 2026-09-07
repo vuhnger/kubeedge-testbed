@@ -3,9 +3,10 @@ from __future__ import annotations
 from collections.abc import Callable
 
 import pytest
+from conftest import a_remote_shell
 from orchestrator import drivers
 from orchestrator.cluster import ArmMismatch, KubectlClusterStateProbe, require_cluster_to_match
-from orchestrator.drivers import CommandFailed, KubectlOnCloudNode, RemoteShell
+from orchestrator.drivers import CommandFailed, KubectlOnCloudNode
 from orchestrator.ports import ClusterState
 
 CLOUD = "cloud"
@@ -87,10 +88,7 @@ def test_a_cluster_shaped_like_the_arm_is_accepted(arm: str, state: ClusterState
 
 
 def a_probe() -> KubectlClusterStateProbe:
-    shell = RemoteShell(
-        ssh_user_by_node={CLOUD: "ubuntu", SENDER: "root", RECEIVER: "root"},
-        address_by_node={CLOUD: "10.0.0.1", SENDER: "10.0.0.2", RECEIVER: "10.0.0.3"},
-    )
+    shell = a_remote_shell(CLOUD, SENDER, RECEIVER)
     return KubectlClusterStateProbe(
         kubectl=KubectlOnCloudNode(shell=shell, cloud_node=CLOUD),
         shell=shell,

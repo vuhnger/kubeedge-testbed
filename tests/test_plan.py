@@ -3,25 +3,10 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-import yaml
+from conftest import MINIMAL_PLAN, write_plan
 from orchestrator import NoTraffic, PartitionCycle, PlanError, PodChurnCycle, ProbeTraffic, load_plan
 from orchestrator.plan import CYCLE_PARSERS, TRAFFIC_PARSERS
 from testbed.arms import ARM_SHAPES, DEFAULT_ARM, SUPPORTED_ARMS, shape_of
-
-MINIMAL_PLAN = {
-    "name": "unit",
-    "environment": "staging",
-    "repetitions": 2,
-    "traffic": {"script": "constant-udp.mgn", "protocol": "UDP", "duration_seconds": 60},
-    "cycles": [
-        {
-            "target_node": "staging-edge-2",
-            "hold_seconds": 5,
-            "recover_seconds": 5,
-            "impairment": {"loss_percent": 100},
-        }
-    ],
-}
 
 IDLE_PLAN = {
     "name": "idle",
@@ -29,12 +14,6 @@ IDLE_PLAN = {
     "traffic": {"kind": "none"},
     "baseline_seconds": 120,
 }
-
-
-def write_plan(directory: Path, document: dict) -> Path:
-    path = directory / "unit.yaml"
-    path.write_text(yaml.safe_dump(document))
-    return path
 
 
 def test_a_plan_without_an_arm_is_the_edgemesh_arm(tmp_path: Path) -> None:

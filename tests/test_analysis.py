@@ -13,6 +13,7 @@ from analysis.statistics import (
     median_of,
     nearest_rank_percentile,
 )
+from conftest import AnsweringCursor, resource_samples
 
 START = datetime(2026, 8, 25, 12, 0, tzinfo=UTC)
 
@@ -340,18 +341,10 @@ def observations_of_one_partition() -> RunObservations:
                 recovered_at=at(15),
             ),
         ),
-        resources=tuple(
-            ResourceSample(
-                node="edge",
-                observed_at=at(index * 5),
-                cpu_busy_jiffies=index * 20,
-                cpu_total_jiffies=index * 500,
-                memory_total_bytes=2_000_000_000,
-                memory_available_bytes=1_400_000_000,
-                storage_total_bytes=2_000_000_000,
-                storage_free_bytes=1_600_000_000 - index * 1_000_000,
-            )
-            for index in range(1, 9)
+        resources=resource_samples(
+            START,
+            storage_total_bytes=2_000_000_000,
+            storage_free_bytes=lambda index: 1_600_000_000 - index * 1_000_000,
         ),
     )
 
@@ -497,17 +490,7 @@ def test_storage_is_reported_as_unmeasured_when_the_collector_did_not_sample_it(
         plan="plan",
         environment="staging",
         started_at=started_at,
-        resources=tuple(
-            ResourceSample(
-                node="edge",
-                observed_at=started_at + timedelta(seconds=index * 5),
-                cpu_busy_jiffies=index * 20,
-                cpu_total_jiffies=index * 500,
-                memory_total_bytes=2_000_000_000,
-                memory_available_bytes=1_400_000_000,
-            )
-            for index in range(1, 9)
-        ),
+        resources=resource_samples(started_at),
     )
 
     report = as_markdown(analyse(observations))
@@ -525,18 +508,10 @@ def test_the_report_says_the_storage_slope_belongs_to_the_traffic_generator() ->
         plan="plan",
         environment="staging",
         started_at=started_at,
-        resources=tuple(
-            ResourceSample(
-                node="edge",
-                observed_at=started_at + timedelta(seconds=index * 5),
-                cpu_busy_jiffies=index * 20,
-                cpu_total_jiffies=index * 500,
-                memory_total_bytes=2_000_000_000,
-                memory_available_bytes=1_400_000_000,
-                storage_total_bytes=1_000_000_000,
-                storage_free_bytes=400_000_000 - index * 1_000_000,
-            )
-            for index in range(1, 9)
+        resources=resource_samples(
+            started_at,
+            storage_total_bytes=1_000_000_000,
+            storage_free_bytes=lambda index: 400_000_000 - index * 1_000_000,
         ),
     )
 
@@ -550,19 +525,7 @@ def test_the_report_says_the_storage_slope_belongs_to_the_traffic_generator() ->
 
 def test_storage_used_is_the_size_minus_what_is_free() -> None:
     started_at = datetime(2026, 8, 25, 9, 0, tzinfo=UTC)
-    samples = [
-        ResourceSample(
-            node="edge",
-            observed_at=started_at + timedelta(seconds=index * 5),
-            cpu_busy_jiffies=index * 20,
-            cpu_total_jiffies=index * 500,
-            memory_total_bytes=2_000_000_000,
-            memory_available_bytes=1_400_000_000,
-            storage_total_bytes=1_000_000_000,
-            storage_free_bytes=400_000_000,
-        )
-        for index in range(1, 9)
-    ]
+    samples = resource_samples(started_at, storage_total_bytes=1_000_000_000, storage_free_bytes=400_000_000)
 
     cost = node_costs_in(samples)[0]
 
@@ -593,17 +556,7 @@ def test_the_memory_the_processes_do_not_explain_is_reported_as_its_own_share() 
     from analysis.metrics import memory_breakdowns_in, node_costs_in
 
     started_at = datetime(2026, 8, 25, 9, 0, tzinfo=UTC)
-    resources = [
-        ResourceSample(
-            node="edge",
-            observed_at=started_at + timedelta(seconds=index * 5),
-            cpu_busy_jiffies=index * 20,
-            cpu_total_jiffies=index * 500,
-            memory_total_bytes=2_000_000_000,
-            memory_available_bytes=1_000_000_000,
-        )
-        for index in range(1, 9)
-    ]
+    resources = resource_samples(started_at, memory_available_bytes=1_000_000_000)
 
     breakdown = memory_breakdowns_in(_process_samples(started_at), node_costs_in(resources))[0]
 
@@ -755,25 +708,11 @@ def test_packets_with_the_same_flow_and_sequence_but_different_protocols_never_m
     )
 
 
-class CursorAnswering:
-    def __init__(self, rows_by_query: dict[str, list[tuple]]) -> None:
-        self._rows_by_query = rows_by_query
-        self._last_query = ""
-        self.executed: list[tuple[str, tuple[object, ...]]] = []
-
-    def execute(self, query: str, parameters: tuple[object, ...] = ()) -> None:
-        self._last_query = query
-        self.executed.append((query, parameters))
-
-    def fetchall(self) -> list[tuple]:
-        return self._rows_by_query.get(self._last_query, [])
-
-
 def test_a_run_with_udp_and_tcp_is_refused_until_a_protocol_is_named() -> None:
     from analysis import queries
     from analysis.queries import MixedProtocols, read_run
 
-    cursor = CursorAnswering(
+    cursor = AnsweringCursor(
         {
             queries.RUN: [("unit", "staging", START, "edgemesh")],
             queries.PROTOCOLS: [("TCP",), ("UDP",)],
@@ -795,7 +734,7 @@ def test_a_run_with_one_protocol_needs_no_protocol_named() -> None:
     from analysis import queries
     from analysis.queries import read_run
 
-    cursor = CursorAnswering(
+    cursor = AnsweringCursor(
         {
             queries.RUN: [("unit", "staging", START, "edgemesh")],
             queries.PROTOCOLS: [("UDP",)],
@@ -809,7 +748,7 @@ def test_a_run_that_sent_nothing_has_no_protocol_and_no_packets() -> None:
     from analysis import queries
     from analysis.queries import read_run
 
-    cursor = CursorAnswering({queries.RUN: [("unit", "staging", START, "edgemesh")]})
+    cursor = AnsweringCursor({queries.RUN: [("unit", "staging", START, "edgemesh")]})
 
     observations = read_run(cursor, "idle")
 
