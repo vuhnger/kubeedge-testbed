@@ -156,6 +156,7 @@ class ExperimentRunner:
             started_at=self._now(),
         )
 
+        spooled_before_the_run = self._node_metrics_collector.mark()
         driver, watch = self._start(plan.traffic)
         try:
             watch.require_the_traffic_to_reach_the_receiver()
@@ -168,7 +169,9 @@ class ExperimentRunner:
             self._restore_every_touched_node(record.cycles)
 
         record.collected_logs = driver.collect_logs(log_directory)
-        record.collected_node_metrics = self._node_metrics_collector.collect(log_directory)
+        record.collected_node_metrics = self._node_metrics_collector.collect(
+            log_directory, spooled_before_the_run
+        )
         record.finished_at = self._now()
         return record
 
