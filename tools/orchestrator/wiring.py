@@ -15,7 +15,7 @@ from .cluster import (
     WORKLOAD_NAMESPACE,
     KubectlClusterStateProbe,
 )
-from .disruptions import NetemDisruptor, PodChurnDisruptor
+from .disruptions import NetemDisruptor, PodChurnDisruptor, Sleeper
 from .drivers import (
     KubectlOnCloudNode,
     NoTrafficDriver,
@@ -25,7 +25,7 @@ from .drivers import (
     SshNetemDriver,
 )
 from .plan import MgenTraffic, NoTraffic, PartitionCycle, PodChurnCycle, Traffic
-from .ports import Disruptor, Sleeper, TrafficDriver
+from .runner import Disruptor, TrafficDriver
 
 
 class WiringError(RuntimeError):
