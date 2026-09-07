@@ -8,8 +8,8 @@ from typing import Protocol
 
 from .cluster import KubectlClusterStateProbe, require_cluster_to_match
 from .disruptions import Outage, Sleeper
-from .drivers import NoTrafficDriver, SpooledNodeMetricsCollector
-from .plan import Cycle, ExperimentPlan, MgenTraffic, NoTraffic, Traffic
+from .drivers import NoTrafficDriver, SpooledConvergenceCollector, SpooledNodeMetricsCollector
+from .plan import Cycle, ExperimentPlan, MgenTraffic, NoTraffic, ProbeTraffic, Traffic
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +38,7 @@ class ExperimentRecord:
     cycles: list[CycleRecord] = field(default_factory=list)
     collected_logs: list[str] = field(default_factory=list)
     collected_node_metrics: list[str] = field(default_factory=list)
+    collected_convergence: list[str] = field(default_factory=list)
 
 
 class TrafficNeverArrived(RuntimeError):
@@ -129,6 +130,7 @@ class MeasuredTestbed:
     disruptor_by_cycle_kind: Mapping[str, Disruptor]
     traffic_driver: TrafficDriver
     node_metrics_collector: SpooledNodeMetricsCollector
+    convergence_collector: SpooledConvergenceCollector
     cluster_state: KubectlClusterStateProbe
 
 
@@ -137,6 +139,7 @@ class ExperimentRunner:
         self._disruptor_by_cycle_kind = testbed.disruptor_by_cycle_kind
         self._traffic_driver = testbed.traffic_driver
         self._node_metrics_collector = testbed.node_metrics_collector
+        self._convergence_collector = testbed.convergence_collector
         self._cluster_state = testbed.cluster_state
         self._sleep = sleep
         self._now = now
@@ -157,6 +160,7 @@ class ExperimentRunner:
         )
 
         spooled_before_the_run = self._node_metrics_collector.mark()
+        converged_before_the_run = self._convergence_collector.mark()
         driver, watch = self._start(plan.traffic)
         try:
             watch.require_the_traffic_to_reach_the_receiver()
@@ -172,6 +176,9 @@ class ExperimentRunner:
         record.collected_node_metrics = self._node_metrics_collector.collect(
             log_directory, spooled_before_the_run
         )
+        record.collected_convergence = self._convergence_collector.collect(
+            log_directory, converged_before_the_run
+        )
         record.finished_at = self._now()
         return record
 
@@ -184,6 +191,9 @@ class ExperimentRunner:
                     packets_received=self._traffic_driver.packets_received,
                     sleep=self._sleep,
                 )
+            case ProbeTraffic():
+                self._traffic_driver.start(traffic.kind, traffic.duration_seconds)
+                return self._traffic_driver, NothingToWatch()
             case NoTraffic():
                 logger.info("idle run: no traffic is started, only cost and cycles are measured")
                 return NoTrafficDriver(), NothingToWatch()

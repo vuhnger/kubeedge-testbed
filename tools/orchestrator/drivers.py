@@ -4,8 +4,9 @@ import logging
 import shlex
 import subprocess
 import time
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 from .plan import Impairment
@@ -26,6 +27,11 @@ SSH_OPTIONS = [
 LOG_COPY_TIMEOUT_SECONDS = 300
 MGEN_PROCESS_QUERY = "pgrep -x mgen"
 MGEN_KILL_COMMAND = "killall mgen"
+
+PROBE_SPOOL_DIRECTORY = "/srv/testbed/probe"
+PROBE_REQUEST_FILE_NAME = "request"
+PROBE_PROFILE = "constant"
+CONVERGENCE_SPOOL_PATH = "/srv/testbed/convergence.ndjson"
 
 
 SSH_TRANSPORT_FAILURE_EXIT_CODE = 255
@@ -330,6 +336,54 @@ class SpooledMgenDriver:
 
 
 @dataclass(frozen=True)
+class ProbeDriver:
+    shell: RemoteShell
+    sender_node: str
+    run_id: str
+    now: Callable[[], datetime]
+    spool_directory: str = PROBE_SPOOL_DIRECTORY
+    profile: str = PROBE_PROFILE
+
+    def start(self, _script_name: str, duration_seconds: int) -> None:
+        request = f"{self.run_id}\n{self.profile}\n{duration_seconds}\n"
+        self._remote(
+            self.sender_node,
+            f"cat > {self._path(PROBE_REQUEST_FILE_NAME)} <<'REQUEST'\n{request}REQUEST",
+        )
+        logger.info("requested probe %s on %s at %s", self.run_id, self.sender_node, self.now())
+
+    def stop(self) -> None:
+        return None
+
+    def packets_sent(self) -> int:
+        return 0
+
+    def packets_received(self) -> int:
+        return 0
+
+    def collect_logs(self, destination_directory: str) -> list[str]:
+        return _write_each(
+            destination_directory,
+            (
+                (
+                    f"{self.sender_node}.probe.ndjson",
+                    self._remote(
+                        self.sender_node,
+                        f"cat {shlex.quote(self._path(f'{self.run_id}.ndjson'))}",
+                        LOG_COPY_TIMEOUT_SECONDS,
+                    ),
+                ),
+            ),
+        )
+
+    def _path(self, name: str) -> str:
+        return f"{self.spool_directory}/{name}"
+
+    def _remote(self, node_name: str, command: str, timeout_seconds: int = COMMAND_TIMEOUT_SECONDS) -> str:
+        return self.shell.read(node_name, command, timeout_seconds)
+
+
+@dataclass(frozen=True)
 class SpooledNodeMetricsCollector:
     shell: RemoteShell
     nodes: tuple[str, ...]
@@ -365,6 +419,39 @@ class SpooledNodeMetricsCollector:
         raise CommandFailed(
             f"{node} has nothing in {self.spool_path}, so this run would report no cost at all "
             "for it; check that the edge metrics collector is scheduled and running there"
+        )
+
+
+@dataclass(frozen=True)
+class SpooledConvergenceCollector:
+    shell: RemoteShell
+    nodes: tuple[str, ...]
+    spool_path: str = CONVERGENCE_SPOOL_PATH
+
+    def mark(self) -> dict[str, int]:
+        return {node: self._bytes_spooled_on(node) for node in self.nodes}
+
+    def collect(self, destination_directory: str, marks: Mapping[str, int]) -> list[str]:
+        return _write_each(
+            destination_directory,
+            (
+                (f"{node}.convergence.ndjson", self._read_appended_since(node, marks.get(node, 0)))
+                for node in self.nodes
+            ),
+        )
+
+    def _bytes_spooled_on(self, node: str) -> int:
+        size = self.shell.read(
+            node,
+            f"ls -l {shlex.quote(self.spool_path)} 2>/dev/null | awk '{{print $5}}'",
+        ).strip()
+        return int(size or 0)
+
+    def _read_appended_since(self, node: str, already_spooled_bytes: int) -> str:
+        return self.shell.read(
+            node,
+            f"tail -c +{already_spooled_bytes + 1} {shlex.quote(self.spool_path)} 2>/dev/null || true",
+            LOG_COPY_TIMEOUT_SECONDS,
         )
 
 
