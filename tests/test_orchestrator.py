@@ -13,9 +13,9 @@ from conftest import (
     write_plan,
 )
 from orchestrator import ExperimentRunner, MgenTraffic, load_plan
+from orchestrator.cluster import ClusterState
 from orchestrator.disruptions import NetemDisruptor
 from orchestrator.plan import Impairment
-from orchestrator.ports import ClusterState
 from orchestrator.runner import MeasuredTestbed
 from testbed.arms import shape_of
 
@@ -202,7 +202,7 @@ def test_an_idle_run_starts_no_traffic_and_still_collects_cost(tmp_path: Path) -
 
 
 def test_the_runner_asks_the_disruptor_for_the_cycle_kind(tmp_path: Path) -> None:
-    from orchestrator.ports import Outage
+    from orchestrator.disruptions import Outage
 
     class RecordingDisruptor:
         def __init__(self) -> None:

@@ -6,7 +6,6 @@ from dataclasses import dataclass
 from testbed.arms import shape_of
 
 from .drivers import CommandFailed, KubectlOnCloudNode, RemoteShell
-from .ports import ClusterState
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +22,16 @@ KUBERNETES_NOT_FOUND = "NotFound"
 
 class ArmMismatch(RuntimeError):
     pass
+
+
+@dataclass(frozen=True)
+class ClusterState:
+    edgemesh_agents_desired: int
+    edgemesh_agents_ready: int
+    nodes_still_running_edgemesh: tuple[str, ...]
+    traffic_pods_on_host_network: bool
+    deployed_revision: str | None
+    edge_image: str | None
 
 
 @dataclass(frozen=True)
