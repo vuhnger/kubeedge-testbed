@@ -6,10 +6,10 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Protocol
 
-from .cluster import require_cluster_to_match
-from .drivers import NoTrafficDriver
+from .cluster import KubectlClusterStateProbe, require_cluster_to_match
+from .disruptions import Outage, Sleeper
+from .drivers import NoTrafficDriver, SpooledNodeMetricsCollector
 from .plan import Cycle, ExperimentPlan, MgenTraffic, NoTraffic, Traffic
-from .ports import ClusterStateProbe, Disruptor, NodeMetricsCollector, Sleeper, TrafficDriver
 
 logger = logging.getLogger(__name__)
 
@@ -106,12 +106,30 @@ class NothingToWatch:
         logger.debug("there is no sender to watch before %s", before_what)
 
 
+class Disruptor(Protocol):
+    def disrupt(self, cycle: Cycle) -> Outage: ...
+
+    def restore(self, target_node: str) -> None: ...
+
+
+class TrafficDriver(Protocol):
+    def start(self, script_name: str, duration_seconds: int) -> None: ...
+
+    def stop(self) -> None: ...
+
+    def packets_sent(self) -> int: ...
+
+    def packets_received(self) -> int: ...
+
+    def collect_logs(self, destination_directory: str) -> list[str]: ...
+
+
 @dataclass(frozen=True)
 class MeasuredTestbed:
     disruptor_by_cycle_kind: Mapping[str, Disruptor]
     traffic_driver: TrafficDriver
-    node_metrics_collector: NodeMetricsCollector
-    cluster_state: ClusterStateProbe
+    node_metrics_collector: SpooledNodeMetricsCollector
+    cluster_state: KubectlClusterStateProbe
 
 
 class ExperimentRunner:

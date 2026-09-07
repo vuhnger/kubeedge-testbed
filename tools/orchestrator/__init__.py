@@ -1,3 +1,4 @@
+from .disruptions import Sleeper
 from .plan import (
     Cycle,
     ExperimentPlan,
@@ -11,8 +12,7 @@ from .plan import (
     Traffic,
     load_plan,
 )
-from .ports import ImpairmentDriver, Sleeper, TrafficDriver
-from .runner import ExperimentRecord, ExperimentRunner
+from .runner import ExperimentRecord, ExperimentRunner, TrafficDriver
 from .wiring import Environment, WiringError, load_environment
 
 __all__ = [
@@ -22,7 +22,6 @@ __all__ = [
     "ExperimentRecord",
     "ExperimentRunner",
     "Impairment",
-    "ImpairmentDriver",
     "MgenTraffic",
     "NoTraffic",
     "PartitionCycle",

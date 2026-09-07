@@ -5,9 +5,8 @@ from collections.abc import Callable
 import pytest
 from conftest import a_remote_shell
 from orchestrator import drivers
-from orchestrator.cluster import ArmMismatch, KubectlClusterStateProbe, require_cluster_to_match
+from orchestrator.cluster import ArmMismatch, ClusterState, KubectlClusterStateProbe, require_cluster_to_match
 from orchestrator.drivers import CommandFailed, KubectlOnCloudNode
-from orchestrator.ports import ClusterState
 
 CLOUD = "cloud"
 SENDER = "edge-1"

@@ -4,15 +4,28 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import Protocol
 
-from .drivers import KubectlOnCloudNode
+from .drivers import KubectlOnCloudNode, SshNetemDriver
 from .plan import Cycle, PartitionCycle, PodChurnCycle
-from .ports import ImpairmentDriver, Outage, Sleeper
 
 logger = logging.getLogger(__name__)
 
 POD_READY_CONDITION = "Ready"
 POD_FIELD_SEPARATOR = "\t"
+
+
+class Sleeper(Protocol):
+    def __call__(self, seconds: float) -> None: ...
+
+
+@dataclass(frozen=True)
+class Outage:
+    began_at: datetime
+    ended_at: datetime
+    end_was_observed: bool
+
+
 POD_LISTING_JSONPATH = (
     "{range .items[*]}{.metadata.uid}{'\\t'}{.metadata.name}{'\\t'}{.status.podIP}{'\\t'}"
     "{.status.conditions[?(@.type=='" + POD_READY_CONDITION + "')].status}{'\\n'}{end}"
@@ -108,7 +121,7 @@ def _pod_from(line: str) -> ObservedPod:
 
 @dataclass(frozen=True)
 class NetemDisruptor:
-    netem: ImpairmentDriver
+    netem: SshNetemDriver
     data_interface_of: Callable[[str], str]
     now: Callable[[], datetime]
 
