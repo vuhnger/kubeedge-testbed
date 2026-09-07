@@ -131,7 +131,9 @@ def build_runner(
 @pytest.mark.parametrize("path", EXPERIMENT_FILES, ids=lambda path: path.stem)
 def test_every_committed_experiment_plan_loads(path: Path) -> None:
     plan = load_plan(path)
-    assert plan.cycles
+    assert plan.cycles or plan.is_idle, (
+        "a committed plan with traffic and no cycles would run traffic and measure no disruption"
+    )
 
 
 def test_runner_impairs_and_restores_once_per_repetition(tmp_path: Path) -> None:
