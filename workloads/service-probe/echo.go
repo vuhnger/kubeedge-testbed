@@ -115,7 +115,7 @@ func unlessStopped(ctx context.Context, failure error) error {
 func (server EchoServer) answer(conn net.Conn) {
 	defer func() { _ = conn.Close() }()
 
-	if err := conn.SetDeadline(server.Clock.Now().Add(server.ReplyDeadline)); err != nil {
+	if err := conn.SetDeadline(time.Now().Add(server.ReplyDeadline)); err != nil {
 		server.Logger.Warn("cannot set deadline, closing", "error", err)
 		return
 	}
