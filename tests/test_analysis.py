@@ -463,9 +463,7 @@ def test_the_phase_before_a_partition_excludes_the_previous_partition() -> None:
     assert second.before.sent > 0
 
 
-def test_the_context_file_says_why_the_service_path_needs_edgemesh() -> None:
-    from analysis.figures import context_of
-
+def test_the_report_says_why_the_service_path_needs_edgemesh() -> None:
     observations = RunObservations(
         run_id="unit",
         plan="unit",
@@ -474,13 +472,28 @@ def test_the_context_file_says_why_the_service_path_needs_edgemesh() -> None:
         sent=sent_every_tenth_of_a_second(10),
     )
 
-    context = context_of(analyse(observations))
+    report = as_markdown(analyse(observations))
 
-    assert "no kube-proxy" in context, (
-        "a figure of a delivery ratio means nothing to a reader who does not know that the "
+    assert "no kube-proxy" in report, (
+        "a delivery ratio means nothing to a reader who does not know that the "
         "service name only resolves because EdgeMesh proxies it"
     )
-    assert "netem loss 100%" in context
+    assert "netem loss 100%" in report
+    assert "matched by flow and sequence number, never by timestamp" in report
+
+
+def test_the_figures_readme_is_the_run_report(tmp_path) -> None:
+    pytest.importorskip("matplotlib")
+    from analysis.figures import write_figures
+
+    analysis = analyse(observations_of_one_partition())
+    written = write_figures(analysis, tmp_path / "figures")
+
+    readme = next(path for path in written if path.name == "README.md")
+    assert readme.read_text() == as_markdown(analysis), (
+        "the figures directory and the analyse command described the same run in two wordings, "
+        "and only one of them can be the source a thesis cites"
+    )
 
 
 def test_storage_is_reported_as_unmeasured_when_the_collector_did_not_sample_it() -> None:

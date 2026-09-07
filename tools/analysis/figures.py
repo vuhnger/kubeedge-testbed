@@ -2,10 +2,11 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 
 from .destination import emptied_for_figures
-from .formatting import BYTES_IN_A_MEBIBYTE, UNDEFINED, WHAT_THE_STORAGE_NUMBER_MEANS
+from .formatting import BYTES_IN_A_MEBIBYTE, UNDEFINED, WHAT_THE_STORAGE_NUMBER_MEANS, median_of
 from .metrics import (
     ImpairmentSpan,
     InterfaceCost,
@@ -16,19 +17,20 @@ from .metrics import (
     Series,
     WindowOutcome,
 )
+from .report import as_markdown
 from .statistics import Distribution
 from .style import (
     MUTED,
     PARTITION,
     PRIMARY,
     SECONDARY,
-    SERIES_COLOURS,
+    BarGroup,
     annotate_the_value_axis,
     blank_axes,
     caption,
-    hide_the_value_axis,
-    label_bar_ends,
+    grouped_bars,
     save,
+    series_colour,
 )
 from .units import (
     BYTES_PER_SECOND,
@@ -57,11 +59,17 @@ class ResourceView:
     starts_at_zero: bool
 
 
+class Labelled(Enum):
+    EVERY_BAR = "every bar"
+    ONLY_THE_UNMEASURED = "only the unmeasured"
+
+
 @dataclass(frozen=True)
 class Bars:
-    labels: Sequence[str]
+    positions: Sequence[float]
     values: Sequence[float | None]
     colours: Sequence[str]
+    width: float = BAR_WIDTH
 
 
 def write_figures(analysis: RunAnalysis, destination_directory: Path) -> list[Path]:
@@ -133,59 +141,13 @@ def write_figures(analysis: RunAnalysis, destination_directory: Path) -> list[Pa
             )
         )
 
-    written.append(_write_context(analysis, destination_directory / "README.md"))
+    written.append(_write_readme(analysis, destination_directory / "README.md"))
     return written
 
 
-def _write_context(analysis: RunAnalysis, destination: Path) -> Path:
-    destination.write_text(context_of(analysis))
+def _write_readme(analysis: RunAnalysis, destination: Path) -> Path:
+    destination.write_text(as_markdown(analysis))
     return destination
-
-
-def context_of(analysis: RunAnalysis) -> str:
-    nodes = sorted({window.target_node for window in analysis.windows})
-    lines = [
-        f"# {analysis.run_id}",
-        "",
-        f"Plan `{analysis.plan}` on the `{analysis.environment}` testbed, arm `{analysis.arm}`, "
-        f"traffic `{analysis.protocol or 'none'}`.",
-        "",
-        "## What was measured",
-        "",
-        "A UDP flow runs from a pod on one edge node to a pod on another, addressed through a "
-        "ClusterIP service. Edge nodes in KubeEdge have no kube-proxy, so that service name only "
-        "resolves and only reaches the other pod because the EdgeMesh agent proxies it. The flow "
-        "is therefore a direct test of whether service-level connectivity survives losing the "
-        "link, and every figure here is about that one flow.",
-        "",
-        "The link is cut by replacing the root qdisc on the node's data interface with `netem "
-        "loss 100%`, which drops everything in both directions. The node itself owns the deadline "
-        "and restores the qdisc when it expires, because the orchestrator cannot reach a node it "
-        "has just partitioned.",
-        "",
-        f"Packets sent: {analysis.overall.sent}. Delivered: {analysis.overall.delivered}. "
-        f"Impairments: {len(analysis.windows)}" + (f", all of them on {', '.join(nodes)}." if nodes else "."),
-        "",
-        "## How to read the figures",
-        "",
-        "A packet counts as delivered when the receiver logged its flow and sequence number. "
-        "Nothing is matched on a timestamp, because the two nodes do not share a clock. Every "
-        "packet belongs to the phase its sender emitted it in.",
-        "",
-        "`timeline-repetition-N.png` is the one to read first: it shows the flow arriving second "
-        "by second around one impairment, so the gap between the link returning and the traffic "
-        "returning is visible directly.",
-        "",
-        "`delivery-per-phase.png` is the same story as one number per span of the run. "
-        "`cpu-per-node.png` and `memory-per-node.png` are what the stack costs while it does "
-        "this, and `traffic-per-interface.png` separates the payload from what the tunnel and "
-        "the control channel add to it.",
-        "",
-        "A value shown as `n/a` means undefined, never zero: either nothing was sent in that "
-        "span, or the sample was too small to summarise honestly.",
-        "",
-    ]
-    return "\n".join(lines)
 
 
 def delivery_timeline(window: WindowOutcome):
@@ -244,7 +206,7 @@ def delivery_ratio_per_phase(analysis: RunAnalysis):
         add(_span_after(window, position, len(analysis.windows)), window.after, PRIMARY)
 
     figure, axes = blank_axes()
-    _labelled_bars(axes, Bars(labels, values, colours), PER_CENT)
+    _labelled_bars(axes, labels, values, colours, PER_CENT)
     annotate_the_value_axis(axes.yaxis, PER_CENT.rounded_to(0))
     axes.set_xlabel("span of the run, in chronological order")
     axes.set_ylabel("packets delivered\n(share of the packets sent in that span)")
@@ -312,14 +274,13 @@ def memory_over_time(analysis: RunAnalysis):
 
 def _resource_over_time(analysis: RunAnalysis, view: ResourceView):
     figure, axes = blank_axes()
-    colours = SERIES_COLOURS
     entries: list[tuple[str, float, str]] = []
 
     for position, timeline in enumerate(analysis.resource_timelines):
         series = view.series_of(timeline)
         if series.is_empty:
             continue
-        colour = colours[position % len(colours)]
+        colour = series_colour(position)
         _plot_series(axes, series, view.scale, colour)
         entries.append((colour, 1.0, timeline.node))
 
@@ -342,34 +303,14 @@ def _resource_over_time(analysis: RunAnalysis, view: ResourceView):
 def memory_per_program(breakdowns: Sequence[MemoryBreakdown]):
     rows = _rows_across(breakdowns)
     figure, axes = blank_axes(height_inches=1.6 + 0.34 * len(rows) * len(breakdowns))
-    colours = SERIES_COLOURS
-    bar_height = 0.8 / len(breakdowns)
-
-    for position, breakdown in enumerate(breakdowns):
-        offsets = [index + (position - (len(breakdowns) - 1) / 2) * bar_height for index in range(len(rows))]
-        measured = [_mebibytes_for(breakdown, row) for row in rows]
-        axes.barh(
-            offsets,
-            measured,
-            height=bar_height,
-            color=colours[position % len(colours)],
-            linewidth=0,
-        )
-        label_bar_ends(axes, offsets, measured, MEBIBYTES)
-
-    axes.set_yticks(range(len(rows)))
-    axes.set_yticklabels(rows, fontsize=9)
-    axes.invert_yaxis()
-    hide_the_value_axis(axes)
+    groups = [
+        BarGroup(label=breakdown.node, values=[_mebibytes_for(breakdown, row) for row in rows])
+        for breakdown in breakdowns
+    ]
+    grouped_bars(axes, rows, groups, MEBIBYTES)
     axes.set_ylabel("program, by the name the kernel reports")
     axes.set_title("Memory per program on the edge nodes")
-    _legend(
-        axes,
-        [
-            (colours[position % len(colours)], 1.0, breakdown.node)
-            for position, breakdown in enumerate(breakdowns)
-        ],
-    )
+    _legend(axes, [(series_colour(position), 1.0, group.label) for position, group in enumerate(groups)])
     caption(figure, _breakdown_caption(breakdowns))
     return figure
 
@@ -378,7 +319,7 @@ def _rows_across(breakdowns: Sequence[MemoryBreakdown]) -> list[str]:
     largest: dict[str, float] = {}
     for breakdown in breakdowns:
         for process in breakdown.processes:
-            median = 0.0 if process.memory_bytes is None else process.memory_bytes.median
+            median = median_of(process.memory_bytes) or 0.0
             largest[process.process] = max(largest.get(process.process, 0.0), median)
         largest[NOT_ATTRIBUTED_TO_A_PROGRAM] = max(
             largest.get(NOT_ATTRIBUTED_TO_A_PROGRAM, 0.0), breakdown.unattributed_bytes or 0.0
@@ -470,10 +411,10 @@ def _shade_impairments(axes, spans: Sequence[ImpairmentSpan]) -> None:
 def cpu_per_node(costs: Sequence[NodeCost]):
     figure, axes = blank_axes()
     labels = [cost.node for cost in costs]
-    medians = [_scaled(_median_of(cost.cpu_busy_fraction), 100) for cost in costs]
+    medians = [_scaled(median_of(cost.cpu_busy_fraction), 100) for cost in costs]
     peaks = [_scaled(_ninety_fifth_of(cost.cpu_busy_fraction), 100) for cost in costs]
 
-    _labelled_bars(axes, Bars(labels, medians, [PRIMARY] * len(labels)), PER_CENT.rounded_to(2))
+    _labelled_bars(axes, labels, medians, [PRIMARY] * len(labels), PER_CENT.rounded_to(2))
     whiskered = [
         (position, median, peak)
         for position, (median, peak) in enumerate(zip(medians, peaks, strict=True))
@@ -512,9 +453,9 @@ def cpu_per_node(costs: Sequence[NodeCost]):
 def memory_per_node(costs: Sequence[NodeCost]):
     figure, axes = blank_axes()
     labels = [cost.node for cost in costs]
-    values = [_scaled(_median_of(cost.memory_used_bytes), 1 / BYTES_IN_A_MEBIBYTE) for cost in costs]
+    values = [_scaled(median_of(cost.memory_used_bytes), 1 / BYTES_IN_A_MEBIBYTE) for cost in costs]
 
-    _labelled_bars(axes, Bars(labels, values, [PRIMARY] * len(labels)), MEBIBYTES.rounded_to(0))
+    _labelled_bars(axes, labels, values, [PRIMARY] * len(labels), MEBIBYTES.rounded_to(0))
     annotate_the_value_axis(axes.yaxis, MEBIBYTES.rounded_to(0))
     axes.set_xlabel("edge node")
     axes.set_ylabel("memory in use\n(total minus available)")
@@ -540,24 +481,18 @@ def traffic_per_interface(costs: Sequence[InterfaceCost]):
     carrying = [cost for cost in costs if _carried_anything(cost)]
     figure, axes = blank_axes()
     labels = [f"{_short(cost.node)}\n{cost.interface}" for cost in carrying]
-    sent = [_median_of(cost.sent_bytes_per_second) for cost in carrying]
-    received = [_median_of(cost.received_bytes_per_second) for cost in carrying]
+    sent = [median_of(cost.sent_bytes_per_second) for cost in carrying]
+    received = [median_of(cost.received_bytes_per_second) for cost in carrying]
 
     positions = range(len(labels))
-    _bars_or_not_measured(
-        axes,
-        [position - BAR_HALF_WIDTH for position in positions],
-        sent,
-        width=BAR_HALF_WIDTH * 2,
-        colour=PRIMARY,
-    )
-    _bars_or_not_measured(
-        axes,
-        [position + BAR_HALF_WIDTH for position in positions],
-        received,
-        width=BAR_HALF_WIDTH * 2,
-        colour=SECONDARY,
-    )
+    for side, values, colour in ((-BAR_HALF_WIDTH, sent, PRIMARY), (BAR_HALF_WIDTH, received, SECONDARY)):
+        bars = Bars(
+            positions=[position + side for position in positions],
+            values=values,
+            colours=[colour] * len(labels),
+            width=BAR_HALF_WIDTH * 2,
+        )
+        _bars(axes, bars, BYTES_PER_SECOND, Labelled.ONLY_THE_UNMEASURED)
     axes.set_xticks(list(positions))
     axes.set_xticklabels(labels, fontsize=9)
     annotate_the_value_axis(axes.yaxis, BYTES_PER_SECOND)
@@ -581,60 +516,42 @@ def traffic_per_interface(costs: Sequence[InterfaceCost]):
 
 
 def _carried_anything(cost: InterfaceCost) -> bool:
-    sent = _median_of(cost.sent_bytes_per_second)
-    received = _median_of(cost.received_bytes_per_second)
+    sent = median_of(cost.sent_bytes_per_second)
+    received = median_of(cost.received_bytes_per_second)
     if sent is None or received is None:
         return True
     return max(sent, received) > 0
 
 
-def _labelled_bars(axes, bars: Bars, unit: Unit) -> None:
-    positions = range(len(bars.labels))
+def _labelled_bars(
+    axes, labels: Sequence[str], values: Sequence[float | None], colours: Sequence[str], unit: Unit
+) -> None:
+    positions = range(len(labels))
+    _bars(axes, Bars(list(positions), values, colours), unit, Labelled.EVERY_BAR)
+    axes.set_xticks(list(positions))
+    axes.set_xticklabels(labels, fontsize=9)
+    axes.set_xlim(-BAR_MARGIN, len(labels) - 1 + BAR_MARGIN)
+
+
+def _bars(axes, bars: Bars, unit: Unit, labelled: Labelled) -> None:
     measured = [
-        (position, value) for position, value in zip(positions, bars.values, strict=True) if value is not None
+        (position, value, colour)
+        for position, value, colour in zip(bars.positions, bars.values, bars.colours, strict=True)
+        if value is not None
     ]
     axes.bar(
-        [position for position, _ in measured],
-        [value for _, value in measured],
-        width=BAR_WIDTH,
-        color=[bars.colours[position] for position, _ in measured],
+        [position for position, _, _ in measured],
+        [value for _, value, _ in measured],
+        width=bars.width,
+        color=[colour for _, _, colour in measured],
         linewidth=0,
     )
-    axes.set_xticks(list(positions))
-    axes.set_xticklabels(bars.labels, fontsize=9)
-    axes.set_xlim(-BAR_MARGIN, len(bars.labels) - 1 + BAR_MARGIN)
-    for position, value in zip(positions, bars.values, strict=True):
+    for position, value in zip(bars.positions, bars.values, strict=True):
+        if value is not None and labelled is Labelled.ONLY_THE_UNMEASURED:
+            continue
         axes.annotate(
             UNDEFINED if value is None else unit.label(value),
             xy=(position, value or 0.0),
-            xytext=(0, 3),
-            textcoords="offset points",
-            ha="center",
-            fontsize=9,
-            color=MUTED,
-            fontfamily="monospace",
-        )
-
-
-def _bars_or_not_measured(
-    axes, positions: Sequence[float], values: Sequence[float | None], width: float, colour: str
-) -> None:
-    measured = [
-        (position, value) for position, value in zip(positions, values, strict=True) if value is not None
-    ]
-    axes.bar(
-        [position for position, _ in measured],
-        [value for _, value in measured],
-        width=width,
-        color=colour,
-        linewidth=0,
-    )
-    for position, value in zip(positions, values, strict=True):
-        if value is not None:
-            continue
-        axes.annotate(
-            UNDEFINED,
-            xy=(position, 0.0),
             xytext=(0, 3),
             textcoords="offset points",
             ha="center",
@@ -669,10 +586,6 @@ def _legend(
     )
     for entry in legend.get_texts():
         entry.set_color(MUTED)
-
-
-def _median_of(distribution: Distribution | None) -> float | None:
-    return None if distribution is None else distribution.median
 
 
 def _ninety_fifth_of(distribution: Distribution | None) -> float | None:
