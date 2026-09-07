@@ -1,0 +1,72 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: service-state
+  namespace: testbed-system
+  labels:
+    app.kubernetes.io/name: service-state
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: service-state
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: service-state
+    spec:
+      hostNetwork: true
+      dnsPolicy: Default
+      nodeSelector:
+        testbed.thesis.uio.no/role: edge
+      tolerations:
+        - key: node-role.kubernetes.io/edge
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: state
+          image: ghcr.io/vuhnger/service-probe
+          command:
+            - service-probe
+            - state
+          args:
+            - -spool-path=/srv/testbed/convergence.ndjson
+            - -proc-root=/host/proc
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: TESTBED_ENVIRONMENT
+              valueFrom:
+                configMapKeyRef:
+                  name: testbed-topology
+                  key: environment
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: host-proc
+              mountPath: /host/proc
+              readOnly: true
+            - name: spool
+              mountPath: /srv/testbed
+      volumes:
+        - name: host-proc
+          hostPath:
+            path: /proc
+            type: Directory
+        - name: spool
+          hostPath:
+            path: /srv/testbed
+            type: DirectoryOrCreate

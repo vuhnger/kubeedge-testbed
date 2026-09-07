@@ -67,7 +67,7 @@
 - name: Let the metrics collector write its spool without running as root
   ansible.builtin.raw: >
     changed=no;
-    for directory in {{ edge_spool_directory }} {{ edge_spool_directory }}/mgen; do
+    for directory in {{ edge_spool_directory }} {{ edge_spool_directory }}/mgen {{ edge_spool_directory }}/probe; do
       mkdir -p "${directory}";
       if [ "$(stat -c %u "${directory}")" != "{{ edge_spool_owner_uid }}" ]; then
         chown {{ edge_spool_owner_uid }}:{{ edge_spool_owner_uid }} "${directory}";

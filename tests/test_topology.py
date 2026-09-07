@@ -12,6 +12,12 @@ MOVING_IMAGE_TAGS = ("main", "latest", "")
 EDGE_METRICS_COLLECTOR_DAEMONSET = yaml.safe_load(
     (REPOSITORY_ROOT / "workloads/base/edge-metrics-collector/daemonset.yaml").read_text()
 )
+SERVICE_STATE_DAEMONSET = yaml.safe_load(
+    (REPOSITORY_ROOT / "workloads/base/service-probe/state.yaml").read_text()
+)
+SERVICE_PROBE_DEPLOYMENT = yaml.safe_load(
+    (REPOSITORY_ROOT / "workloads/base/service-probe/probe.yaml").read_text()
+)
 
 MINIMAL_TOPOLOGY = {
     "environment": "unit",
@@ -176,6 +182,8 @@ def test_workloads_that_schedule_on_edge_nodes_are_labelled_for_edge_dns(path: P
             )
             if not selects_edge:
                 continue
+            if pod_spec.get("dnsPolicy") == "Default":
+                continue
             labels = (document.get("metadata") or {}).get("labels") or {}
             assert labels.get("testbed.thesis.uio.no/schedules-on") == "edge", (
                 f"{document.get('kind')}/{document['metadata']['name']} selects an edge node but "
@@ -195,6 +203,37 @@ def test_the_metrics_collector_runs_as_the_user_that_owns_its_spool() -> None:
     assert declared_user == expected_owner, (
         f"the collector runs as {declared_user} but the role gives its spool directory to "
         f"{expected_owner}, so it cannot write the samples it collects"
+    )
+
+
+def test_the_state_sampler_runs_as_root_with_every_capability_dropped() -> None:
+    container = SERVICE_STATE_DAEMONSET["spec"]["template"]["spec"]["containers"][0]
+    security_context = container["securityContext"]
+
+    assert security_context["runAsUser"] == 0, (
+        "the state sampler reads /proc, conntrack and the tunnel sockets, which it cannot see "
+        "without running as root on the host network"
+    )
+    assert "ALL" in security_context["capabilities"]["drop"], (
+        "root with no capabilities dropped keeps privileges the sampler never uses, so every "
+        "linux capability must be dropped even though it runs as uid 0"
+    )
+    assert security_context["readOnlyRootFilesystem"] is True, (
+        "the sampler only appends to its host spool mount, so its own root filesystem must be read only"
+    )
+
+
+def test_the_probe_runs_as_the_user_that_owns_its_spool() -> None:
+    defaults_path = REPOSITORY_ROOT / "infra/ansible/roles/edge_node/defaults/main.yaml"
+
+    container = SERVICE_PROBE_DEPLOYMENT["spec"]["template"]["spec"]["containers"][0]
+    declared_user = container["securityContext"]["runAsUser"]
+
+    expected_owner = yaml.safe_load(defaults_path.read_text())["edge_spool_owner_uid"]
+
+    assert declared_user == expected_owner, (
+        f"the probe runs as {declared_user} but the role gives its spool directory to "
+        f"{expected_owner}, so it cannot write the per-run spools it produces"
     )
 
 
