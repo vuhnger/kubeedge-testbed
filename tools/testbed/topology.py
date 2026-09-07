@@ -88,13 +88,13 @@ def load_topology(path: Path) -> Topology:
     if not isinstance(document, dict):
         raise TopologyError(f"{path}: expected a mapping at the top level")
 
-    provider = _required_string(document, "provider", path)
+    provider = required_string(document, "provider", path)
     if provider not in SUPPORTED_PROVIDERS:
         raise TopologyError(f"{path}: provider '{provider}' is not one of {SUPPORTED_PROVIDERS}")
 
     ssh_settings = document.get("ssh") or {}
     topology = Topology(
-        environment=_required_string(document, "environment", path),
+        environment=required_string(document, "environment", path),
         provider=provider,
         source_path=path,
         ssh_key_pair=str(ssh_settings.get("key_pair", "")),
@@ -127,12 +127,12 @@ def _parse_node(entry: Any, provider: str, path: Path) -> Node:
     if not isinstance(entry, dict):
         raise TopologyError(f"{path}: every entry under 'nodes' must be a mapping")
 
-    name = _required_string(entry, "name", path)
-    role = _required_string(entry, "role", path)
+    name = required_string(entry, "name", path)
+    role = required_string(entry, "role", path)
     if role not in SUPPORTED_ROLES:
         raise TopologyError(f"{path}: node '{name}' has role '{role}', expected one of {SUPPORTED_ROLES}")
 
-    operating_system = _required_string(entry, "os", path)
+    operating_system = required_string(entry, "os", path)
     if operating_system not in SUPPORTED_OPERATING_SYSTEMS:
         raise TopologyError(
             f"{path}: node '{name}' has os '{operating_system}', "
@@ -169,10 +169,12 @@ def _parse_node(entry: Any, provider: str, path: Path) -> Node:
     )
 
 
-def _required_string(document: Mapping[str, Any], key: str, path: Path) -> str:
+def required_string(
+    document: Mapping[str, Any], key: str, path: Path, error: type[Exception] = TopologyError
+) -> str:
     value = document.get(key)
     if not isinstance(value, str) or not value:
-        raise TopologyError(f"{path}: '{key}' is required and must be a non-empty string")
+        raise error(f"{path}: '{key}' is required and must be a non-empty string")
     return value
 
 

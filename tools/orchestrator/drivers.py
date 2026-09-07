@@ -4,6 +4,7 @@ import logging
 import shlex
 import subprocess
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -150,13 +151,13 @@ class SshNetemDriver:
 
         command = self._impair_and_schedule_restore(interface, impairment, restore_after_seconds)
         if not impairment.is_full_partition:
-            self._remote(node_name, command, self.schedule_timeout_seconds)
+            self._read(node_name, command, self.schedule_timeout_seconds)
             logger.info("%s accepted the impairment and stayed reachable", node_name)
             return
 
         self._require_room_to_confirm_the_partition(restore_after_seconds)
         try:
-            self._remote(node_name, command, self.partition_confirmation_seconds)
+            self._read(node_name, command, self.partition_confirmation_seconds)
             logger.info("%s still answered while a full partition was applied to it", node_name)
         except CommandFailed as error:
             if error.was_answered_by_the_node:
@@ -189,7 +190,7 @@ class SshNetemDriver:
         deadline = time.monotonic() + self.reachability_timeout_seconds
         while True:
             try:
-                self._remote(node_name, self._clear_command(interface))
+                self._read(node_name, f"tc qdisc del dev {interface} root 2>/dev/null || true")
                 return
             except CommandFailed:
                 if time.monotonic() >= deadline:
@@ -217,7 +218,7 @@ class SshNetemDriver:
         time.sleep(self.settle_seconds)
         started = time.monotonic()
         try:
-            self._remote(node_name, "true", self.probe_timeout_seconds)
+            self._read(node_name, "true", self.probe_timeout_seconds)
         except CommandFailed:
             logger.info(
                 "%s stopped answering after %.1fs, the partition is in effect",
@@ -235,12 +236,6 @@ class SshNetemDriver:
             f"{node_name} still answers management traffic after a full partition was applied, "
             "so the impairment did not take effect and the measurement would be meaningless"
         )
-
-    def _clear_command(self, interface: str) -> str:
-        return f"tc qdisc del dev {interface} root 2>/dev/null || true"
-
-    def _remote(self, node_name: str, command: str, timeout_seconds: int = COMMAND_TIMEOUT_SECONDS) -> None:
-        self._read(node_name, command, timeout_seconds)
 
     def _read(self, node_name: str, command: str, timeout_seconds: int = COMMAND_TIMEOUT_SECONDS) -> str:
         return self.shell.read(node_name, command, timeout_seconds).strip()
@@ -306,33 +301,28 @@ class SpooledMgenDriver:
     def _count(self, event: str, node_name: str, path: str) -> int:
         counted = self._remote(
             node_name,
-            f"grep -c {shlex.quote(self._event_of_this_protocol(event))} {shlex.quote(path)} "
+            f"grep -c {shlex.quote(f'{event} proto>{self.protocol}')} {shlex.quote(path)} "
             "2>/dev/null || true",
         )
         return int(counted.strip() or 0)
 
-    def _event_of_this_protocol(self, event: str) -> str:
-        return f"{event} proto>{self.protocol}"
-
     def collect_logs(self, destination_directory: str) -> list[str]:
-        destination = Path(destination_directory)
-        destination.mkdir(parents=True, exist_ok=True)
-
-        collected: list[str] = []
-        for node, role, filename in (
-            (self.sender_node, "sender", f"{self.run_id}.log"),
-            (self.receiver_node, "receiver", "receiver.log"),
-        ):
-            local = destination / f"{node}.{role}.log"
-            local.write_text(self._read_remote_file(node, self._path(filename)))
-            collected.append(str(local))
-        return collected
+        return _write_each(
+            destination_directory,
+            (
+                (
+                    f"{node}.{role}.log",
+                    self._remote(node, f"cat {shlex.quote(self._path(filename))}", LOG_COPY_TIMEOUT_SECONDS),
+                )
+                for node, role, filename in (
+                    (self.sender_node, "sender", f"{self.run_id}.log"),
+                    (self.receiver_node, "receiver", "receiver.log"),
+                )
+            ),
+        )
 
     def _path(self, name: str) -> str:
         return f"{self.spool_directory}/{name}"
-
-    def _read_remote_file(self, node_name: str, path: str) -> str:
-        return self._remote(node_name, f"cat {shlex.quote(path)}", LOG_COPY_TIMEOUT_SECONDS)
 
     def _remote(self, node_name: str, command: str, timeout_seconds: int = COMMAND_TIMEOUT_SECONDS) -> str:
         return self.shell.read(node_name, command, timeout_seconds)
@@ -345,16 +335,10 @@ class SpooledNodeMetricsCollector:
     spool_path: str = "/srv/testbed/metrics.ndjson"
 
     def collect(self, destination_directory: str) -> list[str]:
-        destination = Path(destination_directory)
-        destination.mkdir(parents=True, exist_ok=True)
-
-        collected: list[str] = []
-        for node in self.nodes:
-            samples = self._read_samples_from(node)
-            local = destination / f"{node}.metrics.ndjson"
-            local.write_text(samples)
-            collected.append(str(local))
-        return collected
+        return _write_each(
+            destination_directory,
+            ((f"{node}.metrics.ndjson", self._read_samples_from(node)) for node in self.nodes),
+        )
 
     def _read_samples_from(self, node: str) -> str:
         samples = self.shell.read(
@@ -368,3 +352,15 @@ class SpooledNodeMetricsCollector:
             f"{node} has nothing in {self.spool_path}, so this run would report no cost at all "
             "for it; check that the edge metrics collector is scheduled and running there"
         )
+
+
+def _write_each(destination_directory: str, named_contents: Iterable[tuple[str, str]]) -> list[str]:
+    destination = Path(destination_directory)
+    destination.mkdir(parents=True, exist_ok=True)
+
+    written: list[str] = []
+    for filename, content in named_contents:
+        local = destination / filename
+        local.write_text(content)
+        written.append(str(local))
+    return written

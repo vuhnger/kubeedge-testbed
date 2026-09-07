@@ -1,4 +1,4 @@
-from .metrics import RunAnalysis, analyse
+from .metrics import analyse
 from .observations import (
     PartitionWindow,
     ReceivedPacket,
@@ -6,17 +6,15 @@ from .observations import (
     RunObservations,
     SentPacket,
 )
-from .queries import UnknownRun, read_run
+from .queries import read_run
 from .report import as_markdown
 
 __all__ = [
     "PartitionWindow",
     "ReceivedPacket",
     "ResourceSample",
-    "RunAnalysis",
     "RunObservations",
     "SentPacket",
-    "UnknownRun",
     "analyse",
     "as_markdown",
     "read_run",

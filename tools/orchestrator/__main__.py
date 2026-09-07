@@ -1,11 +1,9 @@
 from __future__ import annotations
 
 import argparse
-import functools
 import logging
 import sys
 import time
-from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
 
@@ -58,10 +56,6 @@ def _figure_arguments(command: argparse.ArgumentParser) -> None:
     command.add_argument("run_id")
     command.add_argument("--into", type=Path, required=True)
     command.add_argument("--protocol", default=None)
-
-
-def _no_arguments(command: argparse.ArgumentParser) -> None:
-    return None
 
 
 def _inventory_arguments(command: argparse.ArgumentParser) -> None:
@@ -137,18 +131,27 @@ def _ingest(arguments: argparse.Namespace) -> int:
     return 0
 
 
-def _analyse(arguments: argparse.Namespace) -> int:
-    from analysis import analyse, as_markdown, read_run
+def _analysis_for(arguments: argparse.Namespace):
+    from analysis import analyse, read_run
     from analysis.queries import MixedProtocols, UnknownRun
 
     from .database import Connection, DatabaseError, cursor_for
 
     try:
         with cursor_for(Connection.from_environment()) as cursor:
-            report = as_markdown(analyse(read_run(cursor, arguments.run_id, arguments.protocol)))
+            return analyse(read_run(cursor, arguments.run_id, arguments.protocol))
     except (DatabaseError, UnknownRun, MixedProtocols) as error:
         return _report(error)
 
+
+def _analyse(arguments: argparse.Namespace) -> int:
+    from analysis import as_markdown
+
+    analysis = _analysis_for(arguments)
+    if isinstance(analysis, int):
+        return analysis
+
+    report = as_markdown(analysis)
     if arguments.output is None:
         sys.stdout.write(report)
         return 0
@@ -160,17 +163,11 @@ def _analyse(arguments: argparse.Namespace) -> int:
 
 
 def _figures(arguments: argparse.Namespace) -> int:
-    from analysis import analyse, read_run
     from analysis.figures import write_figures
-    from analysis.queries import MixedProtocols, UnknownRun
 
-    from .database import Connection, DatabaseError, cursor_for
-
-    try:
-        with cursor_for(Connection.from_environment()) as cursor:
-            analysis = analyse(read_run(cursor, arguments.run_id, arguments.protocol))
-    except (DatabaseError, UnknownRun, MixedProtocols) as error:
-        return _report(error)
+    analysis = _analysis_for(arguments)
+    if isinstance(analysis, int):
+        return analysis
 
     for written in write_figures(analysis, arguments.into.expanduser()):
         sys.stdout.write(f"wrote {written}\n")
@@ -186,8 +183,14 @@ def _inventory(arguments: argparse.Namespace) -> int:
     try:
         environment = load_environment(arguments.repository_root.resolve(), arguments.environment)
         shell = environment.remote_shell()
-        read = functools.partial(_read_for_the_inventory, shell)
-        inventories = [collect_inventory(environment.name, node, read) for node in environment.edge_nodes]
+        inventories = [
+            collect_inventory(
+                environment.name,
+                node,
+                lambda node, command: shell.read(node, command, timeout_seconds=INVENTORY_TIMEOUT_SECONDS),
+            )
+            for node in environment.edge_nodes
+        ]
     except (WiringError, CommandFailed, InventoryError) as error:
         return _report(error)
 
@@ -198,22 +201,15 @@ def _inventory(arguments: argparse.Namespace) -> int:
     return 0
 
 
-def _read_for_the_inventory(shell, node: str, command: str) -> str:
-    return shell.read(node, command, timeout_seconds=INVENTORY_TIMEOUT_SECONDS)
-
-
 def _report(error: Exception) -> int:
     sys.stderr.write(f"{error}\n")
     return 1
 
 
-Describe = Callable[[argparse.ArgumentParser], None]
-Handler = Callable[[argparse.Namespace], int]
-
-COMMANDS: tuple[tuple[str, Handler, Describe], ...] = (
+COMMANDS = (
     ("run", _run, _experiment_arguments),
     ("plan", _describe_plan, _experiment_arguments),
-    ("schema", _apply_schema, _no_arguments),
+    ("schema", _apply_schema, lambda _command: None),
     ("ingest", _ingest, _results_arguments),
     ("analyse", _analyse, _run_id_arguments),
     ("figures", _figures, _figure_arguments),
