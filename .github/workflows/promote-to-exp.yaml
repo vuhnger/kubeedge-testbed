@@ -62,7 +62,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.value }}
         run: |
           set -euo pipefail
-          for image in mgen edge-metrics-collector; do
+          for image in mgen edge-metrics-collector service-probe; do
             docker buildx imagetools create \
               --tag "ghcr.io/${OWNER}/${image}:${VERSION}" \
               "ghcr.io/${OWNER}/${image}:${STAGING_TAG}"
