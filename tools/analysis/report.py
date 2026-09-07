@@ -1,5 +1,12 @@
 from __future__ import annotations
 
+from .convergence import (
+    ENDPOINT_VIEW_MAX_AGE_SECONDS,
+    STABLE_SUCCESS_RATIO,
+    STABLE_WINDOW_SECONDS,
+    AttributionLadder,
+    LayerMedian,
+)
 from .formatting import (
     UNDEFINED,
     WHAT_THE_STORAGE_NUMBER_MEANS,
@@ -35,6 +42,8 @@ def as_markdown(analysis: RunAnalysis) -> str:
         _memory_breakdown_section(analysis),
         _control_traffic_section(analysis),
         _shape_section(analysis),
+        _correctness_section(analysis),
+        _attribution_section(analysis),
         _caveats(),
     ]
     return "\n\n".join(section for section in sections if section) + "\n"
@@ -267,6 +276,102 @@ def _shape_section(analysis: RunAnalysis) -> str:
         rows.append(table(("second relative to the impairment", "delivered"), [], numeric_from=0))
         rows += [f"| {offset} | {delivered} |" for offset, delivered in window.delivered_per_second]
     return "\n".join(rows)
+
+
+def _correctness_section(analysis: RunAnalysis) -> str:
+    convergence = analysis.convergence
+    if convergence is None:
+        return ""
+    rows = [
+        "## Reconnect to a correct answer",
+        "",
+        table(
+            (
+                "repetition",
+                "target",
+                "first success s",
+                "first correct s",
+                "stable s",
+                "wrong backend",
+                "unknown backend",
+            ),
+            [],
+            numeric_from=2,
+        ),
+    ]
+    rows += [_correctness_row(ladder) for ladder in convergence.ladders]
+    rows += [
+        "",
+        f"Median first success: {seconds(convergence.median_first_success_seconds)}. "
+        f"Median first correct: {seconds(convergence.median_first_correct_seconds)}. "
+        f"Median stable: {seconds(convergence.median_stable_seconds)}.",
+        _correctness_caveats(),
+    ]
+    return "\n".join(rows)
+
+
+def _correctness_row(ladder: AttributionLadder) -> str:
+    return (
+        f"| {ladder.repetition} | {ladder.target_node} | {seconds(ladder.t_first_success)} | "
+        f"{seconds(ladder.t_first_correct)} | {seconds(ladder.t_stable)} | "
+        f"{ladder.wrong_backend_attempts} | {ladder.unknown_backend_attempts} |"
+    )
+
+
+def _correctness_caveats() -> str:
+    return (
+        f"A response counts as correct only when it succeeds and the responder's IP is a ready "
+        f"endpoint in the sender's own view at the time, so a stale answer from a pod EdgeMesh has "
+        f"already dropped is a wrong backend, not a recovery. Stability is the first attempt after "
+        f"the last trailing {STABLE_WINDOW_SECONDS:.0f}s window whose success ratio stayed at "
+        f"{STABLE_SUCCESS_RATIO:.2f} with no wrong backend, and it is only reported once a further "
+        f"{STABLE_WINDOW_SECONDS:.0f}s of attempts confirm it held. An endpoints view older than "
+        f"{ENDPOINT_VIEW_MAX_AGE_SECONDS:.0f}s cannot say whether a backend was right, so those "
+        f"responses are counted as unknown rather than correct. A success can still land before the "
+        f"MetaServer's 3s list deadline has repopulated the endpoints, which is why first success "
+        f"leads first correct."
+    )
+
+
+def _attribution_section(analysis: RunAnalysis) -> str:
+    convergence = analysis.convergence
+    if convergence is None:
+        return ""
+    rows = [
+        "## Which layer settled last",
+        "",
+        table(("layer", "sender s", "target s"), [], numeric_from=1),
+    ]
+    rows += [_attribution_row(layer_median) for layer_median in convergence.layer_medians]
+    rows += ["", _attribution_caveats()]
+    return "\n".join(rows)
+
+
+def _attribution_row(layer_median: LayerMedian) -> str:
+    return (
+        f"| {layer_median.layer} | {_settling_cell(layer_median.sender_seconds, layer_median.reason)} | "
+        f"{_settling_cell(layer_median.target_seconds, layer_median.reason)} |"
+    )
+
+
+def _settling_cell(value: float | None, reason: str | None) -> str:
+    if value is not None:
+        return seconds(value)
+    if reason is not None:
+        return f"{UNDEFINED} ({reason})"
+    return UNDEFINED
+
+
+def _attribution_caveats() -> str:
+    return (
+        "Each layer settles at the first sample after recovery that matches every later sample in "
+        "the span and carries no error, taken per node and reported for the sender and the target. "
+        "Conntrack is scoped to the flows this run touches, and on the sender the reply tuple points "
+        "at the EdgeMesh proxy rather than at the responder pod, so the entry that clears is the "
+        "proxy's, not an end-to-end path. A layer blanked as "
+        "`n/a (clock_stepped_during_the_run)` had its monotonic and wall clocks disagree by more "
+        "than a second on that node, which makes every relative time on it untrustworthy."
+    )
 
 
 def _caveats() -> str:

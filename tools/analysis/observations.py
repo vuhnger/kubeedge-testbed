@@ -51,6 +51,67 @@ class PartitionWindow:
 
 
 @dataclass(frozen=True)
+class Responder:
+    pod: str | None
+    ip: str | None
+    node: str | None
+
+
+@dataclass(frozen=True)
+class ProbeAttempt:
+    node: str
+    sequence: int
+    sent_at: datetime
+    monotonic_millis: int
+    transport: str
+    outcome: str | None
+    failed_phase: str | None
+    responder: Responder
+
+
+@dataclass(frozen=True)
+class DnsAnswer:
+    address: str | None
+
+
+@dataclass(frozen=True)
+class EndpointAddress:
+    address: str | None
+    pod: str | None
+    endpoint_node: str | None
+    ready: bool | None
+
+
+@dataclass(frozen=True)
+class MeshPeer:
+    peer: str | None
+    direction: str | None
+    retransmits: int | None
+
+
+@dataclass(frozen=True)
+class ConntrackEntry:
+    original_source: str | None
+    original_source_port: int | None
+    original_destination: str | None
+    original_destination_port: int | None
+    unreplied: bool | None
+
+
+@dataclass(frozen=True)
+class StateSample:
+    node: str
+    layer: str
+    observed_at: datetime
+    monotonic_millis: int
+    error_class: str | None
+    dns_answers: tuple[DnsAnswer, ...] = ()
+    endpoint_addresses: tuple[EndpointAddress, ...] = ()
+    mesh_peers: tuple[MeshPeer, ...] = ()
+    conntrack_entries: tuple[ConntrackEntry, ...] = ()
+
+
+@dataclass(frozen=True)
 class ResourceSample:
     node: str
     observed_at: datetime
@@ -97,5 +158,7 @@ class RunObservations:
     resources: tuple[ResourceSample, ...] = ()
     interfaces: tuple[InterfaceSample, ...] = ()
     processes: tuple[ProcessSample, ...] = ()
+    attempts: tuple[ProbeAttempt, ...] = ()
+    states: tuple[StateSample, ...] = ()
     arm: str = DEFAULT_ARM
     protocol: str | None = None
