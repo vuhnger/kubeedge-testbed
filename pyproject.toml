@@ -10,11 +10,9 @@ dependencies = [
 [project.optional-dependencies]
 orchestrator = [
     "psycopg[binary]==3.2.3",
-    "kubernetes==31.0.0",
 ]
 figures = [
     "matplotlib==3.10.7",
-    "SciencePlots==2.2.2",
 ]
 
 [project.scripts]
@@ -61,14 +59,12 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/*" = ["ARG", "PLC0415", "PLR2004", "SLF"]
-"tools/orchestrator/__main__.py" = ["ARG001", "PLC0415"]
+"tests/*" = ["ARG", "PLC0415", "PLR2004"]
+"tools/orchestrator/__main__.py" = ["PLC0415"]
 "tools/testbed/__main__.py" = ["PLC0415"]
 "tools/orchestrator/database.py" = ["PLC0415"]
-"tools/analysis/figures.py" = ["PLC0415"]
 "tools/analysis/style.py" = ["PLC0415"]
 "tools/analysis/diagrams.py" = ["PLC0415"]
-"tools/orchestrator/runner.py" = ["BLE001"]
 
 [dependency-groups]
 dev = [

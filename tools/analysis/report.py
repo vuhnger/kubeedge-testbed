@@ -8,6 +8,7 @@ from .formatting import (
     median_of,
     number,
     seconds,
+    table,
 )
 from .metrics import (
     LARGEST_CREDIBLE_ONE_WAY_DELAY_SECONDS,
@@ -67,8 +68,7 @@ def _delivery_section(analysis: RunAnalysis) -> str:
     rows = [
         "## Delivery",
         "",
-        "| scope | sent | delivered | lost | delivery ratio |",
-        "| --- | ---: | ---: | ---: | ---: |",
+        table(("scope", "sent", "delivered", "lost", "delivery ratio"), [], numeric_from=1),
         _delivery_row("whole run", analysis.overall),
     ]
     for window in analysis.windows:
@@ -96,8 +96,7 @@ def _outage_section(analysis: RunAnalysis) -> str:
     rows = [
         "## Outage and recovery",
         "",
-        "| repetition | node | injected s | observed outage s | recovery s |",
-        "| --- | --- | ---: | ---: | ---: |",
+        table(("repetition", "node", "injected s", "observed outage s", "recovery s"), [], numeric_from=2),
     ]
     rows += [_outage_row(window) for window in analysis.windows]
     rows += [
@@ -211,8 +210,7 @@ def _memory_breakdown_rows(breakdown: MemoryBreakdown) -> list[str]:
         f"{mebibytes(breakdown.node_used_bytes)} MiB in use, leaving "
         f"{mebibytes(breakdown.unattributed_bytes)} MiB in the kernel, the page cache and tmpfs.",
         "",
-        "| program | processes | memory MiB |",
-        "| --- | ---: | ---: |",
+        table(("program", "processes", "memory MiB"), [], numeric_from=1),
     ]
     rows += [
         f"| {process.process} | {process.process_count} | {mebibytes(median_of(process.memory_bytes))} |"
@@ -235,8 +233,11 @@ def _control_traffic_section(analysis: RunAnalysis) -> str:
     rows = [
         "## Traffic on the node interfaces",
         "",
-        "| node | interface | intervals | sent B/s median | received B/s median | dropped packets |",
-        "| --- | --- | ---: | ---: | ---: | ---: |",
+        table(
+            ("node", "interface", "intervals", "sent B/s median", "received B/s median", "dropped packets"),
+            [],
+            numeric_from=2,
+        ),
     ]
     rows += [_interface_row(cost) for cost in analysis.interface_costs]
     rows += [
@@ -263,8 +264,7 @@ def _shape_section(analysis: RunAnalysis) -> str:
     rows = ["## Delivered packets per second around each partition", ""]
     for window in analysis.windows:
         rows.append(f"### repetition {window.repetition}")
-        rows.append("| second relative to the impairment | delivered |")
-        rows.append("| ---: | ---: |")
+        rows.append(table(("second relative to the impairment", "delivered"), [], numeric_from=0))
         rows += [f"| {offset} | {delivered} |" for offset, delivered in window.delivered_per_second]
     return "\n".join(rows)
 

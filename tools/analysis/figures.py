@@ -3,7 +3,12 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from enum import Enum
+from operator import attrgetter
 from pathlib import Path
+
+from matplotlib.figure import Figure
+from matplotlib.lines import Line2D
+from matplotlib.patches import Patch
 
 from .destination import emptied_for_figures
 from .formatting import BYTES_IN_A_MEBIBYTE, UNDEFINED, WHAT_THE_STORAGE_NUMBER_MEANS, median_of
@@ -28,6 +33,7 @@ from .style import (
     blank_axes,
     caption,
     grouped_bars,
+    muted_legend,
     rows_by_largest_value,
     save,
     series_colour,
@@ -83,65 +89,11 @@ def write_figures(analysis: RunAnalysis, destination_directory: Path) -> list[Pa
         )
         for window in analysis.windows
     ]
-
-    written.append(
-        save(
-            delivery_ratio_per_phase(analysis),
-            destination_directory / f"{analysis.run_id}-delivery-per-phase.png",
-        )
-    )
-
-    if analysis.node_costs:
-        written.append(
-            save(
-                cpu_per_node(analysis.node_costs),
-                destination_directory / f"{analysis.run_id}-cpu-per-node.png",
-            )
-        )
-        written.append(
-            save(
-                memory_per_node(analysis.node_costs),
-                destination_directory / f"{analysis.run_id}-memory-per-node.png",
-            )
-        )
-
-    if analysis.memory_breakdowns:
-        written.append(
-            save(
-                memory_per_program(analysis.memory_breakdowns),
-                destination_directory / f"{analysis.run_id}-memory-per-program.png",
-            )
-        )
-
-    if any(not timeline.storage_used_bytes.is_empty for timeline in analysis.resource_timelines):
-        written.append(
-            save(
-                storage_over_time(analysis),
-                destination_directory / f"{analysis.run_id}-storage-over-time.png",
-            )
-        )
-
-    if any(not timeline.cpu_busy_fraction.is_empty for timeline in analysis.resource_timelines):
-        written.append(
-            save(
-                cpu_over_time(analysis),
-                destination_directory / f"{analysis.run_id}-cpu-over-time.png",
-            )
-        )
-        written.append(
-            save(
-                memory_over_time(analysis),
-                destination_directory / f"{analysis.run_id}-memory-over-time.png",
-            )
-        )
-
-    if analysis.interface_costs:
-        written.append(
-            save(
-                traffic_per_interface(analysis.interface_costs),
-                destination_directory / f"{analysis.run_id}-traffic-per-interface.png",
-            )
-        )
+    written += [
+        save(draw(analysis), destination_directory / f"{analysis.run_id}-{suffix}.png")
+        for suffix, draw, measured in FIGURES
+        if measured(analysis)
+    ]
 
     readme = destination_directory / "README.md"
     readme.write_text(as_markdown(analysis))
@@ -564,27 +516,50 @@ def _legend(
     entries: Sequence[tuple[str, float, str]],
     whisker_label: str | None = None,
 ) -> None:
-    from matplotlib.lines import Line2D
-    from matplotlib.patches import Patch
-
     handles: list[object] = [
         Patch(facecolor=colour, alpha=opacity, label=label) for colour, opacity, label in entries
     ]
     if whisker_label:
         handles.append(Line2D([0], [0], color=MUTED, linewidth=1, label=whisker_label))
 
-    legend = axes.legend(
-        handles=handles,
+    muted_legend(
+        axes,
+        handles,
+        fontsize=9,
         loc="lower center",
         bbox_to_anchor=(0.5, 1.0),
         ncol=len(handles),
-        frameon=False,
-        fontsize=9,
         borderaxespad=0.6,
     )
-    for entry in legend.get_texts():
-        entry.set_color(MUTED)
 
 
 def _scaled(value: float | None, factor: float) -> float | None:
     return None if value is None else value * factor
+
+
+def _has_storage_samples(analysis: RunAnalysis) -> bool:
+    return any(not timeline.storage_used_bytes.is_empty for timeline in analysis.resource_timelines)
+
+
+def _has_cpu_samples(analysis: RunAnalysis) -> bool:
+    return any(not timeline.cpu_busy_fraction.is_empty for timeline in analysis.resource_timelines)
+
+
+FIGURES: tuple[tuple[str, Callable[[RunAnalysis], Figure], Callable[[RunAnalysis], object]], ...] = (
+    ("delivery-per-phase", delivery_ratio_per_phase, lambda _: True),
+    ("cpu-per-node", lambda analysis: cpu_per_node(analysis.node_costs), attrgetter("node_costs")),
+    ("memory-per-node", lambda analysis: memory_per_node(analysis.node_costs), attrgetter("node_costs")),
+    (
+        "memory-per-program",
+        lambda analysis: memory_per_program(analysis.memory_breakdowns),
+        attrgetter("memory_breakdowns"),
+    ),
+    ("storage-over-time", storage_over_time, _has_storage_samples),
+    ("cpu-over-time", cpu_over_time, _has_cpu_samples),
+    ("memory-over-time", memory_over_time, _has_cpu_samples),
+    (
+        "traffic-per-interface",
+        lambda analysis: traffic_per_interface(analysis.interface_costs),
+        attrgetter("interface_costs"),
+    ),
+)

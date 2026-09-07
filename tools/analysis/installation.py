@@ -13,7 +13,7 @@ from testbed.installation import (
 )
 
 from .destination import emptied_for_figures
-from .formatting import BYTES_IN_A_MEBIBYTE
+from .formatting import BYTES_IN_A_MEBIBYTE, table
 from .style import BarGroup, blank_axes, caption, grouped_bars, rows_by_largest_value, save
 from .units import MEBIBYTES
 
@@ -210,7 +210,7 @@ def _filesystem_table(inventories: Sequence[NodeInventory]) -> str:
         for inventory in inventories
         for filesystem in inventory.filesystems
     ]
-    return _table(("node", "mount point", "kind", "used MiB", "total MiB"), rows)
+    return table(("node", "mount point", "kind", "used MiB", "total MiB"), rows)
 
 
 def _component_table(inventories: Sequence[NodeInventory]) -> str:
@@ -220,7 +220,7 @@ def _component_table(inventories: Sequence[NodeInventory]) -> str:
         for inventory in inventories
         for component in inventory.components
     ]
-    return _table(("node", "component", "path", "MiB", "backed by"), rows)
+    return table(("node", "component", "path", "MiB", "backed by"), rows)
 
 
 def _repository_table(inventories: Sequence[NodeInventory]) -> str:
@@ -230,7 +230,7 @@ def _repository_table(inventories: Sequence[NodeInventory]) -> str:
         for inventory in inventories
         for repository in repositories_on(inventory)
     ]
-    return _table(("node", "repository", "tags retained", "MiB per tag", "MiB retained"), rows)
+    return table(("node", "repository", "tags retained", "MiB per tag", "MiB retained"), rows)
 
 
 def _store_reconciliation(inventories: Sequence[NodeInventory]) -> str:
@@ -239,7 +239,7 @@ def _store_reconciliation(inventories: Sequence[NodeInventory]) -> str:
         store = _image_store_of(inventory)
         occupied = "not measured" if store is None else f"{_mebibytes(store):.1f}"
         rows.append(f"| {inventory.node} | {_mebibytes(inventory.unique_image_bytes):.1f} | {occupied} |")
-    return _table(("node", "MiB downloaded", "MiB the store occupies"), rows)
+    return table(("node", "MiB downloaded", "MiB the store occupies"), rows)
 
 
 def _image_store_of(inventory: NodeInventory) -> int | None:
@@ -247,11 +247,6 @@ def _image_store_of(inventory: NodeInventory) -> int | None:
         if component.label == IMAGE_STORE_LABEL:
             return component.size_bytes
     return None
-
-
-def _table(headers: Sequence[str], rows: Sequence[str]) -> str:
-    alignment = " | ".join(["---"] * len(headers))
-    return "\n".join([f"| {' | '.join(headers)} |", f"| {alignment} |", *rows])
 
 
 def _size(size_bytes: int | None) -> str:

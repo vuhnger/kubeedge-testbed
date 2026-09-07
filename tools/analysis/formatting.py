@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from .statistics import Distribution
 
 UNDEFINED = "n/a"
@@ -36,3 +38,9 @@ def distribution_summary(distribution: Distribution | None) -> str:
         f"median {distribution.median:.6g}, p95 {distribution.ninety_fifth_percentile:.6g}, "
         f"p99 {distribution.ninety_ninth_percentile:.6g}, max {distribution.maximum:.6g}"
     )
+
+
+def table(headers: Sequence[str], rows: Sequence[str], numeric_from: int | None = None) -> str:
+    text_columns = len(headers) if numeric_from is None else numeric_from
+    alignment = ["---"] * text_columns + ["---:"] * (len(headers) - text_columns)
+    return "\n".join([f"| {' | '.join(headers)} |", f"| {' | '.join(alignment)} |", *rows])
