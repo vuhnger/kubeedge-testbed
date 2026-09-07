@@ -80,10 +80,9 @@ def _run(arguments: argparse.Namespace) -> int:
     try:
         environment = load_environment(repository_root, environment_name)
         testbed = MeasuredTestbed(
-            impairment_driver=environment.netem_driver(),
+            disruptor_by_cycle_kind=environment.disruptors(now=utc_now),
             traffic_driver=environment.traffic_driver(run_id),
             node_metrics_collector=environment.node_metrics_collector(),
-            data_interface_of=environment.data_interface_of,
         )
         record = ExperimentRunner(testbed, sleep=time.sleep, now=utc_now).run(plan, str(log_directory))
     except (WiringError, CommandFailed) as error:
