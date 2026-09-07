@@ -55,7 +55,7 @@ def environment_facts(repository_root: Path, topology: Topology) -> EnvironmentF
     )
 
 
-def in_promotion_order(facts: list[EnvironmentFacts]) -> list[EnvironmentFacts]:
+def _in_promotion_order(facts: list[EnvironmentFacts]) -> list[EnvironmentFacts]:
     def position_of(environment: EnvironmentFacts) -> int:
         return IMAGE_SOURCE_BY_ENVIRONMENT[environment.environment].position
 
@@ -65,7 +65,7 @@ def in_promotion_order(facts: list[EnvironmentFacts]) -> list[EnvironmentFacts]:
 def promoted_by_a_workflow(facts: list[EnvironmentFacts]) -> list[EnvironmentFacts]:
     return [
         environment
-        for environment in in_promotion_order(facts)
+        for environment in _in_promotion_order(facts)
         if IMAGE_SOURCE_BY_ENVIRONMENT[environment.environment].workflow
     ]
 

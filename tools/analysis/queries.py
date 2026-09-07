@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Protocol
 
 from .observations import (
@@ -48,14 +48,14 @@ ORDER BY protocol
 """
 
 SENT = """
-SELECT protocol, flow, sequence, occurred_at, size_bytes
+SELECT protocol, flow, sequence, occurred_at AS sent_at, size_bytes
 FROM flow_sample
 WHERE run_id = %s AND event = 'SEND' AND sequence IS NOT NULL AND protocol = %s
 ORDER BY occurred_at
 """
 
 RECEIVED = """
-SELECT protocol, flow, sequence, occurred_at
+SELECT protocol, flow, sequence, occurred_at AS received_at
 FROM flow_sample
 WHERE run_id = %s AND event = 'RECV' AND sequence IS NOT NULL AND protocol = %s
 ORDER BY occurred_at
@@ -105,89 +105,6 @@ def read_run(cursor: Cursor, run_id: str, protocol: str | None = None) -> RunObs
     protocol = protocol or _the_only_protocol_of(cursor, run_id)
     sent, received = _packets_of(cursor, run_id, protocol)
 
-    cursor.execute(WINDOWS, (run_id,))
-    windows = tuple(
-        PartitionWindow(
-            repetition=repetition,
-            target_node=target_node,
-            impaired_at=impaired_at,
-            recovered_at=recovered_at,
-            kind=kind,
-            recovery_observed=recovery_observed,
-        )
-        for (
-            repetition,
-            target_node,
-            impaired_at,
-            recovered_at,
-            kind,
-            recovery_observed,
-        ) in cursor.fetchall()
-    )
-
-    cursor.execute(RESOURCES, (run_id,))
-    resources = tuple(
-        ResourceSample(
-            node=node,
-            observed_at=observed_at,
-            cpu_busy_jiffies=cpu_busy_jiffies,
-            cpu_total_jiffies=cpu_total_jiffies,
-            memory_total_bytes=memory_total_bytes,
-            memory_available_bytes=memory_available_bytes,
-            storage_total_bytes=storage_total_bytes,
-            storage_free_bytes=storage_free_bytes,
-        )
-        for (
-            node,
-            observed_at,
-            cpu_busy_jiffies,
-            cpu_total_jiffies,
-            memory_total_bytes,
-            memory_available_bytes,
-            storage_total_bytes,
-            storage_free_bytes,
-        ) in cursor.fetchall()
-    )
-
-    cursor.execute(INTERFACES, (run_id,))
-    interfaces = tuple(
-        InterfaceSample(
-            node=node,
-            interface=interface,
-            observed_at=observed_at,
-            received_bytes=received_bytes,
-            received_packets=received_packets,
-            received_drops=received_drops,
-            sent_bytes=sent_bytes,
-            sent_packets=sent_packets,
-            sent_drops=sent_drops,
-        )
-        for (
-            node,
-            interface,
-            observed_at,
-            received_bytes,
-            received_packets,
-            received_drops,
-            sent_bytes,
-            sent_packets,
-            sent_drops,
-        ) in cursor.fetchall()
-    )
-
-    cursor.execute(PROCESSES, (run_id,))
-    processes = tuple(
-        ProcessSample(
-            node=node,
-            observed_at=observed_at,
-            process=process,
-            process_count=process_count,
-            memory_bytes=memory_bytes,
-            metric=metric,
-        )
-        for node, observed_at, process, process_count, memory_bytes, metric in cursor.fetchall()
-    )
-
     return RunObservations(
         run_id=run_id,
         plan=plan,
@@ -195,13 +112,20 @@ def read_run(cursor: Cursor, run_id: str, protocol: str | None = None) -> RunObs
         started_at=started_at,
         sent=sent,
         received=received,
-        windows=windows,
-        resources=resources,
-        interfaces=interfaces,
-        processes=processes,
+        windows=_read(cursor, WINDOWS, (run_id,), PartitionWindow),
+        resources=_read(cursor, RESOURCES, (run_id,), ResourceSample),
+        interfaces=_read(cursor, INTERFACES, (run_id,), InterfaceSample),
+        processes=_read(cursor, PROCESSES, (run_id,), ProcessSample),
         arm=arm,
         protocol=protocol,
     )
+
+
+def _read[Row](
+    cursor: Cursor, query: str, parameters: tuple[object, ...], into: Callable[..., Row]
+) -> tuple[Row, ...]:
+    cursor.execute(query, parameters)
+    return tuple(into(*row) for row in cursor.fetchall())
 
 
 def _the_only_protocol_of(cursor: Cursor, run_id: str) -> str | None:
@@ -217,18 +141,6 @@ def _packets_of(
 ) -> tuple[tuple[SentPacket, ...], tuple[ReceivedPacket, ...]]:
     if protocol is None:
         return (), ()
-
-    cursor.execute(SENT, (run_id, protocol))
-    sent = tuple(
-        SentPacket(
-            protocol=protocol, flow=flow, sequence=sequence, sent_at=occurred_at, size_bytes=size_bytes
-        )
-        for protocol, flow, sequence, occurred_at, size_bytes in cursor.fetchall()
-    )
-
-    cursor.execute(RECEIVED, (run_id, protocol))
-    received = tuple(
-        ReceivedPacket(protocol=protocol, flow=flow, sequence=sequence, received_at=occurred_at)
-        for protocol, flow, sequence, occurred_at in cursor.fetchall()
-    )
+    sent = _read(cursor, SENT, (run_id, protocol), SentPacket)
+    received = _read(cursor, RECEIVED, (run_id, protocol), ReceivedPacket)
     return sent, received

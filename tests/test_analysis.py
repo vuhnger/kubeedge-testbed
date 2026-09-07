@@ -757,3 +757,29 @@ def test_a_run_that_sent_nothing_has_no_protocol_and_no_packets() -> None:
     assert all(query != queries.SENT for query, _ in cursor.executed), (
         "an idle run has no protocol to filter on and must not query packets with a null one"
     )
+
+
+def test_each_query_names_its_columns_in_the_order_of_the_dataclass_it_fills() -> None:
+    import re
+    from dataclasses import fields
+
+    from analysis import queries
+    from analysis.observations import InterfaceSample, ProcessSample
+
+    filled_by = (
+        (queries.SENT, SentPacket),
+        (queries.RECEIVED, ReceivedPacket),
+        (queries.WINDOWS, PartitionWindow),
+        (queries.RESOURCES, ResourceSample),
+        (queries.INTERFACES, InterfaceSample),
+        (queries.PROCESSES, ProcessSample),
+    )
+
+    for query, dataclass in filled_by:
+        selected = re.search(r"SELECT\s+(.*?)\s+FROM", query, re.DOTALL).group(1)
+        columns = [column.split()[-1] for column in selected.split(",")]
+
+        assert columns == [field.name for field in fields(dataclass)], (
+            f"{dataclass.__name__} is built positionally from the rows of its query, so a column "
+            "out of order would land in the wrong field without an error"
+        )
