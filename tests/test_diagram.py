@@ -11,10 +11,12 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 TOPOLOGY_FILES = sorted((REPOSITORY_ROOT / "topology").glob("*.yaml"))
 
 
+TOPOLOGIES = [load_topology(source) for source in TOPOLOGY_FILES]
+FACTS = promoted_by_a_workflow([environment_facts(REPOSITORY_ROOT, topology) for topology in TOPOLOGIES])
+
+
 def every_diagram() -> list:
-    topologies = [load_topology(source) for source in TOPOLOGY_FILES]
-    facts = promoted_by_a_workflow([environment_facts(REPOSITORY_ROOT, topology) for topology in topologies])
-    return [cluster_diagram(topology) for topology in topologies] + [promotion_pipeline_diagram(facts)]
+    return [cluster_diagram(topology) for topology in TOPOLOGIES] + [promotion_pipeline_diagram(FACTS)]
 
 
 DIAGRAMS = every_diagram()
@@ -41,11 +43,7 @@ def test_every_node_appears_with_the_interface_the_experiment_impairs() -> None:
 
 
 def test_the_pipeline_only_holds_environments_a_workflow_feeds() -> None:
-    topologies = [load_topology(source) for source in TOPOLOGY_FILES]
-
-    facts = promoted_by_a_workflow([environment_facts(REPOSITORY_ROOT, topology) for topology in topologies])
-
-    fed = {environment.environment for environment in facts}
+    fed = {environment.environment for environment in FACTS}
     assert "staging" in fed
     assert "lab" not in fed, (
         "lab is physical hardware nobody promotes to, so drawing it in the pipeline would claim "
@@ -54,10 +52,7 @@ def test_the_pipeline_only_holds_environments_a_workflow_feeds() -> None:
 
 
 def test_the_pipeline_says_which_plans_run_where() -> None:
-    topologies = [load_topology(source) for source in TOPOLOGY_FILES]
-    facts = promoted_by_a_workflow([environment_facts(REPOSITORY_ROOT, topology) for topology in topologies])
-
-    diagram = promotion_pipeline_diagram(facts)
+    diagram = promotion_pipeline_diagram(FACTS)
 
     assert "staging-repeated-partition" in diagram.box("staging-runs").detail, (
         "a pipeline picture that does not name the plans is not checkable against the repository"
