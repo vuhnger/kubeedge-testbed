@@ -6,6 +6,6 @@ resources:
 
 images:
   - name: ghcr.io/vuhnger/mgen
-    newTag: "sha-e38736e"
+    newTag: "sha-27bf284"
   - name: ghcr.io/vuhnger/edge-metrics-collector
-    newTag: "sha-e38736e"
+    newTag: "sha-27bf284"
