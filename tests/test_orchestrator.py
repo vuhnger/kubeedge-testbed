@@ -188,6 +188,37 @@ def test_the_run_manifest_records_the_arm_and_the_deployed_revision(tmp_path: Pa
     assert record.edge_image_tag == "ghcr.io/vuhnger/mgen:0.10.0"
 
 
+IDLE_PLAN = {
+    "name": "idle",
+    "environment": "staging",
+    "repetitions": 1,
+    "baseline_seconds": 30,
+    "traffic": {"kind": "none"},
+    "cycles": [],
+}
+
+
+def test_an_idle_run_starts_no_traffic_and_still_collects_cost(tmp_path: Path) -> None:
+    traffic_driver = RecordingTrafficDriver()
+    collector = RecordingNodeMetricsCollector()
+    clock = FrozenClock()
+    plan = load_plan(write_plan(tmp_path, IDLE_PLAN))
+
+    record = build_runner(RecordingImpairmentDriver(), traffic_driver, clock, collector).run(
+        plan, str(tmp_path / "logs")
+    )
+
+    assert traffic_driver.calls == [], (
+        "an idle run is the cost of the platform with nothing to carry; any packet sent would "
+        "put load into the number it exists to isolate"
+    )
+    assert collector.calls == ["collect"]
+    assert record.traffic_kind == "none"
+    assert record.protocol is None
+    assert record.collected_logs == []
+    assert (record.finished_at - record.started_at).total_seconds() == 30.0
+
+
 def test_the_runner_asks_the_disruptor_for_the_cycle_kind(tmp_path: Path) -> None:
     from orchestrator.ports import Outage
 

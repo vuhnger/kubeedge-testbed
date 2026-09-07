@@ -17,12 +17,13 @@ from .cluster import (
 from .disruptions import NetemDisruptor, PodChurnDisruptor
 from .drivers import (
     KubectlOnCloudNode,
+    NoTrafficDriver,
     RemoteShell,
     SpooledMgenDriver,
     SpooledNodeMetricsCollector,
     SshNetemDriver,
 )
-from .plan import MgenTraffic, PartitionCycle, PodChurnCycle, Traffic
+from .plan import MgenTraffic, NoTraffic, PartitionCycle, PodChurnCycle, Traffic
 from .ports import Disruptor, Sleeper, TrafficDriver
 
 CLOUD_ROLE = "cloud"
@@ -100,6 +101,8 @@ class Environment:
                     protocol=traffic.protocol,
                     run_id=run_id,
                 )
+            case NoTraffic():
+                return NoTrafficDriver()
             case _:
                 raise WiringError(
                     f"the {self.name} environment has no driver for '{traffic.kind}' traffic; "
