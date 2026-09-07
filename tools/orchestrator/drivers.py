@@ -86,10 +86,11 @@ class RemoteShell:
         except KeyError:
             raise CommandFailed(f"node '{node_name}' is not in the inventory") from None
 
+        target = f"{user}@{address}"
         argv = ["ssh", *SSH_OPTIONS]
-        if self.jump_host:
+        if self.jump_host and self.jump_host != target:
             argv += ["-o", f"ProxyJump={self.jump_host}"]
-        argv += [f"{user}@{address}", command]
+        argv += [target, command]
 
         return run_command(argv, timeout_seconds)
 

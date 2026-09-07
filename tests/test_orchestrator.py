@@ -516,6 +516,26 @@ def test_the_reachability_probe_has_its_own_short_deadline(monkeypatch) -> None:
     )
 
 
+def test_the_jump_host_itself_is_reached_without_jumping(monkeypatch) -> None:
+    commands: list[list[str]] = []
+
+    def record(argv: list[str], timeout_seconds: int) -> str:
+        commands.append(argv)
+        return ""
+
+    monkeypatch.setattr(drivers, "run_command", record)
+    shell = a_remote_shell("cloud", "edge", jump_host="root@10.0.0.2")
+
+    shell.read("cloud", "true")
+    shell.read("edge", "true")
+
+    assert not any("ProxyJump=root@10.0.0.2" in option for option in commands[0]), (
+        "ssh refuses a jump host that is the target with 'jumphost loop', so every "
+        "kubectl call from the arm guard fails before traffic starts"
+    )
+    assert "ProxyJump=root@10.0.0.2" in commands[1]
+
+
 def test_confirming_the_partition_does_not_extend_the_hold(tmp_path: Path) -> None:
     clock = FrozenClock()
 
