@@ -18,8 +18,8 @@ from .drivers import (
     SpooledNodeMetricsCollector,
     SshNetemDriver,
 )
-from .plan import PartitionCycle
-from .ports import Disruptor
+from .plan import MgenTraffic, PartitionCycle, Traffic
+from .ports import Disruptor, TrafficDriver
 
 CLOUD_ROLE = "cloud"
 EDGE_ROLE = "edge"
@@ -79,13 +79,21 @@ class Environment:
             ),
         }
 
-    def traffic_driver(self, run_id: str) -> SpooledMgenDriver:
-        return SpooledMgenDriver(
-            shell=self.remote_shell(),
-            sender_node=self.node_with_traffic_role("sender"),
-            receiver_node=self.node_with_traffic_role("receiver"),
-            run_id=run_id,
-        )
+    def traffic_driver(self, traffic: Traffic, run_id: str) -> TrafficDriver:
+        match traffic:
+            case MgenTraffic():
+                return SpooledMgenDriver(
+                    shell=self.remote_shell(),
+                    sender_node=self.node_with_traffic_role("sender"),
+                    receiver_node=self.node_with_traffic_role("receiver"),
+                    protocol=traffic.protocol,
+                    run_id=run_id,
+                )
+            case _:
+                raise WiringError(
+                    f"the {self.name} environment has no driver for '{traffic.kind}' traffic; "
+                    "a plan of that kind cannot be run until one is wired in"
+                )
 
     def kubectl(self) -> KubectlOnCloudNode:
         return KubectlOnCloudNode(shell=self.remote_shell(), cloud_node=self.cloud_node)

@@ -148,7 +148,8 @@ def context_of(analysis: RunAnalysis) -> str:
     lines = [
         f"# {analysis.run_id}",
         "",
-        f"Plan `{analysis.plan}` on the `{analysis.environment}` testbed, arm `{analysis.arm}`.",
+        f"Plan `{analysis.plan}` on the `{analysis.environment}` testbed, arm `{analysis.arm}`, "
+        f"traffic `{analysis.protocol or 'none'}`.",
         "",
         "## What was measured",
         "",

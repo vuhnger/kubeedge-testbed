@@ -10,6 +10,7 @@ from testbed.arms import DEFAULT_ARM
 
 from .observations import (
     InterfaceSample,
+    PacketKey,
     PartitionWindow,
     ProcessSample,
     ReceivedPacket,
@@ -170,6 +171,7 @@ class RunAnalysis:
     resource_timelines: tuple[ResourceTimeline, ...] = ()
     impairment_spans: tuple[ImpairmentSpan, ...] = ()
     arm: str = DEFAULT_ARM
+    protocol: str | None = None
 
 
 def analyse(observations: RunObservations) -> RunAnalysis:
@@ -190,6 +192,7 @@ def analyse(observations: RunObservations) -> RunAnalysis:
         plan=observations.plan,
         environment=observations.environment,
         arm=observations.arm,
+        protocol=observations.protocol,
         overall=_delivery_of(observations.sent, delivery_time_of),
         loss_bursts=loss_bursts_in(observations.sent, delivery_time_of),
         delay_variation=delay_variation_of(observations.sent, delivery_time_of),
@@ -328,17 +331,17 @@ def _seconds_since(moment: datetime, started_at: datetime) -> float:
     return (moment - started_at).total_seconds()
 
 
-def _delivery_time_by_packet(received: Iterable[ReceivedPacket]) -> dict[tuple[int, int], datetime]:
-    earliest: dict[tuple[int, int], datetime] = {}
+def _delivery_time_by_packet(received: Iterable[ReceivedPacket]) -> dict[PacketKey, datetime]:
+    earliest: dict[PacketKey, datetime] = {}
     for packet in received:
-        key = (packet.flow, packet.sequence)
+        key = packet.key
         if key not in earliest or packet.received_at < earliest[key]:
             earliest[key] = packet.received_at
     return earliest
 
 
-def _delivery_of(sent: Sequence[SentPacket], delivery_time_of: dict[tuple[int, int], datetime]) -> Delivery:
-    delivered = sum(1 for packet in sent if (packet.flow, packet.sequence) in delivery_time_of)
+def _delivery_of(sent: Sequence[SentPacket], delivery_time_of: dict[PacketKey, datetime]) -> Delivery:
+    delivered = sum(1 for packet in sent if packet.key in delivery_time_of)
     return Delivery(sent=len(sent), delivered=delivered)
 
 
@@ -353,7 +356,7 @@ def _outcome_for_window(
     window: PartitionWindow,
     quiet: QuietSpan,
     sent: Sequence[SentPacket],
-    delivery_time_of: dict[tuple[int, int], datetime],
+    delivery_time_of: dict[PacketKey, datetime],
 ) -> WindowOutcome:
     before = [
         packet
@@ -383,7 +386,7 @@ def _outcome_for_window(
 def _observed_outage_seconds(
     before: Sequence[SentPacket],
     after: Sequence[SentPacket],
-    delivery_time_of: dict[tuple[int, int], datetime],
+    delivery_time_of: dict[PacketKey, datetime],
 ) -> float | None:
     last_before = _last_delivered(before, delivery_time_of)
     first_after = _first_delivered(after, delivery_time_of)
@@ -395,7 +398,7 @@ def _observed_outage_seconds(
 def _recovery_seconds(
     window: PartitionWindow,
     after: Sequence[SentPacket],
-    delivery_time_of: dict[tuple[int, int], datetime],
+    delivery_time_of: dict[PacketKey, datetime],
 ) -> float | None:
     first_after = _first_delivered(after, delivery_time_of)
     if first_after is None:
@@ -404,18 +407,18 @@ def _recovery_seconds(
 
 
 def _first_delivered(
-    packets: Sequence[SentPacket], delivery_time_of: dict[tuple[int, int], datetime]
+    packets: Sequence[SentPacket], delivery_time_of: dict[PacketKey, datetime]
 ) -> SentPacket | None:
-    delivered = [packet for packet in packets if (packet.flow, packet.sequence) in delivery_time_of]
+    delivered = [packet for packet in packets if packet.key in delivery_time_of]
     if not delivered:
         return None
     return min(delivered, key=lambda packet: packet.sent_at)
 
 
 def _last_delivered(
-    packets: Sequence[SentPacket], delivery_time_of: dict[tuple[int, int], datetime]
+    packets: Sequence[SentPacket], delivery_time_of: dict[PacketKey, datetime]
 ) -> SentPacket | None:
-    delivered = [packet for packet in packets if (packet.flow, packet.sequence) in delivery_time_of]
+    delivered = [packet for packet in packets if packet.key in delivery_time_of]
     if not delivered:
         return None
     return max(delivered, key=lambda packet: packet.sent_at)
@@ -424,14 +427,14 @@ def _last_delivered(
 def _delivered_per_second(
     window: PartitionWindow,
     sent: Sequence[SentPacket],
-    delivery_time_of: dict[tuple[int, int], datetime],
+    delivery_time_of: dict[PacketKey, datetime],
 ) -> tuple[tuple[int, int], ...]:
     first_second = -SECONDS_SHOWN_BEFORE_A_WINDOW
     last_second = int(window.injected_seconds) + SECONDS_SHOWN_AFTER_A_WINDOW
     delivered_in_second = dict.fromkeys(range(first_second, last_second + 1), 0)
 
     for packet in sent:
-        if (packet.flow, packet.sequence) not in delivery_time_of:
+        if packet.key not in delivery_time_of:
             continue
         offset = math.floor((packet.sent_at - window.impaired_at) / timedelta(seconds=1))
         if offset in delivered_in_second:
@@ -440,14 +443,12 @@ def _delivered_per_second(
     return tuple(sorted(delivered_in_second.items()))
 
 
-def loss_bursts_in(
-    sent: Sequence[SentPacket], delivery_time_of: dict[tuple[int, int], datetime]
-) -> LossBursts:
+def loss_bursts_in(sent: Sequence[SentPacket], delivery_time_of: dict[PacketKey, datetime]) -> LossBursts:
     lengths: list[float] = []
     running = 0
 
-    for packet in sorted(sent, key=lambda packet: (packet.flow, packet.sequence)):
-        if (packet.flow, packet.sequence) in delivery_time_of:
+    for packet in sorted(sent, key=lambda packet: packet.key):
+        if packet.key in delivery_time_of:
             if running:
                 lengths.append(running)
             running = 0
@@ -465,12 +466,12 @@ def loss_bursts_in(
 
 
 def delay_variation_of(
-    sent: Sequence[SentPacket], delivery_time_of: dict[tuple[int, int], datetime]
+    sent: Sequence[SentPacket], delivery_time_of: dict[PacketKey, datetime]
 ) -> DelayVariation:
     apparent_delays = [
-        (delivery_time_of[(packet.flow, packet.sequence)] - packet.sent_at).total_seconds()
+        (delivery_time_of[packet.key] - packet.sent_at).total_seconds()
         for packet in sent
-        if (packet.flow, packet.sequence) in delivery_time_of
+        if packet.key in delivery_time_of
     ]
 
     if not apparent_delays:

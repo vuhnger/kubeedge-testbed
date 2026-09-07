@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Protocol
 
 from .observations import (
@@ -24,23 +25,39 @@ class UnknownRun(LookupError):
         super().__init__(f"no run called '{run_id}' has been ingested")
 
 
+class MixedProtocols(ValueError):
+    def __init__(self, run_id: str, protocols: Sequence[str]) -> None:
+        super().__init__(
+            f"run '{run_id}' carries {list(protocols)} traffic and no protocol was named; "
+            "UDP and TCP packets share flow and sequence numbers, so analysing them together "
+            "would let one protocol's delivery stand in for the other's"
+        )
+
+
 RUN = """
 SELECT plan, environment, started_at, arm
 FROM experiment_run
 WHERE run_id = %s
 """
 
-SENT = """
-SELECT flow, sequence, occurred_at, size_bytes
+PROTOCOLS = """
+SELECT DISTINCT protocol
 FROM flow_sample
-WHERE run_id = %s AND event = 'SEND' AND sequence IS NOT NULL
+WHERE run_id = %s AND event = 'SEND' AND protocol IS NOT NULL
+ORDER BY protocol
+"""
+
+SENT = """
+SELECT protocol, flow, sequence, occurred_at, size_bytes
+FROM flow_sample
+WHERE run_id = %s AND event = 'SEND' AND sequence IS NOT NULL AND protocol = %s
 ORDER BY occurred_at
 """
 
 RECEIVED = """
-SELECT flow, sequence, occurred_at
+SELECT protocol, flow, sequence, occurred_at
 FROM flow_sample
-WHERE run_id = %s AND event = 'RECV' AND sequence IS NOT NULL
+WHERE run_id = %s AND event = 'RECV' AND sequence IS NOT NULL AND protocol = %s
 ORDER BY occurred_at
 """
 
@@ -78,24 +95,15 @@ ORDER BY node, interface, observed_at
 """
 
 
-def read_run(cursor: Cursor, run_id: str) -> RunObservations:
+def read_run(cursor: Cursor, run_id: str, protocol: str | None = None) -> RunObservations:
     cursor.execute(RUN, (run_id,))
     described = cursor.fetchall()
     if not described:
         raise UnknownRun(run_id)
     plan, environment, started_at, arm = described[0]
 
-    cursor.execute(SENT, (run_id,))
-    sent = tuple(
-        SentPacket(flow=flow, sequence=sequence, sent_at=occurred_at, size_bytes=size_bytes)
-        for flow, sequence, occurred_at, size_bytes in cursor.fetchall()
-    )
-
-    cursor.execute(RECEIVED, (run_id,))
-    received = tuple(
-        ReceivedPacket(flow=flow, sequence=sequence, received_at=occurred_at)
-        for flow, sequence, occurred_at in cursor.fetchall()
-    )
+    protocol = protocol or _the_only_protocol_of(cursor, run_id)
+    sent, received = _packets_of(cursor, run_id, protocol)
 
     cursor.execute(WINDOWS, (run_id,))
     windows = tuple(
@@ -192,4 +200,35 @@ def read_run(cursor: Cursor, run_id: str) -> RunObservations:
         interfaces=interfaces,
         processes=processes,
         arm=arm,
+        protocol=protocol,
     )
+
+
+def _the_only_protocol_of(cursor: Cursor, run_id: str) -> str | None:
+    cursor.execute(PROTOCOLS, (run_id,))
+    protocols = [protocol for (protocol,) in cursor.fetchall()]
+    if len(protocols) > 1:
+        raise MixedProtocols(run_id, protocols)
+    return protocols[0] if protocols else None
+
+
+def _packets_of(
+    cursor: Cursor, run_id: str, protocol: str | None
+) -> tuple[tuple[SentPacket, ...], tuple[ReceivedPacket, ...]]:
+    if protocol is None:
+        return (), ()
+
+    cursor.execute(SENT, (run_id, protocol))
+    sent = tuple(
+        SentPacket(
+            protocol=protocol, flow=flow, sequence=sequence, sent_at=occurred_at, size_bytes=size_bytes
+        )
+        for protocol, flow, sequence, occurred_at, size_bytes in cursor.fetchall()
+    )
+
+    cursor.execute(RECEIVED, (run_id, protocol))
+    received = tuple(
+        ReceivedPacket(protocol=protocol, flow=flow, sequence=sequence, received_at=occurred_at)
+        for protocol, flow, sequence, occurred_at in cursor.fetchall()
+    )
+    return sent, received
