@@ -66,6 +66,7 @@ def test_an_idle_plan_may_have_no_cycles(tmp_path: Path) -> None:
     assert isinstance(plan.traffic, NoTraffic)
     assert plan.cycles == ()
     assert plan.total_seconds == 120
+    assert load_plan(write_plan(tmp_path, MINIMAL_PLAN)).total_seconds == 2 * (5 + 5)
 
 
 def test_an_idle_plan_without_a_baseline_is_rejected(tmp_path: Path) -> None:
@@ -144,11 +145,6 @@ def test_loss_above_one_hundred_percent_is_rejected(tmp_path: Path) -> None:
     cycle = {**MINIMAL_PLAN["cycles"][0], "impairment": {"loss_percent": 120}}
     with pytest.raises(PlanError, match="between 0 and 100"):
         load_plan(write_plan(tmp_path, {**MINIMAL_PLAN, "cycles": [cycle]}))
-
-
-def test_total_seconds_covers_every_repetition(tmp_path: Path) -> None:
-    plan = load_plan(write_plan(tmp_path, MINIMAL_PLAN))
-    assert plan.total_seconds == 2 * (5 + 5)
 
 
 @pytest.mark.parametrize("path", EXPERIMENT_FILES, ids=lambda path: path.stem)
