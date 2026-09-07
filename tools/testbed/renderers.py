@@ -122,13 +122,7 @@ def render_edgemesh_values(topology: Topology) -> str:
         "relayNodes": [{"nodeName": cloud_nodes[0].name, "advertiseAddress": [advertise_address]}]
     }
 
-    patch = {
-        "apiVersion": "helm.toolkit.fluxcd.io/v2",
-        "kind": "HelmRelease",
-        "metadata": {"name": "edgemesh", "namespace": "kubeedge"},
-        "spec": {"values": {"agent": agent}},
-    }
-    return _to_yaml(patch)
+    return _helm_release_patch("edgemesh", {"agent": agent})
 
 
 def render_cloudcore_values(topology: Topology) -> str:
@@ -137,13 +131,18 @@ def render_cloudcore_values(topology: Topology) -> str:
     if advertise_address:
         cloud_hub["advertiseAddress"] = [advertise_address]
 
-    patch = {
-        "apiVersion": "helm.toolkit.fluxcd.io/v2",
-        "kind": "HelmRelease",
-        "metadata": {"name": "cloudcore", "namespace": "kubeedge"},
-        "spec": {"values": {"cloudCore": {"modules": {"cloudHub": cloud_hub}}}},
-    }
-    return _to_yaml(patch)
+    return _helm_release_patch("cloudcore", {"cloudCore": {"modules": {"cloudHub": cloud_hub}}})
+
+
+def _helm_release_patch(name: str, values: Mapping[str, Any]) -> str:
+    return _to_yaml(
+        {
+            "apiVersion": "helm.toolkit.fluxcd.io/v2",
+            "kind": "HelmRelease",
+            "metadata": {"name": name, "namespace": "kubeedge"},
+            "spec": {"values": dict(values)},
+        }
+    )
 
 
 def render_terraform_variables(topology: Topology) -> str:

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 
 from testbed.arms import DEFAULT_ARM
@@ -94,8 +94,8 @@ class RunObservations:
     sent: tuple[SentPacket, ...] = ()
     received: tuple[ReceivedPacket, ...] = ()
     windows: tuple[PartitionWindow, ...] = ()
-    resources: tuple[ResourceSample, ...] = field(default=())
-    interfaces: tuple[InterfaceSample, ...] = field(default=())
-    processes: tuple[ProcessSample, ...] = field(default=())
+    resources: tuple[ResourceSample, ...] = ()
+    interfaces: tuple[InterfaceSample, ...] = ()
+    processes: tuple[ProcessSample, ...] = ()
     arm: str = DEFAULT_ARM
     protocol: str | None = None

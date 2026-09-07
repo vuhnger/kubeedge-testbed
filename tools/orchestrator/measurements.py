@@ -74,7 +74,7 @@ def read_node_samples(path: Path) -> Iterator[NodeSample]:
 
         yield NodeSample(
             node=document["nodeName"],
-            observed_at=_parse_timestamp(document["observedAt"]),
+            observed_at=datetime.fromisoformat(document["observedAt"]),
             cpu_busy_jiffies=document["cpuBusyJiffies"],
             cpu_total_jiffies=document["cpuTotalJiffies"],
             memory_total_bytes=document["memoryTotalBytes"],
@@ -105,10 +105,6 @@ def _stamp(clock: str, run_date: date, previous: datetime | None) -> datetime:
     if previous is not None and previous - stamped >= SMALLEST_BACKWARDS_JUMP_THAT_IS_MIDNIGHT:
         stamped += timedelta(days=1)
     return stamped
-
-
-def _parse_timestamp(value: str) -> datetime:
-    return datetime.fromisoformat(value)
 
 
 def _maybe_int(value: str | None) -> int | None:

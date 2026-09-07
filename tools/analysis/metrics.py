@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from itertools import pairwise
@@ -209,8 +209,7 @@ def memory_breakdowns_in(
 ) -> list[MemoryBreakdown]:
     used_by_node = {cost.node: cost.memory_used_bytes.median for cost in node_costs if cost.memory_used_bytes}
     breakdowns: list[MemoryBreakdown] = []
-    for node in sorted({sample.node for sample in samples}):
-        on_this_node = [sample for sample in samples if sample.node == node]
+    for node, on_this_node in _by_node(samples):
         breakdowns.append(
             MemoryBreakdown(
                 node=node,
@@ -220,6 +219,14 @@ def memory_breakdowns_in(
             )
         )
     return breakdowns
+
+
+def _by_node[Sample: (ResourceSample, ProcessSample)](
+    samples: Sequence[Sample],
+) -> Iterator[tuple[str, list[Sample]]]:
+    for node in sorted({sample.node for sample in samples}):
+        on_this_node = [sample for sample in samples if sample.node == node]
+        yield node, sorted(on_this_node, key=lambda sample: sample.observed_at)
 
 
 def _process_costs_in(samples: Sequence[ProcessSample]) -> list[ProcessCost]:
@@ -256,11 +263,7 @@ def resource_timelines_in(
     resources: Sequence[ResourceSample], started_at: datetime
 ) -> list[ResourceTimeline]:
     timelines: list[ResourceTimeline] = []
-    for node in sorted({sample.node for sample in resources}):
-        ordered = sorted(
-            (sample for sample in resources if sample.node == node),
-            key=lambda sample: sample.observed_at,
-        )
+    for node, ordered in _by_node(resources):
         timelines.append(
             ResourceTimeline(
                 node=node,
@@ -482,11 +485,7 @@ def delay_variation_of(
 
 def node_costs_in(resources: Sequence[ResourceSample]) -> list[NodeCost]:
     costs: list[NodeCost] = []
-    for node in sorted({sample.node for sample in resources}):
-        ordered = sorted(
-            (sample for sample in resources if sample.node == node),
-            key=lambda sample: sample.observed_at,
-        )
+    for node, ordered in _by_node(resources):
         costs.append(
             NodeCost(
                 node=node,

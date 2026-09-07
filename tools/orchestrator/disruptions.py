@@ -37,6 +37,11 @@ class WrongCycleKind(TypeError):
     pass
 
 
+def _require_cycle_kind(cycle: Cycle, expected: type[Cycle], disruptor: str) -> None:
+    if not isinstance(cycle, expected):
+        raise WrongCycleKind(f"{disruptor} handles '{expected.kind}' cycles, not '{cycle.kind}'")
+
+
 class NoReadyPodToChurn(RuntimeError):
     pass
 
@@ -62,10 +67,7 @@ class PodChurnDisruptor:
     seconds_between_pod_checks: int = 2
 
     def disrupt(self, cycle: Cycle) -> Outage:
-        if not isinstance(cycle, PodChurnCycle):
-            raise WrongCycleKind(
-                f"the pod churn disruptor handles '{PodChurnCycle.kind}' cycles, not '{cycle.kind}'"
-            )
+        _require_cycle_kind(cycle, PodChurnCycle, "the pod churn disruptor")
         victim = self._the_only_ready_pod_on(cycle.target_node)
         logger.info("deleting %s on %s", victim.name, cycle.target_node)
         began_at = self.now()
@@ -125,10 +127,7 @@ class NetemDisruptor:
     now: Callable[[], datetime]
 
     def disrupt(self, cycle: Cycle) -> Outage:
-        if not isinstance(cycle, PartitionCycle):
-            raise WrongCycleKind(
-                f"the netem disruptor handles '{PartitionCycle.kind}' cycles, not '{cycle.kind}'"
-            )
+        _require_cycle_kind(cycle, PartitionCycle, "the netem disruptor")
         interface = self.data_interface_of(cycle.target_node)
         logger.info("impairing %s on %s", cycle.target_node, interface)
         began_at = self.now()

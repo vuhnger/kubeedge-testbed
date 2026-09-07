@@ -27,7 +27,6 @@ SERIES_COLOURS = ("#4f46e5", "#0891b2", "#db2777")
 PRIMARY, SECONDARY = SERIES_COLOURS[:2]
 PARTITION = "#f59e0b"
 
-LABEL_WEIGHT = 400
 TITLE_WEIGHT = 600
 VALUE_LABEL_GAP_FRACTION = 0.012
 VALUE_LABEL_FONT_SIZE = 8.5
@@ -89,27 +88,15 @@ def publication_style():
             "axes.titleweight": TITLE_WEIGHT,
             "axes.titlesize": TITLE_FONT_SIZE,
             "axes.prop_cycle": matplotlib.cycler(color=list(SERIES_COLOURS)),
-            "axes.grid": False,
-            "axes.labelweight": LABEL_WEIGHT,
             "axes.labelsize": LABEL_FONT_SIZE,
-            "font.family": "sans-serif",
             "font.sans-serif": [text_family, *FALLBACK_FAMILIES],
             "font.monospace": [value_family, "Menlo", "DejaVu Sans Mono"],
-            "font.weight": LABEL_WEIGHT,
             "font.size": LABEL_FONT_SIZE,
-            "legend.frameon": False,
-            "legend.fontsize": 8.5,
-            "figure.facecolor": PAPER,
-            "savefig.facecolor": PAPER,
             "text.color": INK,
             "axes.labelcolor": MUTED,
             "axes.edgecolor": RULE,
             "xtick.color": MUTED,
             "ytick.color": MUTED,
-            "xtick.direction": "out",
-            "ytick.direction": "out",
-            "xtick.minor.visible": False,
-            "ytick.minor.visible": False,
         }
     )
     return pyplot
@@ -119,18 +106,10 @@ def blank_axes(width_inches: float = FIGURE_WIDTH_INCHES, height_inches: float =
     pyplot = publication_style()
 
     figure, axes = pyplot.subplots(figsize=(width_inches, height_inches), dpi=DOTS_PER_INCH)
-    figure.patch.set_facecolor(PAPER)
-    axes.set_facecolor(PAPER)
     for side in ("top", "right", "left"):
         axes.spines[side].set_visible(False)
-    axes.spines["bottom"].set_color(RULE)
-    axes.tick_params(colors=MUTED, labelsize=9, top=False, right=False, length=0)
-    axes.grid(visible=False)
+    axes.tick_params(labelsize=9, top=False, right=False, length=0)
     axes.set_axisbelow(True)
-    axes.title.set_color(INK)
-    axes.title.set_fontsize(TITLE_FONT_SIZE)
-    axes.xaxis.label.set_color(MUTED)
-    axes.yaxis.label.set_color(MUTED)
     return figure, axes
 
 
@@ -209,6 +188,12 @@ def caption(figure, text: str) -> None:
         color=MUTED,
         y=0.015,
     )
+
+
+def muted_legend(axes, handles: Sequence[object], fontsize: float, **placement) -> None:
+    legend = axes.legend(handles=handles, frameon=False, fontsize=fontsize, **placement)
+    for text in legend.get_texts():
+        text.set_color(MUTED)
 
 
 def save(figure, destination: Path) -> Path:
