@@ -3,6 +3,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 
+from testbed.arms import DEFAULT_ARM
+
+SCHEDULED_PARTITION = "partition"
+
 
 @dataclass(frozen=True)
 class SentPacket:
@@ -25,6 +29,8 @@ class PartitionWindow:
     target_node: str
     impaired_at: datetime
     recovered_at: datetime
+    kind: str = SCHEDULED_PARTITION
+    recovery_observed: bool = False
 
     @property
     def injected_seconds(self) -> float:
@@ -78,3 +84,4 @@ class RunObservations:
     resources: tuple[ResourceSample, ...] = field(default=())
     interfaces: tuple[InterfaceSample, ...] = field(default=())
     processes: tuple[ProcessSample, ...] = field(default=())
+    arm: str = DEFAULT_ARM
