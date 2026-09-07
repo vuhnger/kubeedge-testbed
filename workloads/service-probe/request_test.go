@@ -39,6 +39,9 @@ func TestAMalformedRequestWritesAnErrorFileAndKeepsWatching(t *testing.T) {
 		handled.Lock()
 		defer handled.Unlock()
 		seen = append(seen, request)
+		if request.RunID == "run-fails" {
+			return errors.New("spool became unwritable")
+		}
 		return nil
 	}
 
@@ -61,35 +64,23 @@ func TestAMalformedRequestWritesAnErrorFileAndKeepsWatching(t *testing.T) {
 	}
 	waitFor(t, "the completed file", func() bool { return fileExists(filepath.Join(directory, completedFileName)) })
 
+	if err := os.WriteFile(requestPath, []byte("run-fails\nconstant\n30\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the error file of the failed run", func() bool { return fileExists(filepath.Join(directory, "run-fails.error")) })
+
 	completed, _ := os.ReadFile(filepath.Join(directory, completedFileName))
 	if string(completed) != "run-good\n" {
-		t.Fatalf("completed names %q, so the orchestrator would wait for the wrong run", completed)
+		t.Fatalf("completed names %q, so the orchestrator would wait for the wrong run or ingest a failed one as if it measured something", completed)
 	}
 	handled.Lock()
 	defer handled.Unlock()
-	if len(seen) != 1 || seen[0].RunID != "run-good" {
-		t.Fatalf("the malformed request must not reach the handler and the good one must, got %+v", seen)
+	if len(seen) != 2 || seen[0].RunID != "run-good" || seen[1].RunID != "run-fails" {
+		t.Fatalf("the malformed request must not reach the handler and the others must, got %+v", seen)
 	}
 
 	cancel()
 	if err := <-watching; err != nil {
 		t.Fatalf("a cancelled watcher must stop cleanly: %v", err)
-	}
-}
-
-func TestARunThatFailsMidwayWritesItsErrorFileNotCompleted(t *testing.T) {
-	directory := t.TempDir()
-	handle := func(context.Context, RunRequest) error { return errors.New("spool became unwritable") }
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go func() { _ = WatchForRequests(ctx, directory, 5*time.Millisecond, quietLogger(), handle) }()
-
-	if err := os.WriteFile(filepath.Join(directory, requestFileName), []byte("run-7\nconstant\n30\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, "the error file", func() bool { return fileExists(filepath.Join(directory, "run-7.error")) })
-	if fileExists(filepath.Join(directory, completedFileName)) {
-		t.Fatal("a failed run reported as completed would be ingested as if it measured something")
 	}
 }

@@ -24,10 +24,9 @@ type ProcessMemory struct {
 }
 
 type ProcessProbe struct {
-	Root                     string
-	SmallestReportedBytes    uint64
-	NameForEverythingSmaller string
-	PageSizeBytes            uint64
+	Root                  string
+	SmallestReportedBytes uint64
+	PageSizeBytes         uint64
 }
 
 func (probe ProcessProbe) Usage() ([]ProcessMemory, error) {
@@ -61,7 +60,7 @@ func (probe ProcessProbe) addTo(measured map[string]*ProcessMemory, name string,
 
 func (probe ProcessProbe) foldSmallOnesTogether(measured map[string]*ProcessMemory) []ProcessMemory {
 	reported := make([]ProcessMemory, 0, len(measured))
-	smaller := ProcessMemory{Name: probe.NameForEverythingSmaller, Metric: proportionalSetSizeMetric}
+	smaller := ProcessMemory{Name: nameForEverythingSmaller, Metric: proportionalSetSizeMetric}
 
 	for _, process := range measured {
 		if process.MemoryBytes >= probe.SmallestReportedBytes {

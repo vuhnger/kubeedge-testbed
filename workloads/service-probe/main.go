@@ -59,16 +59,10 @@ func main() {
 
 type command func(ctx context.Context, arguments []string, logger *slog.Logger) error
 
-func commandNamed(name string) (command, bool) {
-	switch name {
-	case commandProbe:
-		return runProbeCommand, true
-	case commandEcho:
-		return runEchoCommand, true
-	case commandState:
-		return runStateCommand, true
-	}
-	return nil, false
+var commands = map[string]command{
+	commandProbe: runProbeCommand,
+	commandEcho:  runEchoCommand,
+	commandState: runStateCommand,
 }
 
 func run(arguments []string) int {
@@ -79,7 +73,7 @@ func run(arguments []string) int {
 		logger.Error(usage)
 		return 2
 	}
-	selected, known := commandNamed(arguments[0])
+	selected, known := commands[arguments[0]]
 	if !known {
 		logger.Error(usage, "unknown", arguments[0])
 		return 2
@@ -109,18 +103,7 @@ func runProbeCommand(ctx context.Context, arguments []string, logger *slog.Logge
 		return err
 	}
 
-	nodeName, err := requiredEnvironmentVariable("NODE_NAME")
-	if err != nil {
-		return err
-	}
-	podName, err := requiredEnvironmentVariable("POD_NAME")
-	if err != nil {
-		return err
-	}
-	if err := ensureWritableDirectory(*spoolDirectory); err != nil {
-		return err
-	}
-
+	env := &requiredEnvironment{}
 	dialer := &net.Dialer{}
 	prober := Prober{
 		Resolve:  ResolverAt(*dnsServer, dialer).LookupHost,
@@ -128,12 +111,18 @@ func runProbeCommand(ctx context.Context, arguments []string, logger *slog.Logge
 		Clock:    SystemClock(),
 		Target:   Target{Name: *targetName, Port: *targetPort, DNSServer: *dnsServer},
 		Deadline: *deadline,
-		NodeName: nodeName,
-		PodName:  podName,
+		NodeName: env.value("NODE_NAME"),
+		PodName:  env.value("POD_NAME"),
+	}
+	if env.firstMissing != nil {
+		return env.firstMissing
+	}
+	if err := ensureWritableDirectory(*spoolDirectory); err != nil {
+		return err
 	}
 	schedule := ProbeSchedule{Interval: *interval, MaxInFlight: *maxInFlight}
 
-	logger.Info("probe ready", "node", nodeName, "pod", podName, "target", prober.Target, "spool", *spoolDirectory)
+	logger.Info("probe ready", "node", prober.NodeName, "pod", prober.PodName, "target", prober.Target, "spool", *spoolDirectory)
 
 	return WatchForRequests(ctx, *spoolDirectory, *requestPoll, logger, func(ctx context.Context, request RunRequest) error {
 		if request.Profile != constantProfile {
@@ -206,13 +195,16 @@ func runStateCommand(ctx context.Context, arguments []string, logger *slog.Logge
 		return err
 	}
 
-	nodeName, err := requiredEnvironmentVariable("NODE_NAME")
-	if err != nil {
-		return err
+	env := &requiredEnvironment{}
+	settings := StateSettings{
+		NodeName:    env.value("NODE_NAME"),
+		Environment: env.value("TESTBED_ENVIRONMENT"),
+		Service:     ServiceView{Namespace: *serviceNamespace, Name: *serviceName, Port: *servicePort},
+		Clock:       SystemClock(),
+		Logger:      logger,
 	}
-	environment, err := requiredEnvironmentVariable("TESTBED_ENVIRONMENT")
-	if err != nil {
-		return err
+	if env.firstMissing != nil {
+		return env.firstMissing
 	}
 	watchedPorts, err := parsePortList(*conntrackPorts)
 	if err != nil {
@@ -229,7 +221,7 @@ func runStateCommand(ctx context.Context, arguments []string, logger *slog.Logge
 		}
 	}()
 
-	service := ServiceView{Namespace: *serviceNamespace, Name: *serviceName, Port: *servicePort}
+	service := settings.Service
 	dialer := &net.Dialer{}
 	schedules := []LayerSchedule{
 		{
@@ -259,15 +251,9 @@ func runStateCommand(ctx context.Context, arguments []string, logger *slog.Logge
 		},
 	}
 
-	logger.Info("state sampler started", "node", nodeName, "environment", environment, "service", service, "spool", *spoolPath)
+	logger.Info("state sampler started", "node", settings.NodeName, "environment", settings.Environment, "service", service, "spool", *spoolPath)
 
-	RunState(ctx, schedules, StateSettings{
-		NodeName:    nodeName,
-		Environment: environment,
-		Service:     service,
-		Clock:       SystemClock(),
-		Logger:      logger,
-	}, spool)
+	RunState(ctx, schedules, settings, spool)
 	logger.Info("state sampler shutting down")
 	return nil
 }
@@ -281,19 +267,16 @@ func serviceHostName(service ServiceView) string {
 }
 
 func identityFromEnvironment() (Identity, error) {
-	podName, err := requiredEnvironmentVariable("POD_NAME")
-	if err != nil {
-		return Identity{}, err
+	env := &requiredEnvironment{}
+	identity := Identity{
+		PodName:  env.value("POD_NAME"),
+		PodIP:    env.value("POD_IP"),
+		NodeName: env.value("NODE_NAME"),
 	}
-	podIP, err := requiredEnvironmentVariable("POD_IP")
-	if err != nil {
-		return Identity{}, err
+	if env.firstMissing != nil {
+		return Identity{}, env.firstMissing
 	}
-	nodeName, err := requiredEnvironmentVariable("NODE_NAME")
-	if err != nil {
-		return Identity{}, err
-	}
-	return Identity{PodName: podName, PodIP: podIP, NodeName: nodeName}, nil
+	return identity, nil
 }
 
 func parsePortList(list string) ([]int, error) {
@@ -323,10 +306,14 @@ func ensureWritableDirectory(directory string) error {
 	return os.Remove(checkPath)
 }
 
-func requiredEnvironmentVariable(name string) (string, error) {
+type requiredEnvironment struct {
+	firstMissing error
+}
+
+func (env *requiredEnvironment) value(name string) string {
 	value := os.Getenv(name)
-	if value == "" {
-		return "", fmt.Errorf("environment variable %s must be set", name)
+	if value == "" && env.firstMissing == nil {
+		env.firstMissing = fmt.Errorf("environment variable %s must be set", name)
 	}
-	return value, nil
+	return value
 }
