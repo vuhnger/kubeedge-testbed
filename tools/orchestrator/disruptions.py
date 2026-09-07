@@ -5,14 +5,105 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from .plan import Cycle, PartitionCycle
-from .ports import ImpairmentDriver, Outage
+from .drivers import KubectlOnCloudNode
+from .plan import Cycle, PartitionCycle, PodChurnCycle
+from .ports import ImpairmentDriver, Outage, Sleeper
 
 logger = logging.getLogger(__name__)
+
+POD_READY_CONDITION = "Ready"
+POD_FIELD_SEPARATOR = "\t"
+POD_LISTING_JSONPATH = (
+    "{range .items[*]}{.metadata.uid}{'\\t'}{.metadata.name}{'\\t'}{.status.podIP}{'\\t'}"
+    "{.status.conditions[?(@.type=='" + POD_READY_CONDITION + "')].status}{'\\n'}{end}"
+)
+FIELDS_IN_A_POD_LINE = 4
 
 
 class WrongCycleKind(TypeError):
     pass
+
+
+class NoReadyPodToChurn(RuntimeError):
+    pass
+
+
+class ChurnNeverRecovered(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class ObservedPod:
+    uid: str
+    name: str
+    address: str
+    ready: bool
+
+
+@dataclass(frozen=True)
+class PodChurnDisruptor:
+    kubectl: KubectlOnCloudNode
+    namespace: str
+    pod_selector: str
+    now: Callable[[], datetime]
+    sleep: Sleeper
+    seconds_between_pod_checks: int = 2
+
+    def disrupt(self, cycle: Cycle) -> Outage:
+        if not isinstance(cycle, PodChurnCycle):
+            raise WrongCycleKind(
+                f"the pod churn disruptor handles '{PodChurnCycle.kind}' cycles, not '{cycle.kind}'"
+            )
+        victim = self._the_only_ready_pod_on(cycle.target_node)
+        logger.info("deleting %s on %s", victim.name, cycle.target_node)
+        began_at = self.now()
+        self.kubectl.read(f"-n {self.namespace} delete pod {victim.name} --wait=false")
+        replacement = self._wait_for_a_pod_other_than(victim, cycle)
+        recovered_at = self.now()
+        logger.info("%s is ready on %s, replacing %s", replacement.name, cycle.target_node, victim.name)
+        return Outage(began_at=began_at, ended_at=recovered_at, end_was_observed=True)
+
+    def restore(self, target_node: str) -> None:
+        self._the_only_ready_pod_on(target_node)
+
+    def _the_only_ready_pod_on(self, node_name: str) -> ObservedPod:
+        ready = [pod for pod in self._pods_on(node_name) if pod.ready]
+        if len(ready) != 1:
+            raise NoReadyPodToChurn(
+                f"{len(ready)} ready pods match '{self.pod_selector}' on {node_name}, and churn "
+                "needs exactly one so the outage it measures belongs to a single replacement"
+            )
+        return ready[0]
+
+    def _wait_for_a_pod_other_than(self, victim: ObservedPod, cycle: PodChurnCycle) -> ObservedPod:
+        give_up_at = self.now() + timedelta(seconds=cycle.ready_timeout_seconds)
+        while self.now() < give_up_at:
+            self.sleep(self.seconds_between_pod_checks)
+            replacements = [
+                pod for pod in self._pods_on(cycle.target_node) if pod.ready and pod.uid != victim.uid
+            ]
+            if replacements:
+                return replacements[0]
+        raise ChurnNeverRecovered(
+            f"no pod other than {victim.name} became ready on {cycle.target_node} within "
+            f"{cycle.ready_timeout_seconds}s; the receiver never came back, so this cycle has "
+            "no recovery time to record"
+        )
+
+    def _pods_on(self, node_name: str) -> list[ObservedPod]:
+        listing = self.kubectl.read(
+            f"-n {self.namespace} get pods -l {self.pod_selector} "
+            f'--field-selector spec.nodeName={node_name} -o jsonpath="{POD_LISTING_JSONPATH}"'
+        )
+        return [_pod_from(line) for line in listing.strip("' \n").splitlines() if line.strip()]
+
+
+def _pod_from(line: str) -> ObservedPod:
+    fields = line.split(POD_FIELD_SEPARATOR)
+    if len(fields) < FIELDS_IN_A_POD_LINE:
+        fields += [""] * (FIELDS_IN_A_POD_LINE - len(fields))
+    uid, name, address, ready = (field.strip() for field in fields[:FIELDS_IN_A_POD_LINE])
+    return ObservedPod(uid=uid, name=name, address=address, ready=ready == "True")
 
 
 @dataclass(frozen=True)
