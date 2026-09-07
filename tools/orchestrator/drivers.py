@@ -93,6 +93,21 @@ class RemoteShell:
         return run_command(argv, timeout_seconds)
 
 
+KUBECTL_TIMEOUT_SECONDS = 30
+KUBECTL_ON_THE_CLOUD_NODE = "sudo k3s kubectl"
+
+
+@dataclass(frozen=True)
+class KubectlOnCloudNode:
+    shell: RemoteShell
+    cloud_node: str
+    program: str = KUBECTL_ON_THE_CLOUD_NODE
+    timeout_seconds: int = KUBECTL_TIMEOUT_SECONDS
+
+    def read(self, arguments: str) -> str:
+        return self.shell.read(self.cloud_node, f"{self.program} {arguments}", self.timeout_seconds)
+
+
 @dataclass(frozen=True)
 class SshNetemDriver:
     shell: RemoteShell

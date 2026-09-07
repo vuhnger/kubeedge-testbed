@@ -5,8 +5,9 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
+from .cluster import require_cluster_to_match
 from .plan import Cycle, ExperimentPlan, MgenTraffic, NoTraffic, Traffic
-from .ports import Disruptor, NodeMetricsCollector, Sleeper, TrafficDriver
+from .ports import ClusterStateProbe, Disruptor, NodeMetricsCollector, Sleeper, TrafficDriver
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +30,8 @@ class ExperimentRecord:
     traffic_kind: str
     started_at: datetime
     protocol: str | None = None
+    git_revision: str | None = None
+    edge_image_tag: str | None = None
     finished_at: datetime | None = None
     cycles: list[CycleRecord] = field(default_factory=list)
     collected_logs: list[str] = field(default_factory=list)
@@ -70,6 +73,7 @@ class MeasuredTestbed:
     disruptor_by_cycle_kind: Mapping[str, Disruptor]
     traffic_driver: TrafficDriver
     node_metrics_collector: NodeMetricsCollector
+    cluster_state: ClusterStateProbe
 
 
 class ExperimentRunner:
@@ -80,10 +84,13 @@ class ExperimentRunner:
         self._disruptor_by_cycle_kind = testbed.disruptor_by_cycle_kind
         self._traffic_driver = testbed.traffic_driver
         self._node_metrics_collector = testbed.node_metrics_collector
+        self._cluster_state = testbed.cluster_state
         self._sleep = sleep
         self._now = now
 
     def run(self, plan: ExperimentPlan, log_directory: str) -> ExperimentRecord:
+        cluster = self._cluster_state.observe()
+        require_cluster_to_match(plan.name, plan.arm, cluster)
         self._require_a_disruptor_for_every_cycle_kind(plan)
         record = ExperimentRecord(
             plan_name=plan.name,
@@ -91,6 +98,8 @@ class ExperimentRunner:
             arm=plan.arm,
             traffic_kind=plan.traffic.kind,
             protocol=_protocol_of(plan.traffic),
+            git_revision=cluster.deployed_revision,
+            edge_image_tag=cluster.edge_image,
             started_at=self._now(),
         )
 

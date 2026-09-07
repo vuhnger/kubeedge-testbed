@@ -9,8 +9,15 @@ from typing import Any
 
 import yaml
 
+from .cluster import KubectlClusterStateProbe
 from .disruptions import NetemDisruptor
-from .drivers import RemoteShell, SpooledMgenDriver, SpooledNodeMetricsCollector, SshNetemDriver
+from .drivers import (
+    KubectlOnCloudNode,
+    RemoteShell,
+    SpooledMgenDriver,
+    SpooledNodeMetricsCollector,
+    SshNetemDriver,
+)
 from .plan import PartitionCycle
 from .ports import Disruptor
 
@@ -78,6 +85,17 @@ class Environment:
             sender_node=self.node_with_traffic_role("sender"),
             receiver_node=self.node_with_traffic_role("receiver"),
             run_id=run_id,
+        )
+
+    def kubectl(self) -> KubectlOnCloudNode:
+        return KubectlOnCloudNode(shell=self.remote_shell(), cloud_node=self.cloud_node)
+
+    def cluster_state_probe(self) -> KubectlClusterStateProbe:
+        traffic_nodes = tuple(sorted(set(self.node_by_traffic_role.values())))
+        return KubectlClusterStateProbe(
+            kubectl=self.kubectl(),
+            shell=self.remote_shell(),
+            traffic_nodes=traffic_nodes,
         )
 
     def node_metrics_collector(self) -> SpooledNodeMetricsCollector:
