@@ -17,6 +17,7 @@ openstack:
 cluster:
   advertise_address: '158.37.66.204'
   edge_node_limit: 10
+  arm: edgemesh
 
 nodes:
   - name: staging-cloud-1

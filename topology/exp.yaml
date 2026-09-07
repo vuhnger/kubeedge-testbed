@@ -17,6 +17,7 @@ openstack:
 cluster:
   advertise_address: 158.39.48.141
   edge_node_limit: 10
+  arm: edgemesh
 
 nodes:
   - name: exp-cloud-1
