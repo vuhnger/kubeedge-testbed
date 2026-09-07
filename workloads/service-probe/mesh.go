@@ -1,14 +1,11 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -71,29 +68,19 @@ func (layer MeshLayer) Sample(context.Context) LayerSample {
 }
 
 func (layer MeshLayer) tunnelSocketsIn(table string) ([]MeshPeer, error) {
-	path := filepath.Join(layer.ProcRoot, table)
-	file, err := os.Open(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("%w: %s is missing", errUnavailable, path)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("opening %s: %w", path, err)
-	}
-	defer func() { _ = file.Close() }()
-
 	peers := make([]MeshPeer, 0)
-	scanner := bufio.NewScanner(file)
-	for scanner.Scan() {
-		peer, isTunnelSocket, err := layer.parseSocketLine(scanner.Text())
+	err := scanProcTable(layer.ProcRoot, table, func(line string) (bool, error) {
+		peer, isTunnelSocket, err := layer.parseSocketLine(line)
 		if err != nil {
-			return nil, fmt.Errorf("parsing %s: %w", path, err)
+			return false, err
 		}
 		if isTunnelSocket {
 			peers = append(peers, peer)
 		}
-	}
-	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("reading %s: %w", path, err)
+		return true, nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return peers, nil
 }

@@ -8,21 +8,39 @@ import (
 	"time"
 )
 
-func TestTheEchoLineRoundTrips(t *testing.T) {
+func TestParseEchoRequestLine(t *testing.T) {
 	sentAt := time.Date(2026, time.September, 7, 10, 0, 0, 123456789, time.UTC)
-
-	request, err := ParseEchoRequestLine(FormatEchoRequestLine("run-1", 42, sentAt))
-	if err != nil {
-		t.Fatalf("the line the client writes must parse on the server: %v", err)
+	cases := []struct {
+		name    string
+		line    string
+		want    EchoRequest
+		wantErr bool
+	}{
+		{
+			name: "the line the client writes parses on the server",
+			line: FormatEchoRequestLine("run-1", 42, sentAt),
+			want: EchoRequest{RunID: "run-1", Sequence: 42, SentAt: sentAt},
+		},
+		{
+			name:    "a two field line is rejected rather than answered with a guessed sent-at",
+			line:    "run-1 42\n",
+			wantErr: true,
+		},
 	}
-	if request.RunID != "run-1" || request.Sequence != 42 || !request.SentAt.Equal(sentAt) {
-		t.Fatalf("parsed %+v, so the reply would echo the wrong attempt", request)
-	}
-}
 
-func TestAnEchoLineWithoutASentAtIsRejected(t *testing.T) {
-	if _, err := ParseEchoRequestLine("run-1 42\n"); err == nil {
-		t.Fatal("a two field line must be rejected rather than answered with a guessed sent-at")
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			request, err := ParseEchoRequestLine(testCase.line)
+			if (err != nil) != testCase.wantErr {
+				t.Fatalf("got error %v, want error %v", err, testCase.wantErr)
+			}
+			if testCase.wantErr {
+				return
+			}
+			if request.RunID != testCase.want.RunID || request.Sequence != testCase.want.Sequence || !request.SentAt.Equal(testCase.want.SentAt) {
+				t.Fatalf("parsed %+v, so the reply would echo the wrong attempt", request)
+			}
+		})
 	}
 }
 
@@ -81,8 +99,8 @@ func TestTheReplyCarriesTheRequestItAnswers(t *testing.T) {
 	if err := json.Unmarshal(line, &reply); err != nil {
 		t.Fatalf("reply is not one json line: %v", err)
 	}
-	if reply.Responder() != identity {
-		t.Fatalf("reply identity %+v would misattribute the responder", reply.Responder())
+	if reply.Identity != identity {
+		t.Fatalf("reply identity %+v would misattribute the responder", reply.Identity)
 	}
 	if reply.Request.RunID != "run-9" || reply.Request.Sequence != 3 || !reply.Request.SentAt.Equal(sentAt) {
 		t.Fatalf("reply echoes %+v, not the request that was sent", reply.Request)

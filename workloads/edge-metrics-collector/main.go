@@ -83,10 +83,9 @@ func run() int {
 		Storage:     StatfsProbe{},
 		StoragePath: measured,
 		Processes: ProcessProbe{
-			Root:                     *procRoot,
-			SmallestReportedBytes:    uint64(*smallestReportedProcess),
-			NameForEverythingSmaller: nameForEverythingSmaller,
-			PageSizeBytes:            uint64(os.Getpagesize()),
+			Root:                  *procRoot,
+			SmallestReportedBytes: uint64(*smallestReportedProcess),
+			PageSizeBytes:         uint64(os.Getpagesize()),
 		},
 	}
 

@@ -31,15 +31,9 @@ type EchoRequest struct {
 }
 
 type EchoReply struct {
-	PodName    string      `json:"podName"`
-	PodIP      string      `json:"podIP"`
-	NodeName   string      `json:"nodeName"`
+	Identity
 	ReceivedAt time.Time   `json:"receivedAt"`
 	Request    EchoRequest `json:"request"`
-}
-
-func (reply EchoReply) Responder() Identity {
-	return Identity{PodName: reply.PodName, PodIP: reply.PodIP, NodeName: reply.NodeName}
 }
 
 func FormatEchoRequestLine(runID string, sequence int64, sentAt time.Time) string {
@@ -132,9 +126,7 @@ func (server EchoServer) answer(conn net.Conn) {
 	}
 
 	reply := EchoReply{
-		PodName:    server.Identity.PodName,
-		PodIP:      server.Identity.PodIP,
-		NodeName:   server.Identity.NodeName,
+		Identity:   server.Identity,
 		ReceivedAt: server.Clock.Now().UTC(),
 		Request:    request,
 	}
