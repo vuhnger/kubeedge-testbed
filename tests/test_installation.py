@@ -134,8 +134,9 @@ def test_repeated_tags_of_one_image_are_counted_once_each_and_named_as_retained(
     assert mgen.unique_bytes == pytest.approx(2 * 33.6 * 1024**2, rel=0.01)
 
 
-def test_a_digest_reference_is_not_counted_as_a_second_image() -> None:
+def test_a_digest_reference_is_not_counted_as_a_second_image_or_repository() -> None:
     inventory = an_inventory()
+    names = [repository.name for repository in repositories_on(inventory)]
 
     references = [image.reference for image in inventory.tagged_images]
     assert "sha256:1" not in references
@@ -143,30 +144,35 @@ def test_a_digest_reference_is_not_counted_as_a_second_image() -> None:
         "containerd lists the same content under both its tag and its digest, so summing every "
         "row double counts every tagged image"
     )
+    assert names == sorted(set(names))
+    assert not any("@sha256" in name for name in names), (
+        "containerd lists a pulled image under both its tag and its digest reference, so counting "
+        "both doubles every repository and doubles the total the store is said to hold"
+    )
 
 
-def test_the_report_says_which_paths_cost_memory_rather_than_disk() -> None:
+def test_the_report_names_its_environment_and_which_paths_cost_memory_rather_than_disk() -> None:
     report = as_markdown([an_inventory()])
 
     assert "memory" in report
     assert "tmpfs" in report
     assert "/tmp" in report
+    assert "staging" in report.splitlines()[0], (
+        "staging and exp run the same manifests on different hardware, so a footprint table "
+        "without an environment invites reading one environment's numbers as the other's"
+    )
+    assert "staging" in storage_per_component([an_inventory()]).axes[0].get_title(loc="left")
 
 
-def test_every_installation_figure_is_written(tmp_path: Path) -> None:
-    written = write_installation_report([an_inventory()], tmp_path)
-
-    assert written
-    for figure in written:
-        assert figure.stat().st_size > 0
-
-
-def test_regenerating_leaves_no_figure_from_the_environment_measured_before(tmp_path: Path) -> None:
+def test_every_figure_is_written_and_none_is_left_from_the_environment_before(tmp_path: Path) -> None:
     stale = tmp_path / "staging-storage-per-component.png"
     stale.write_bytes(b"an older environment")
 
     written = write_installation_report([an_inventory()], tmp_path)
 
+    assert written
+    for figure in written:
+        assert figure.stat().st_size > 0
     assert not stale.exists()
     assert sorted(path.name for path in tmp_path.iterdir()) == sorted(path.name for path in written)
 
@@ -190,26 +196,6 @@ def test_only_the_filesystems_the_installation_lives_on_are_reported() -> None:
         "kubelet mounts a tmpfs per pod and containerd one per sandbox, so reporting every df row "
         "buries the two filesystems the installation actually occupies under dozens of empty ones"
     )
-
-
-def test_a_digest_reference_is_not_counted_as_a_second_repository() -> None:
-    names = [repository.name for repository in repositories_on(an_inventory())]
-
-    assert names == sorted(set(names))
-    assert not any("@sha256" in name for name in names), (
-        "containerd lists a pulled image under both its tag and its digest reference, so counting "
-        "both doubles every repository and doubles the total the store is said to hold"
-    )
-
-
-def test_every_rendering_names_the_environment_the_numbers_came_from() -> None:
-    report = as_markdown([an_inventory()])
-
-    assert "staging" in report.splitlines()[0], (
-        "staging and exp run the same manifests on different hardware, so a footprint table "
-        "without an environment invites reading one environment's numbers as the other's"
-    )
-    assert "staging" in storage_per_component([an_inventory()]).axes[0].get_title(loc="left")
 
 
 def _component_named(inventory, label: str):
