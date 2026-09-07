@@ -6,6 +6,7 @@ on:
     paths:
       - workloads/mgen/image/**
       - workloads/edge-metrics-collector/**
+      - workloads/service-probe/**
       - .github/workflows/build-images.yaml
       - versions.yaml
   workflow_dispatch:
@@ -29,6 +30,8 @@ jobs:
             context: workloads/mgen/image
           - name: edge-metrics-collector
             context: workloads/edge-metrics-collector
+          - name: service-probe
+            context: workloads/service-probe
     steps:
       - uses: actions/checkout@v4
 

@@ -1,5 +1,7 @@
 .PHONY: generate check diagram test lint lint-python lint-shell lint-ansible lint-terraform lint-go fmt manifests openwrt-vm openwrt-router openwrt-publish provision schema ingest
 
+GO_MODULES := workloads/edge-metrics-collector workloads/service-probe
+
 generate:
 	uv run testbed generate
 
@@ -12,7 +14,7 @@ diagram:
 
 test:
 	uv run pytest -q
-	cd workloads/edge-metrics-collector && go test ./...
+	@for module in $(GO_MODULES); do (cd "$$module" && go test ./...) || exit 1; done
 
 lint: lint-python lint-shell lint-ansible lint-terraform lint-go
 
@@ -30,15 +32,17 @@ lint-terraform:
 	terraform fmt -check -recursive infra/terraform
 
 lint-go:
-	cd workloads/edge-metrics-collector && gofmt -l . | tee /dev/stderr | (! read -r)
-	cd workloads/edge-metrics-collector && go vet ./...
 	@command -v golangci-lint > /dev/null || (echo "golangci-lint is missing: brew install golangci-lint" >&2; exit 1)
-	cd workloads/edge-metrics-collector && golangci-lint run ./...
+	@for module in $(GO_MODULES); do \
+		(cd "$$module" && gofmt -l . | tee /dev/stderr | (! read -r)) || exit 1; \
+		(cd "$$module" && go vet ./...) || exit 1; \
+		(cd "$$module" && golangci-lint run ./...) || exit 1; \
+	done
 
 fmt:
 	uv run ruff format .
 	terraform fmt -recursive infra/terraform
-	cd workloads/edge-metrics-collector && gofmt -w .
+	@for module in $(GO_MODULES); do (cd "$$module" && gofmt -w .) || exit 1; done
 
 manifests:
 	@find clusters platform workloads -name kustomization.yaml -not -path '*/base/*' -print0 \

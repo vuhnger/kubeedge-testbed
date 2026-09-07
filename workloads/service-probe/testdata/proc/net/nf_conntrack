@@ -1,0 +1,5 @@
+ipv4     2 tcp      6 431999 ESTABLISHED src=10.0.0.2 dst=10.96.0.5 sport=51000 dport=5003 src=10.244.1.7 dst=10.0.0.2 sport=5003 dport=51000 [ASSURED] mark=0 zone=0 use=2
+ipv4     2 udp      17 29 src=10.0.0.2 dst=10.96.0.4 sport=40000 dport=5001 [UNREPLIED] src=10.96.0.4 dst=10.0.0.2 sport=5001 dport=40000 mark=0 zone=0 use=1
+ipv4     2 tcp      6 120 TIME_WAIT src=10.0.0.2 dst=10.0.0.1 sport=52000 dport=22 src=10.0.0.1 dst=10.0.0.2 sport=22 dport=52000 [ASSURED] mark=0 zone=0 use=1
+ipv4     2 udp      17 30 src=10.0.0.2 dst=10.0.0.1 sport=40001 dport=53 src=10.0.0.1 dst=10.0.0.2 sport=53 dport=40001 mark=0 zone=0 use=1
+ipv4     2 tcp      6 431998 ESTABLISHED src=10.0.0.3 dst=10.96.0.5 sport=51001 dport=5002 src=10.244.1.8 dst=10.0.0.3 sport=5002 dport=51001 [ASSURED] mark=0 zone=0 use=2
