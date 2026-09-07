@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from itertools import pairwise
 
+from testbed.arms import DEFAULT_ARM
+
 from .observations import (
     InterfaceSample,
     PartitionWindow,
@@ -167,6 +169,7 @@ class RunAnalysis:
     memory_breakdowns: tuple[MemoryBreakdown, ...] = ()
     resource_timelines: tuple[ResourceTimeline, ...] = ()
     impairment_spans: tuple[ImpairmentSpan, ...] = ()
+    arm: str = DEFAULT_ARM
 
 
 def analyse(observations: RunObservations) -> RunAnalysis:
@@ -186,6 +189,7 @@ def analyse(observations: RunObservations) -> RunAnalysis:
         run_id=observations.run_id,
         plan=observations.plan,
         environment=observations.environment,
+        arm=observations.arm,
         overall=_delivery_of(observations.sent, delivery_time_of),
         loss_bursts=loss_bursts_in(observations.sent, delivery_time_of),
         delay_variation=delay_variation_of(observations.sent, delivery_time_of),

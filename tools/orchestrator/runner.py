@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
-from .plan import ExperimentPlan, PartitionCycle
-from .ports import ImpairmentDriver, NodeMetricsCollector, Sleeper, TrafficDriver
+from .plan import Cycle, ExperimentPlan, MgenTraffic, NoTraffic, Traffic
+from .ports import Disruptor, NodeMetricsCollector, Sleeper, TrafficDriver
 
 logger = logging.getLogger(__name__)
 
@@ -14,16 +14,21 @@ logger = logging.getLogger(__name__)
 @dataclass(frozen=True)
 class CycleRecord:
     repetition: int
+    kind: str
     target_node: str
     impaired_at: datetime
     recovered_at: datetime
+    recovery_observed: bool
 
 
 @dataclass
 class ExperimentRecord:
     plan_name: str
     environment: str
+    arm: str
+    traffic_kind: str
     started_at: datetime
+    protocol: str | None = None
     finished_at: datetime | None = None
     cycles: list[CycleRecord] = field(default_factory=list)
     collected_logs: list[str] = field(default_factory=list)
@@ -35,6 +40,10 @@ class TrafficNeverArrived(RuntimeError):
 
 
 class SenderStopped(RuntimeError):
+    pass
+
+
+class NoDisruptorForCycleKind(RuntimeError):
     pass
 
 
@@ -58,10 +67,9 @@ class SenderProgress:
 
 @dataclass(frozen=True)
 class MeasuredTestbed:
-    impairment_driver: ImpairmentDriver
+    disruptor_by_cycle_kind: Mapping[str, Disruptor]
     traffic_driver: TrafficDriver
     node_metrics_collector: NodeMetricsCollector
-    data_interface_of: Callable[[str], str]
 
 
 class ExperimentRunner:
@@ -69,21 +77,28 @@ class ExperimentRunner:
     seconds_between_receiver_checks = 3
 
     def __init__(self, testbed: MeasuredTestbed, sleep: Sleeper, now: Callable[[], datetime]) -> None:
-        self._impairment_driver = testbed.impairment_driver
+        self._disruptor_by_cycle_kind = testbed.disruptor_by_cycle_kind
         self._traffic_driver = testbed.traffic_driver
         self._node_metrics_collector = testbed.node_metrics_collector
-        self._data_interface_of = testbed.data_interface_of
         self._sleep = sleep
         self._now = now
 
     def run(self, plan: ExperimentPlan, log_directory: str) -> ExperimentRecord:
+        self._require_a_disruptor_for_every_cycle_kind(plan)
         record = ExperimentRecord(
             plan_name=plan.name,
             environment=plan.environment,
+            arm=plan.arm,
+            traffic_kind=plan.traffic.kind,
+            protocol=_protocol_of(plan.traffic),
             started_at=self._now(),
         )
 
-        self._traffic_driver.start(plan.traffic.script, plan.traffic.duration_seconds)
+        traffic = plan.traffic
+        if not isinstance(traffic, MgenTraffic):
+            raise NotImplementedError(f"the runner cannot drive '{traffic.kind}' traffic yet")
+
+        self._traffic_driver.start(traffic.script, traffic.duration_seconds)
         progress = SenderProgress(packets_sent=self._traffic_driver.packets_sent)
         try:
             self._require_the_traffic_to_reach_the_receiver()
@@ -100,32 +115,38 @@ class ExperimentRunner:
         record.finished_at = self._now()
         return record
 
+    def _require_a_disruptor_for_every_cycle_kind(self, plan: ExperimentPlan) -> None:
+        missing = sorted({cycle.kind for cycle in plan.cycles} - set(self._disruptor_by_cycle_kind))
+        if missing:
+            raise NoDisruptorForCycleKind(
+                f"plan '{plan.name}' has cycles of kind {missing} and this testbed has no disruptor "
+                f"for them; it knows {sorted(self._disruptor_by_cycle_kind)}. Refusing before any "
+                "traffic starts, so no half-run has to be thrown away"
+            )
+
     def _run_cycles(
-        self, cycles: Sequence[PartitionCycle], repetition: int, progress: SenderProgress
+        self, cycles: Sequence[Cycle], repetition: int, progress: SenderProgress
     ) -> list[CycleRecord]:
         completed: list[CycleRecord] = []
         for cycle in cycles:
-            interface = self._data_interface_of(cycle.target_node)
             progress.require_the_sender_to_have_moved_on(
-                f"repetition {repetition} could impair {cycle.target_node}"
+                f"repetition {repetition} could disrupt {cycle.target_node}"
             )
+            disruptor = self._disruptor_by_cycle_kind[cycle.kind]
 
-            logger.info("impairing %s on %s", cycle.target_node, interface)
-            impaired_at = self._now()
-            self._impairment_driver.apply(cycle.target_node, interface, cycle.impairment, cycle.hold_seconds)
-            self._sleep_out_the_rest_of_the_hold(cycle.hold_seconds, impaired_at)
-
-            logger.info("restoring %s on %s", cycle.target_node, interface)
-            self._impairment_driver.clear(cycle.target_node, interface)
-            recovered_at = impaired_at + timedelta(seconds=cycle.hold_seconds)
+            outage = disruptor.disrupt(cycle)
+            self._sleep_until(outage.ended_at)
+            disruptor.restore(cycle.target_node)
             self._sleep(cycle.recover_seconds)
 
             completed.append(
                 CycleRecord(
                     repetition=repetition,
+                    kind=cycle.kind,
                     target_node=cycle.target_node,
-                    impaired_at=impaired_at,
-                    recovered_at=recovered_at,
+                    impaired_at=outage.began_at,
+                    recovered_at=outage.ended_at,
+                    recovery_observed=outage.end_was_observed,
                 )
             )
         return completed
@@ -154,16 +175,22 @@ class ExperimentRunner:
         logger.info("holding the link undisturbed for %ss to measure a baseline", baseline_seconds)
         self._sleep(baseline_seconds)
 
-    def _sleep_out_the_rest_of_the_hold(self, hold_seconds: int, impaired_at: datetime) -> None:
-        spent_confirming = (self._now() - impaired_at).total_seconds()
-        self._sleep(max(0.0, hold_seconds - spent_confirming))
+    def _sleep_until(self, moment: datetime) -> None:
+        remaining = (moment - self._now()).total_seconds()
+        self._sleep(max(0.0, remaining))
 
     def _restore_every_touched_node(self, cycles: Sequence[CycleRecord]) -> None:
-        for node_name in {cycle.target_node for cycle in cycles}:
+        for kind, node_name in {(cycle.kind, cycle.target_node) for cycle in cycles}:
             try:
-                self._impairment_driver.clear(node_name, self._data_interface_of(node_name))
+                self._disruptor_by_cycle_kind[kind].restore(node_name)
             except Exception as error:
-                logger.error("could not restore %s: %s", node_name, error)
+                logger.error("could not restore %s after a %s cycle: %s", node_name, kind, error)
+
+
+def _protocol_of(traffic: Traffic) -> str | None:
+    if isinstance(traffic, NoTraffic):
+        return None
+    return traffic.protocol
 
 
 def utc_now() -> datetime:

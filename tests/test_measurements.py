@@ -144,6 +144,105 @@ def test_a_complete_directory_is_stored(tmp_path: Path) -> None:
     assert any(count == 5 for statement, count in cursor.statements)
 
 
+def test_a_manifest_from_before_arms_existed_is_stored_as_edgemesh(tmp_path: Path) -> None:
+    (tmp_path / "run.json").write_text(
+        json.dumps(
+            {
+                "run_id": "unit",
+                "plan": "unit",
+                "environment": "staging",
+                "started_at": "2026-08-25T06:28:07+00:00",
+                "finished_at": "2026-08-25T06:29:07+00:00",
+                "cycles": [
+                    {
+                        "repetition": 1,
+                        "target_node": "staging-edge-2",
+                        "impaired_at": "2026-08-25T06:28:19+00:00",
+                        "recovered_at": "2026-08-25T06:28:39+00:00",
+                    }
+                ],
+            }
+        )
+    )
+
+    cursor = ParameterRecordingCursor()
+    store_run(cursor, tmp_path)
+
+    run_row = next(row for statement, row in cursor.rows if "INTO experiment_run" in statement)
+    assert run_row[5:] == ("edgemesh", "mgen", None), (
+        "every run before arms existed went through EdgeMesh with MGEN; any other label would "
+        "invent a baseline that was never measured"
+    )
+    window_row = next(row for statement, row in cursor.rows if "INTO run_window" in statement)
+    assert window_row[5:] == ("partition", False)
+
+
+def test_a_manifest_with_an_arm_stores_it(tmp_path: Path) -> None:
+    (tmp_path / "run.json").write_text(
+        json.dumps(
+            {
+                "run_id": "unit",
+                "plan": "unit",
+                "environment": "exp",
+                "arm": "direct",
+                "traffic_kind": "mgen",
+                "protocol": "TCP",
+                "started_at": "2026-08-25T06:28:07+00:00",
+                "finished_at": "2026-08-25T06:29:07+00:00",
+                "cycles": [
+                    {
+                        "repetition": 1,
+                        "kind": "pod-churn",
+                        "target_node": "exp-edge-2",
+                        "impaired_at": "2026-08-25T06:28:19+00:00",
+                        "recovered_at": "2026-08-25T06:28:39+00:00",
+                        "recovery_observed": True,
+                    }
+                ],
+            }
+        )
+    )
+
+    cursor = ParameterRecordingCursor()
+    store_run(cursor, tmp_path)
+
+    run_row = next(row for statement, row in cursor.rows if "INTO experiment_run" in statement)
+    assert run_row[5:] == ("direct", "mgen", "TCP")
+    window_row = next(row for statement, row in cursor.rows if "INTO run_window" in statement)
+    assert window_row[5:] == ("pod-churn", True)
+
+
+def test_a_spool_file_of_unknown_kind_is_refused_rather_than_skipped(tmp_path: Path) -> None:
+    (tmp_path / "run.json").write_text(
+        json.dumps(
+            {
+                "run_id": "unit",
+                "plan": "unit",
+                "environment": "staging",
+                "started_at": "2026-08-25T06:28:07+00:00",
+                "finished_at": "2026-08-25T06:29:07+00:00",
+                "cycles": [],
+            }
+        )
+    )
+    (tmp_path / "staging-edge-1.mystery.ndjson").write_text("{}\n")
+
+    with pytest.raises(StoreError, match="role 'mystery', which no reader knows"):
+        store_run(RecordingCursor(), tmp_path)
+
+
+class ParameterRecordingCursor:
+    def __init__(self) -> None:
+        self.rows: list[tuple[str, tuple]] = []
+
+    def execute(self, statement, parameters=()):
+        self.rows.append((statement, tuple(parameters)))
+
+    def executemany(self, statement, parameters):
+        for row in parameters:
+            self.rows.append((statement, tuple(row)))
+
+
 def test_a_small_backwards_clock_step_is_not_mistaken_for_midnight(tmp_path: Path) -> None:
     log = tmp_path / "staging-edge-1.sender.log"
     log.write_text(

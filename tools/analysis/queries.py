@@ -25,7 +25,7 @@ class UnknownRun(LookupError):
 
 
 RUN = """
-SELECT plan, environment, started_at
+SELECT plan, environment, started_at, arm
 FROM experiment_run
 WHERE run_id = %s
 """
@@ -45,7 +45,7 @@ ORDER BY occurred_at
 """
 
 WINDOWS = """
-SELECT repetition, target_node, impaired_at, recovered_at
+SELECT repetition, target_node, impaired_at, recovered_at, kind, recovery_observed
 FROM run_window
 WHERE run_id = %s
 ORDER BY impaired_at
@@ -83,7 +83,7 @@ def read_run(cursor: Cursor, run_id: str) -> RunObservations:
     described = cursor.fetchall()
     if not described:
         raise UnknownRun(run_id)
-    plan, environment, started_at = described[0]
+    plan, environment, started_at, arm = described[0]
 
     cursor.execute(SENT, (run_id,))
     sent = tuple(
@@ -104,8 +104,17 @@ def read_run(cursor: Cursor, run_id: str) -> RunObservations:
             target_node=target_node,
             impaired_at=impaired_at,
             recovered_at=recovered_at,
+            kind=kind,
+            recovery_observed=recovery_observed,
         )
-        for repetition, target_node, impaired_at, recovered_at in cursor.fetchall()
+        for (
+            repetition,
+            target_node,
+            impaired_at,
+            recovered_at,
+            kind,
+            recovery_observed,
+        ) in cursor.fetchall()
     )
 
     cursor.execute(RESOURCES, (run_id,))
@@ -182,4 +191,5 @@ def read_run(cursor: Cursor, run_id: str) -> RunObservations:
         resources=resources,
         interfaces=interfaces,
         processes=processes,
+        arm=arm,
     )
