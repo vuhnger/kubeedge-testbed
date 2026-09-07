@@ -1,13 +1,18 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import yaml
 
+from .disruptions import NetemDisruptor
 from .drivers import RemoteShell, SpooledMgenDriver, SpooledNodeMetricsCollector, SshNetemDriver
+from .plan import PartitionCycle
+from .ports import Disruptor
 
 CLOUD_ROLE = "cloud"
 EDGE_ROLE = "edge"
@@ -57,6 +62,15 @@ class Environment:
 
     def netem_driver(self) -> SshNetemDriver:
         return SshNetemDriver(shell=self.remote_shell())
+
+    def disruptors(self, now: Callable[[], datetime]) -> dict[str, Disruptor]:
+        return {
+            PartitionCycle.kind: NetemDisruptor(
+                netem=self.netem_driver(),
+                data_interface_of=self.data_interface_of,
+                now=now,
+            ),
+        }
 
     def traffic_driver(self, run_id: str) -> SpooledMgenDriver:
         return SpooledMgenDriver(

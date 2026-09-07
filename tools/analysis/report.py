@@ -23,7 +23,7 @@ from .statistics import SMALLEST_SAMPLE_WORTH_SUMMARISING, Distribution
 def as_markdown(analysis: RunAnalysis) -> str:
     sections = [
         f"# {analysis.run_id}",
-        f"Plan `{analysis.plan}` on `{analysis.environment}`.",
+        f"Plan `{analysis.plan}` on `{analysis.environment}`, arm `{analysis.arm}`.",
         _delivery_section(analysis),
         _outage_section(analysis),
         _delay_section(analysis),

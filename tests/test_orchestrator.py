@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 import yaml
 from orchestrator import ExperimentRunner, PlanError, load_plan
+from orchestrator.disruptions import NetemDisruptor
 from orchestrator.drivers import RemoteShell
 from orchestrator.plan import Impairment
 from orchestrator.runner import MeasuredTestbed
@@ -120,12 +121,100 @@ def build_runner(
     node_metrics_collector=None,
 ) -> ExperimentRunner:
     testbed = MeasuredTestbed(
-        impairment_driver=impairment_driver,
+        disruptor_by_cycle_kind={
+            "partition": NetemDisruptor(
+                netem=impairment_driver,
+                data_interface_of=lambda node_name: "eth0",
+                now=clock,
+            )
+        },
         traffic_driver=traffic_driver,
         node_metrics_collector=node_metrics_collector or RecordingNodeMetricsCollector(),
-        data_interface_of=lambda node_name: "eth0",
     )
     return ExperimentRunner(testbed, sleep=clock.advance, now=clock)
+
+
+def test_the_runner_asks_the_disruptor_for_the_cycle_kind(tmp_path: Path) -> None:
+    from orchestrator.ports import Outage
+
+    class RecordingDisruptor:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, str]] = []
+
+        def disrupt(self, cycle) -> Outage:
+            self.calls.append(("disrupt", cycle.target_node))
+            return Outage(began_at=clock(), ended_at=clock() + timedelta(seconds=7), end_was_observed=True)
+
+        def restore(self, target_node: str) -> None:
+            self.calls.append(("restore", target_node))
+
+    clock = FrozenClock()
+    churn = RecordingDisruptor()
+    partition = RecordingDisruptor()
+    testbed = MeasuredTestbed(
+        disruptor_by_cycle_kind={"partition": partition, "pod-churn": churn},
+        traffic_driver=RecordingTrafficDriver(),
+        node_metrics_collector=RecordingNodeMetricsCollector(),
+    )
+    churn_cycle = {
+        "kind": "pod-churn",
+        "target_node": "staging-edge-2",
+        "recover_seconds": 5,
+        "ready_timeout_seconds": 30,
+    }
+    plan = load_plan(write_plan(tmp_path, {**MINIMAL_PLAN, "repetitions": 1, "cycles": [churn_cycle]}))
+
+    record = ExperimentRunner(testbed, sleep=clock.advance, now=clock).run(plan, str(tmp_path / "logs"))
+
+    assert churn.calls == [
+        ("disrupt", "staging-edge-2"),
+        ("restore", "staging-edge-2"),
+        ("restore", "staging-edge-2"),
+    ]
+    assert partition.calls == [], (
+        "a churn cycle handed to the netem disruptor would cut a link nobody planned to cut"
+    )
+    assert record.cycles[0].kind == "pod-churn"
+    assert record.cycles[0].recovery_observed is True
+    assert (record.cycles[0].recovered_at - record.cycles[0].impaired_at).total_seconds() == 7, (
+        "an observed recovery must be stamped when the disruptor saw it, not at a planned hold"
+    )
+
+
+def test_a_cycle_kind_without_a_disruptor_is_refused_before_traffic_starts(tmp_path: Path) -> None:
+    from orchestrator.runner import NoDisruptorForCycleKind
+
+    traffic_driver = RecordingTrafficDriver()
+    churn_cycle = {
+        "kind": "pod-churn",
+        "target_node": "staging-edge-2",
+        "recover_seconds": 5,
+        "ready_timeout_seconds": 30,
+    }
+    plan = load_plan(write_plan(tmp_path, {**MINIMAL_PLAN, "cycles": [churn_cycle]}))
+
+    with pytest.raises(NoDisruptorForCycleKind, match="pod-churn"):
+        build_runner(RecordingImpairmentDriver(), traffic_driver, FrozenClock()).run(plan, str(tmp_path))
+
+    assert traffic_driver.calls == [], (
+        "starting traffic before finding out the cycle cannot run leaves a half-run to throw away"
+    )
+
+
+def test_a_scheduled_recovery_is_recorded_as_not_observed(tmp_path: Path) -> None:
+    plan = load_plan(write_plan(tmp_path, MINIMAL_PLAN))
+    record = build_runner(RecordingImpairmentDriver(), RecordingTrafficDriver(), FrozenClock()).run(
+        plan, str(tmp_path / "logs")
+    )
+
+    assert all(cycle.kind == "partition" for cycle in record.cycles)
+    assert not any(cycle.recovery_observed for cycle in record.cycles), (
+        "netem restores itself on the node at a planned deadline; calling that observed would "
+        "lend the recovery timestamp a precision nobody measured"
+    )
+    assert record.arm == "edgemesh"
+    assert record.traffic_kind == "mgen"
+    assert record.protocol == "UDP"
 
 
 @pytest.mark.parametrize("path", EXPERIMENT_FILES, ids=lambda path: path.stem)
