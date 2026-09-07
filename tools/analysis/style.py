@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import textwrap
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -138,6 +138,13 @@ def blank_axes(width_inches: float = FIGURE_WIDTH_INCHES, height_inches: float =
 class BarGroup:
     label: str
     values: Sequence[float]
+
+
+def rows_by_largest_value(labelled_values: Iterable[tuple[str, float]]) -> list[str]:
+    largest: dict[str, float] = {}
+    for label, value in labelled_values:
+        largest[label] = max(largest.get(label, 0.0), value)
+    return sorted(largest, key=lambda label: largest[label], reverse=True)
 
 
 def series_colour(position: int) -> str:

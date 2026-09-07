@@ -57,18 +57,6 @@ class DelayVariation:
 
 
 @dataclass(frozen=True)
-class QuietSpan:
-    opens_at: datetime | None
-    closes_at: datetime | None
-
-    def starts_after(self, moment: datetime) -> bool:
-        return self.opens_at is None or moment > self.opens_at
-
-    def ends_before(self, moment: datetime) -> bool:
-        return self.closes_at is None or moment < self.closes_at
-
-
-@dataclass(frozen=True)
 class WindowOutcome:
     repetition: int
     target_node: str
@@ -112,7 +100,6 @@ class ProcessCost:
     process: str
     process_count: int
     memory_bytes: Distribution | None
-    metric: str
 
 
 @dataclass(frozen=True)
@@ -180,7 +167,7 @@ def analyse(observations: RunObservations) -> RunAnalysis:
     windows = tuple(
         _outcome_for_window(
             window,
-            _quiet_span_around(ordered_windows, position),
+            *_quiet_span_around(ordered_windows, position),
             observations.sent,
             delivery_time_of,
         )
@@ -241,7 +228,6 @@ def _process_costs_in(samples: Sequence[ProcessSample]) -> list[ProcessCost]:
             process=process,
             process_count=max(sample.process_count for sample in seen),
             memory_bytes=describe([float(sample.memory_bytes) for sample in seen]),
-            metric=_metric_of(seen),
         )
         for process, seen in _grouped_by_process(samples)
     ]
@@ -278,41 +264,42 @@ def resource_timelines_in(
         timelines.append(
             ResourceTimeline(
                 node=node,
-                cpu_busy_fraction=_cpu_series(ordered, started_at),
+                cpu_busy_fraction=_series_from(_cpu_intervals(ordered), started_at),
                 memory_used_bytes=Series(
                     seconds=tuple(_seconds_since(sample.observed_at, started_at) for sample in ordered),
                     values=tuple(
                         float(sample.memory_total_bytes - sample.memory_available_bytes) for sample in ordered
                     ),
                 ),
-                storage_used_bytes=_storage_series(ordered, started_at),
+                storage_used_bytes=_series_from(_storage_points(ordered), started_at),
             )
         )
     return timelines
 
 
-def _cpu_series(ordered: Sequence[ResourceSample], started_at: datetime) -> Series:
-    seconds: list[float] = []
-    fractions: list[float] = []
+def _series_from(points: Sequence[tuple[datetime, float]], started_at: datetime) -> Series:
+    return Series(
+        seconds=tuple(_seconds_since(observed_at, started_at) for observed_at, _ in points),
+        values=tuple(value for _, value in points),
+    )
+
+
+def _cpu_intervals(ordered: Sequence[ResourceSample]) -> list[tuple[datetime, float]]:
+    intervals: list[tuple[datetime, float]] = []
     for earlier, later in pairwise(ordered):
         total = later.cpu_total_jiffies - earlier.cpu_total_jiffies
         busy = later.cpu_busy_jiffies - earlier.cpu_busy_jiffies
         if total > 0 and busy >= 0:
-            seconds.append(_seconds_since(later.observed_at, started_at))
-            fractions.append(busy / total)
-    return Series(seconds=tuple(seconds), values=tuple(fractions))
+            intervals.append((later.observed_at, busy / total))
+    return intervals
 
 
-def _storage_series(ordered: Sequence[ResourceSample], started_at: datetime) -> Series:
-    measured = [
-        sample
+def _storage_points(ordered: Sequence[ResourceSample]) -> list[tuple[datetime, float]]:
+    return [
+        (sample.observed_at, float(sample.storage_total_bytes - sample.storage_free_bytes))
         for sample in ordered
         if sample.storage_total_bytes is not None and sample.storage_free_bytes is not None
     ]
-    return Series(
-        seconds=tuple(_seconds_since(sample.observed_at, started_at) for sample in measured),
-        values=tuple(float(sample.storage_total_bytes - sample.storage_free_bytes) for sample in measured),
-    )
 
 
 def _impairment_spans_in(windows: Sequence[PartitionWindow], started_at: datetime) -> list[ImpairmentSpan]:
@@ -345,29 +332,33 @@ def _delivery_of(sent: Sequence[SentPacket], delivery_time_of: dict[PacketKey, d
     return Delivery(sent=len(sent), delivered=delivered)
 
 
-def _quiet_span_around(windows: Sequence[PartitionWindow], position: int) -> QuietSpan:
-    return QuietSpan(
-        opens_at=windows[position - 1].recovered_at if position > 0 else None,
-        closes_at=windows[position + 1].impaired_at if position + 1 < len(windows) else None,
+def _quiet_span_around(
+    windows: Sequence[PartitionWindow], position: int
+) -> tuple[datetime | None, datetime | None]:
+    return (
+        windows[position - 1].recovered_at if position > 0 else None,
+        windows[position + 1].impaired_at if position + 1 < len(windows) else None,
     )
 
 
 def _outcome_for_window(
     window: PartitionWindow,
-    quiet: QuietSpan,
+    quiet_opens_at: datetime | None,
+    quiet_closes_at: datetime | None,
     sent: Sequence[SentPacket],
     delivery_time_of: dict[PacketKey, datetime],
 ) -> WindowOutcome:
     before = [
         packet
         for packet in sent
-        if quiet.starts_after(packet.sent_at) and packet.sent_at < window.impaired_at
+        if packet.sent_at < window.impaired_at and (quiet_opens_at is None or packet.sent_at > quiet_opens_at)
     ]
     during = [packet for packet in sent if window.impaired_at <= packet.sent_at <= window.recovered_at]
     after = [
         packet
         for packet in sent
-        if packet.sent_at > window.recovered_at and quiet.ends_before(packet.sent_at)
+        if packet.sent_at > window.recovered_at
+        and (quiet_closes_at is None or packet.sent_at < quiet_closes_at)
     ]
 
     return WindowOutcome(
@@ -388,8 +379,8 @@ def _observed_outage_seconds(
     after: Sequence[SentPacket],
     delivery_time_of: dict[PacketKey, datetime],
 ) -> float | None:
-    last_before = _last_delivered(before, delivery_time_of)
-    first_after = _first_delivered(after, delivery_time_of)
+    last_before = _delivered_packet_picked_by(max, before, delivery_time_of)
+    first_after = _delivered_packet_picked_by(min, after, delivery_time_of)
     if last_before is None or first_after is None:
         return None
     return (first_after.sent_at - last_before.sent_at).total_seconds()
@@ -400,28 +391,21 @@ def _recovery_seconds(
     after: Sequence[SentPacket],
     delivery_time_of: dict[PacketKey, datetime],
 ) -> float | None:
-    first_after = _first_delivered(after, delivery_time_of)
+    first_after = _delivered_packet_picked_by(min, after, delivery_time_of)
     if first_after is None:
         return None
     return (first_after.sent_at - window.recovered_at).total_seconds()
 
 
-def _first_delivered(
-    packets: Sequence[SentPacket], delivery_time_of: dict[PacketKey, datetime]
+def _delivered_packet_picked_by(
+    pick: Callable[..., SentPacket],
+    packets: Sequence[SentPacket],
+    delivery_time_of: dict[PacketKey, datetime],
 ) -> SentPacket | None:
     delivered = [packet for packet in packets if packet.key in delivery_time_of]
     if not delivered:
         return None
-    return min(delivered, key=lambda packet: packet.sent_at)
-
-
-def _last_delivered(
-    packets: Sequence[SentPacket], delivery_time_of: dict[PacketKey, datetime]
-) -> SentPacket | None:
-    delivered = [packet for packet in packets if packet.key in delivery_time_of]
-    if not delivered:
-        return None
-    return max(delivered, key=lambda packet: packet.sent_at)
+    return pick(delivered, key=lambda packet: packet.sent_at)
 
 
 def _delivered_per_second(
@@ -507,12 +491,12 @@ def node_costs_in(resources: Sequence[ResourceSample]) -> list[NodeCost]:
             NodeCost(
                 node=node,
                 intervals=max(0, len(ordered) - 1),
-                cpu_busy_fraction=describe(_cpu_busy_fractions(ordered)),
+                cpu_busy_fraction=describe([fraction for _, fraction in _cpu_intervals(ordered)]),
                 memory_used_bytes=describe(
                     [float(sample.memory_total_bytes - sample.memory_available_bytes) for sample in ordered]
                 ),
                 memory_total_bytes=max((sample.memory_total_bytes for sample in ordered), default=None),
-                storage_used_bytes=describe(_storage_used_in(ordered)),
+                storage_used_bytes=describe([used for _, used in _storage_points(ordered)]),
                 storage_total_bytes=max(
                     (sample.storage_total_bytes for sample in ordered if sample.storage_total_bytes),
                     default=None,
@@ -520,24 +504,6 @@ def node_costs_in(resources: Sequence[ResourceSample]) -> list[NodeCost]:
             )
         )
     return costs
-
-
-def _storage_used_in(ordered: Sequence[ResourceSample]) -> list[float]:
-    return [
-        float(sample.storage_total_bytes - sample.storage_free_bytes)
-        for sample in ordered
-        if sample.storage_total_bytes is not None and sample.storage_free_bytes is not None
-    ]
-
-
-def _cpu_busy_fractions(ordered: Sequence[ResourceSample]) -> list[float]:
-    fractions: list[float] = []
-    for earlier, later in pairwise(ordered):
-        total = later.cpu_total_jiffies - earlier.cpu_total_jiffies
-        busy = later.cpu_busy_jiffies - earlier.cpu_busy_jiffies
-        if total > 0 and busy >= 0:
-            fractions.append(busy / total)
-    return fractions
 
 
 def interface_costs_in(samples: Sequence[InterfaceSample]) -> list[InterfaceCost]:

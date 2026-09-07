@@ -88,11 +88,8 @@ def _delivery_section(analysis: RunAnalysis) -> str:
 def _delivery_row(scope: str, delivery: Delivery) -> str:
     ratio = delivery.delivery_ratio
     shown = UNDEFINED if ratio is None else f"{ratio:.4f}"
-    return f"| {scope} | {delivery.sent} | {_delivered_or_none(delivery)} | {delivery.lost} | {shown} |"
-
-
-def _delivered_or_none(delivery: Delivery) -> str:
-    return UNDEFINED if delivery.sent == 0 else str(delivery.delivered)
+    delivered = UNDEFINED if delivery.sent == 0 else str(delivery.delivered)
+    return f"| {scope} | {delivery.sent} | {delivered} | {delivery.lost} | {shown} |"
 
 
 def _outage_section(analysis: RunAnalysis) -> str:
@@ -172,19 +169,11 @@ def _cost_section(analysis: RunAnalysis) -> str:
         rows += [
             f"### {cost.node}",
             f"Intervals: {cost.intervals}.",
-            _cpu_line(cost),
-            _memory_line(cost),
+            _distribution_line("CPU busy fraction", cost.cpu_busy_fraction),
+            _distribution_line("Memory used in bytes", cost.memory_used_bytes),
             _storage_line(cost),
         ]
     return "\n".join(rows)
-
-
-def _cpu_line(cost: NodeCost) -> str:
-    return _distribution_line("CPU busy fraction", cost.cpu_busy_fraction)
-
-
-def _memory_line(cost: NodeCost) -> str:
-    return _distribution_line("Memory used in bytes", cost.memory_used_bytes)
 
 
 def _storage_line(cost: NodeCost) -> str:

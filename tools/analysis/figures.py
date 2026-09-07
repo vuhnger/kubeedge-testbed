@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -18,7 +18,6 @@ from .metrics import (
     WindowOutcome,
 )
 from .report import as_markdown
-from .statistics import Distribution
 from .style import (
     MUTED,
     PARTITION,
@@ -29,6 +28,7 @@ from .style import (
     blank_axes,
     caption,
     grouped_bars,
+    rows_by_largest_value,
     save,
     series_colour,
 )
@@ -46,6 +46,8 @@ BAR_WIDTH = 0.42
 BAR_MARGIN = 0.6
 WHISKER_OFFSET_FROM_THE_BAR = 0.24
 NOT_ATTRIBUTED_TO_A_PROGRAM = "kernel, cache and tmpfs"
+FILESYSTEM_TOTAL_CLAUSE = " The filesystem is {mebibytes:.0f} MiB in total."
+MEMORY_INSTALLED_CLAUSE = " Each node has {mebibytes:.0f} MiB installed."
 
 
 @dataclass(frozen=True)
@@ -141,13 +143,10 @@ def write_figures(analysis: RunAnalysis, destination_directory: Path) -> list[Pa
             )
         )
 
-    written.append(_write_readme(analysis, destination_directory / "README.md"))
+    readme = destination_directory / "README.md"
+    readme.write_text(as_markdown(analysis))
+    written.append(readme)
     return written
-
-
-def _write_readme(analysis: RunAnalysis, destination: Path) -> Path:
-    destination.write_text(as_markdown(analysis))
-    return destination
 
 
 def delivery_timeline(window: WindowOutcome):
@@ -266,7 +265,7 @@ def memory_over_time(analysis: RunAnalysis):
             caption=(
                 "Total minus available from each node's own /proc/meminfo, one point per "
                 "collector sample. The axis is zoomed to the observed range, so a flat line here "
-                f"is a few MiB of drift, not a few hundred.{_installed_memory_clause(analysis)}"
+                f"is a few MiB of drift, not a few hundred.{_installed_memory_clause(analysis.node_costs)}"
             ),
         ),
     )
@@ -301,7 +300,7 @@ def _resource_over_time(analysis: RunAnalysis, view: ResourceView):
 
 
 def memory_per_program(breakdowns: Sequence[MemoryBreakdown]):
-    rows = _rows_across(breakdowns)
+    rows = rows_by_largest_value(_labelled_median_bytes_across(breakdowns))
     figure, axes = blank_axes(height_inches=1.6 + 0.34 * len(rows) * len(breakdowns))
     groups = [
         BarGroup(label=breakdown.node, values=[_mebibytes_for(breakdown, row) for row in rows])
@@ -315,16 +314,11 @@ def memory_per_program(breakdowns: Sequence[MemoryBreakdown]):
     return figure
 
 
-def _rows_across(breakdowns: Sequence[MemoryBreakdown]) -> list[str]:
-    largest: dict[str, float] = {}
+def _labelled_median_bytes_across(breakdowns: Sequence[MemoryBreakdown]) -> Iterator[tuple[str, float]]:
     for breakdown in breakdowns:
         for process in breakdown.processes:
-            median = median_of(process.memory_bytes) or 0.0
-            largest[process.process] = max(largest.get(process.process, 0.0), median)
-        largest[NOT_ATTRIBUTED_TO_A_PROGRAM] = max(
-            largest.get(NOT_ATTRIBUTED_TO_A_PROGRAM, 0.0), breakdown.unattributed_bytes or 0.0
-        )
-    return sorted(largest, key=lambda process: largest[process], reverse=True)
+            yield process.process, median_of(process.memory_bytes) or 0.0
+        yield NOT_ATTRIBUTED_TO_A_PROGRAM, breakdown.unattributed_bytes or 0.0
 
 
 def _mebibytes_for(breakdown: MemoryBreakdown, row: str) -> float:
@@ -365,25 +359,26 @@ def storage_over_time(analysis: RunAnalysis):
                 "statfs on the filesystem holding the metrics spool, which on these nodes is the "
                 "same overlay that carries the container images, the edgecore metaManager database "
                 f"and the EdgeMesh state. {WHAT_THE_STORAGE_NUMBER_MEANS}"
-                f"{_installed_storage_clause(analysis)}"
+                f"{_installed_storage_clause(analysis.node_costs)}"
             ),
             starts_at_zero=False,
         ),
     )
 
 
-def _installed_storage_clause(analysis: RunAnalysis) -> str:
-    totals = {cost.storage_total_bytes for cost in analysis.node_costs if cost.storage_total_bytes}
-    if not totals:
-        return ""
-    return f" The filesystem is {max(totals) / BYTES_IN_A_MEBIBYTE:.0f} MiB in total."
+def _installed_storage_clause(costs: Sequence[NodeCost]) -> str:
+    return _largest_total_clause([cost.storage_total_bytes for cost in costs], FILESYSTEM_TOTAL_CLAUSE)
 
 
-def _installed_memory_clause(analysis: RunAnalysis) -> str:
-    totals = {cost.memory_total_bytes for cost in analysis.node_costs if cost.memory_total_bytes}
-    if not totals:
+def _installed_memory_clause(costs: Sequence[NodeCost]) -> str:
+    return _largest_total_clause([cost.memory_total_bytes for cost in costs], MEMORY_INSTALLED_CLAUSE)
+
+
+def _largest_total_clause(totals: Sequence[int | None], template: str) -> str:
+    measured = [total for total in totals if total]
+    if not measured:
         return ""
-    return f" Each node has {max(totals) / BYTES_IN_A_MEBIBYTE:.0f} MiB installed."
+    return template.format(mebibytes=max(measured) / BYTES_IN_A_MEBIBYTE)
 
 
 def _plot_series(axes, series: Series, scale: float, colour: str) -> None:
@@ -412,7 +407,10 @@ def cpu_per_node(costs: Sequence[NodeCost]):
     figure, axes = blank_axes()
     labels = [cost.node for cost in costs]
     medians = [_scaled(median_of(cost.cpu_busy_fraction), 100) for cost in costs]
-    peaks = [_scaled(_ninety_fifth_of(cost.cpu_busy_fraction), 100) for cost in costs]
+    peaks = [
+        None if cost.cpu_busy_fraction is None else cost.cpu_busy_fraction.ninety_fifth_percentile * 100
+        for cost in costs
+    ]
 
     _labelled_bars(axes, labels, medians, [PRIMARY] * len(labels), PER_CENT.rounded_to(2))
     whiskered = [
@@ -469,18 +467,18 @@ def memory_per_node(costs: Sequence[NodeCost]):
 
 
 def _memory_caption(costs: Sequence[NodeCost]) -> str:
-    totals = {cost.memory_total_bytes for cost in costs if cost.memory_total_bytes}
-    installed = f" Each node has {max(totals) / BYTES_IN_A_MEBIBYTE:.0f} MiB installed." if totals else ""
     return (
         "Total minus available from the node's own /proc/meminfo, so it counts everything the "
-        f"node is running, not one process.{installed}"
+        f"node is running, not one process.{_installed_memory_clause(costs)}"
     )
 
 
 def traffic_per_interface(costs: Sequence[InterfaceCost]):
     carrying = [cost for cost in costs if _carried_anything(cost)]
     figure, axes = blank_axes()
-    labels = [f"{_short(cost.node)}\n{cost.interface}" for cost in carrying]
+    labels = [
+        f"{cost.node.removeprefix('staging-').removeprefix('exp-')}\n{cost.interface}" for cost in carrying
+    ]
     sent = [median_of(cost.sent_bytes_per_second) for cost in carrying]
     received = [median_of(cost.received_bytes_per_second) for cost in carrying]
 
@@ -588,13 +586,5 @@ def _legend(
         entry.set_color(MUTED)
 
 
-def _ninety_fifth_of(distribution: Distribution | None) -> float | None:
-    return None if distribution is None else distribution.ninety_fifth_percentile
-
-
 def _scaled(value: float | None, factor: float) -> float | None:
     return None if value is None else value * factor
-
-
-def _short(node: str) -> str:
-    return node.removeprefix("staging-").removeprefix("exp-")
