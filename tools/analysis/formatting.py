@@ -24,8 +24,12 @@ def mebibytes(value: float | None) -> str:
     return UNDEFINED if value is None else f"{value / BYTES_IN_A_MEBIBYTE:.0f}"
 
 
-def median_of(distribution: Distribution | None) -> str:
-    return UNDEFINED if distribution is None else f"{distribution.median:.6g}"
+def median_of(distribution: Distribution | None) -> float | None:
+    return None if distribution is None else distribution.median
+
+
+def number(value: float | None) -> str:
+    return UNDEFINED if value is None else f"{value:.6g}"
 
 
 def distribution_summary(distribution: Distribution | None) -> str:

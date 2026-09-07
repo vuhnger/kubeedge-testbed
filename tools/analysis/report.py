@@ -6,6 +6,7 @@ from .formatting import (
     distribution_summary,
     mebibytes,
     median_of,
+    number,
     seconds,
 )
 from .metrics import (
@@ -25,6 +26,7 @@ def as_markdown(analysis: RunAnalysis) -> str:
         f"# {analysis.run_id}",
         f"Plan `{analysis.plan}` on `{analysis.environment}`, arm `{analysis.arm}`, "
         f"traffic `{analysis.protocol or 'none'}`.",
+        _what_was_measured(analysis),
         _delivery_section(analysis),
         _outage_section(analysis),
         _delay_section(analysis),
@@ -35,6 +37,30 @@ def as_markdown(analysis: RunAnalysis) -> str:
         _caveats(),
     ]
     return "\n\n".join(section for section in sections if section) + "\n"
+
+
+def _what_was_measured(analysis: RunAnalysis) -> str:
+    nodes = sorted({window.target_node for window in analysis.windows})
+    impaired = f", all of them on {', '.join(nodes)}" if nodes else ""
+    return "\n".join(
+        [
+            "## What was measured",
+            "",
+            "A UDP flow runs from a pod on one edge node to a pod on another, addressed through a "
+            "ClusterIP service. Edge nodes in KubeEdge have no kube-proxy, so that service name only "
+            "resolves and only reaches the other pod because the EdgeMesh agent proxies it. The flow "
+            "is therefore a direct test of whether service-level connectivity survives losing the "
+            "link, and every number here is about that one flow.",
+            "",
+            "The link is cut by replacing the root qdisc on the node's data interface with `netem "
+            "loss 100%`, which drops everything in both directions. The node itself owns the deadline "
+            "and restores the qdisc when it expires, because the orchestrator cannot reach a node it "
+            "has just partitioned.",
+            "",
+            f"Packets sent: {analysis.overall.sent}. Delivered: {analysis.overall.delivered}. "
+            f"Impairments: {len(analysis.windows)}{impaired}.",
+        ]
+    )
 
 
 def _delivery_section(analysis: RunAnalysis) -> str:
@@ -200,15 +226,10 @@ def _memory_breakdown_rows(breakdown: MemoryBreakdown) -> list[str]:
         "| --- | ---: | ---: |",
     ]
     rows += [
-        f"| {process.process} | {process.process_count} | "
-        f"{mebibytes(_median_of_distribution(process.memory_bytes))} |"
+        f"| {process.process} | {process.process_count} | {mebibytes(median_of(process.memory_bytes))} |"
         for process in breakdown.processes
     ]
     return rows
-
-
-def _median_of_distribution(distribution: Distribution | None) -> float | None:
-    return None if distribution is None else distribution.median
 
 
 def _control_traffic_section(analysis: RunAnalysis) -> str:
@@ -241,7 +262,8 @@ def _control_traffic_section(analysis: RunAnalysis) -> str:
 def _interface_row(cost: InterfaceCost) -> str:
     return (
         f"| {cost.node} | {cost.interface} | {cost.intervals} | "
-        f"{median_of(cost.sent_bytes_per_second)} | {median_of(cost.received_bytes_per_second)} | "
+        f"{number(median_of(cost.sent_bytes_per_second))} | "
+        f"{number(median_of(cost.received_bytes_per_second))} | "
         f"{cost.dropped_packets} |"
     )
 
