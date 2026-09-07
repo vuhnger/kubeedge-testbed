@@ -101,7 +101,7 @@ def render_traffic_network_patch(topology: Topology) -> str:
         {"op": "add", "path": "/spec/template/spec/hostNetwork", "value": True},
         {"op": "add", "path": "/spec/template/spec/dnsPolicy", "value": "Default"},
     ]
-    return GENERATED_MARKER.format(source=topology.source_path) + _to_yaml(operations)
+    return _generated_yaml(topology, operations)
 
 
 def render_edgemesh_values(topology: Topology) -> str:
