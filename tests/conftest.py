@@ -9,6 +9,7 @@ import yaml
 from analysis import ResourceSample, RunObservations
 from orchestrator import drivers
 from orchestrator.drivers import RemoteShell
+from orchestrator.wiring import Environment
 
 MINIMAL_PLAN = {
     "name": "unit",
@@ -58,6 +59,20 @@ def a_remote_shell(*node_names: str, jump_host: str | None = None) -> RemoteShel
             node_name: f"10.0.0.{host_number}" for host_number, node_name in enumerate(node_names, start=2)
         },
         jump_host=jump_host,
+    )
+
+
+def an_environment(**overrides) -> Environment:
+    return Environment(
+        **{
+            "name": "unit",
+            "ssh_user_by_node": {"unit-cloud-1": "debian"},
+            "address_by_node": {"unit-cloud-1": "10.0.0.1"},
+            "data_interface_by_node": {},
+            "node_by_traffic_role": {},
+            "cloud_node": "unit-cloud-1",
+            **overrides,
+        }
     )
 
 

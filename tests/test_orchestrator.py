@@ -2,22 +2,39 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import NamedTuple
 
 import pytest
 import yaml
 from conftest import (
     MINIMAL_PLAN,
     FrozenClock,
+    RemoteCommandAnswer,
     a_netem_driver,
     a_remote_shell,
     a_spooled_mgen_driver,
+    an_environment,
     write_plan,
 )
-from orchestrator import ExperimentRunner, MgenTraffic, load_plan
-from orchestrator.cluster import ClusterState
-from orchestrator.disruptions import NetemDisruptor
-from orchestrator.plan import Impairment
-from orchestrator.runner import MeasuredTestbed
+from orchestrator import ExperimentRunner, MgenTraffic, drivers, load_plan
+from orchestrator.cluster import ArmMismatch, ClusterState
+from orchestrator.disruptions import NetemDisruptor, Outage
+from orchestrator.plan import Impairment, ProbeTraffic
+from orchestrator.runner import (
+    MeasuredTestbed,
+    NoDisruptorForCycleKind,
+    SenderStopped,
+    TrafficNeverArrived,
+)
+from orchestrator.wiring import WiringError, load_environment
+
+CHURN_CYCLE = {
+    "kind": "pod-churn",
+    "target_node": "staging-edge-2",
+    "recover_seconds": 5,
+    "ready_timeout_seconds": 30,
+}
+FULL_PARTITION = Impairment(delay_ms=0, jitter_ms=0, loss_percent=100.0)
 
 
 class RecordingImpairmentDriver:
@@ -110,8 +127,6 @@ def build_runner(
 
 
 def test_the_arm_is_checked_before_any_traffic_is_started(tmp_path: Path) -> None:
-    from orchestrator.cluster import ArmMismatch
-
     traffic_driver = RecordingTrafficDriver()
     plan = load_plan(write_plan(tmp_path, {**MINIMAL_PLAN, "arm": "direct"}))
 
@@ -187,8 +202,6 @@ def test_an_idle_run_starts_no_traffic_and_still_collects_cost(tmp_path: Path) -
 
 
 def test_the_runner_asks_the_disruptor_for_the_cycle_kind(tmp_path: Path) -> None:
-    from orchestrator.disruptions import Outage
-
     class RecordingDisruptor:
         def __init__(self) -> None:
             self.calls: list[tuple[str, str]] = []
@@ -209,13 +222,7 @@ def test_the_runner_asks_the_disruptor_for_the_cycle_kind(tmp_path: Path) -> Non
         node_metrics_collector=RecordingNodeMetricsCollector(),
         cluster_state=ClusterRunningEdgemesh(),
     )
-    churn_cycle = {
-        "kind": "pod-churn",
-        "target_node": "staging-edge-2",
-        "recover_seconds": 5,
-        "ready_timeout_seconds": 30,
-    }
-    plan = load_plan(write_plan(tmp_path, {**MINIMAL_PLAN, "repetitions": 1, "cycles": [churn_cycle]}))
+    plan = load_plan(write_plan(tmp_path, {**MINIMAL_PLAN, "repetitions": 1, "cycles": [CHURN_CYCLE]}))
 
     record = ExperimentRunner(testbed, sleep=clock.advance, now=clock).run(plan, str(tmp_path / "logs"))
 
@@ -235,16 +242,8 @@ def test_the_runner_asks_the_disruptor_for_the_cycle_kind(tmp_path: Path) -> Non
 
 
 def test_a_cycle_kind_without_a_disruptor_is_refused_before_traffic_starts(tmp_path: Path) -> None:
-    from orchestrator.runner import NoDisruptorForCycleKind
-
     traffic_driver = RecordingTrafficDriver()
-    churn_cycle = {
-        "kind": "pod-churn",
-        "target_node": "staging-edge-2",
-        "recover_seconds": 5,
-        "ready_timeout_seconds": 30,
-    }
-    plan = load_plan(write_plan(tmp_path, {**MINIMAL_PLAN, "cycles": [churn_cycle]}))
+    plan = load_plan(write_plan(tmp_path, {**MINIMAL_PLAN, "cycles": [CHURN_CYCLE]}))
 
     with pytest.raises(NoDisruptorForCycleKind, match="pod-churn"):
         build_runner(RecordingImpairmentDriver(), traffic_driver, FrozenClock()).run(plan, str(tmp_path))
@@ -269,17 +268,7 @@ def test_the_sender_count_only_counts_packets_of_the_plans_protocol(monkeypatch)
 
 
 def test_a_traffic_kind_without_a_driver_is_refused_by_the_wiring() -> None:
-    from orchestrator.plan import ProbeTraffic
-    from orchestrator.wiring import Environment, WiringError
-
-    environment = Environment(
-        name="unit",
-        ssh_user_by_node={"unit-cloud-1": "debian"},
-        address_by_node={"unit-cloud-1": "10.0.0.1"},
-        data_interface_by_node={},
-        node_by_traffic_role={"sender": "unit-edge-1", "receiver": "unit-edge-2"},
-        cloud_node="unit-cloud-1",
-    )
+    environment = an_environment(node_by_traffic_role={"sender": "unit-edge-1", "receiver": "unit-edge-2"})
 
     with pytest.raises(WiringError, match="no driver for 'probe' traffic"):
         environment.traffic_driver(ProbeTraffic(protocol="TCP", duration_seconds=60), "run")
@@ -307,13 +296,84 @@ def test_runner_restores_the_node_when_a_cycle_raises(tmp_path: Path) -> None:
     assert "stop" in traffic_driver.calls
 
 
-def test_a_full_partition_that_leaves_the_node_reachable_is_a_failure(monkeypatch) -> None:
-    from orchestrator import drivers
+def fails_once_impairing(argv: list[str], timeout_seconds: int) -> str:
+    if "netem-hold" in argv[-1]:
+        raise drivers.CommandFailed("no route to host")
+    return "fq_codel"
 
-    driver = a_netem_driver(monkeypatch, lambda argv, timeout_seconds: "impaired\n", settle_seconds=0)
 
-    with pytest.raises(drivers.CommandFailed, match="still answers management traffic"):
-        driver.apply("edge", "eth0", Impairment(delay_ms=0, jitter_ms=0, loss_percent=100.0), 30)
+def answers_with_a_missing_program(argv: list[str], timeout_seconds: int) -> str:
+    if "netem-hold" in argv[-1]:
+        raise drivers.CommandFailed("netem-hold: not found", exit_code=127)
+    return "fq_codel"
+
+
+class RefusedImpairment(NamedTuple):
+    answer: RemoteCommandAnswer
+    settings: dict
+    impairment: Impairment
+    hold_seconds: int
+    message: str
+
+
+REFUSED_IMPAIRMENTS = [
+    pytest.param(
+        RefusedImpairment(
+            lambda argv, timeout_seconds: "impaired\n",
+            {"settle_seconds": 0},
+            FULL_PARTITION,
+            30,
+            "still answers management traffic",
+        ),
+        id="a full partition that leaves the node reachable",
+    ),
+    pytest.param(
+        RefusedImpairment(
+            fails_once_impairing,
+            {"settle_seconds": 0},
+            Impairment(delay_ms=50, jitter_ms=5, loss_percent=1.0),
+            30,
+            "no route to host",
+        ),
+        id="failing to impair a reachable node",
+    ),
+    pytest.param(
+        RefusedImpairment(
+            answers_with_a_missing_program, {"settle_seconds": 0}, FULL_PARTITION, 30, "not found"
+        ),
+        id="a node that rejects the impairment is not mistaken for a partition",
+    ),
+    pytest.param(
+        RefusedImpairment(
+            lambda argv, timeout_seconds: "netem\n",
+            {"reachability_timeout_seconds": 0, "settle_seconds": 0},
+            FULL_PARTITION,
+            20,
+            "still impaired from an earlier cycle",
+        ),
+        id="a node still impaired from an earlier cycle",
+    ),
+    pytest.param(
+        RefusedImpairment(
+            lambda argv, timeout_seconds: "fq_codel",
+            {},
+            FULL_PARTITION,
+            10,
+            "leaves no room to confirm itself",
+        ),
+        id="a partition too short to confirm",
+    ),
+]
+
+
+@pytest.mark.parametrize("case", REFUSED_IMPAIRMENTS)
+def test_the_netem_driver_refuses_an_impairment_it_cannot_stand_behind(
+    monkeypatch, case: RefusedImpairment
+) -> None:
+    driver = a_netem_driver(monkeypatch, case.answer, **case.settings)
+
+    with pytest.raises(drivers.CommandFailed, match=case.message):
+        driver.apply("edge", "eth0", case.impairment, case.hold_seconds)
 
 
 @pytest.mark.parametrize(
@@ -357,92 +417,38 @@ def test_the_node_is_handed_the_hold_and_the_impairment_and_schedules_its_own_re
     )
 
 
-def test_failing_to_impair_a_reachable_node_is_reported(monkeypatch) -> None:
-    from orchestrator import drivers
-
-    def fails_once_impairing(argv: list[str], timeout_seconds: int) -> str:
-        if "netem-hold" in argv[-1]:
-            raise drivers.CommandFailed("no route to host")
-        return "fq_codel"
-
-    driver = a_netem_driver(monkeypatch, fails_once_impairing, settle_seconds=0)
-
-    with pytest.raises(drivers.CommandFailed, match="no route to host"):
-        driver.apply("edge", "eth0", Impairment(delay_ms=50, jitter_ms=5, loss_percent=1.0), 30)
+TRAFFIC_ROLE_LABEL = "testbed.thesis.uio.no/traffic-role"
+INVENTORY_HOSTS = (
+    ("unit-cloud-1", "cloud", "debian", None, "10.0.0.1"),
+    ("unit-edge-1", "edge", "root", "sender", "10.0.0.2"),
+    ("unit-edge-2", "edge", "root", "receiver", "10.0.0.3"),
+)
 
 
-def test_a_node_that_rejects_the_impairment_is_not_mistaken_for_a_partition(monkeypatch) -> None:
-    from orchestrator import drivers
-
-    def answers_with_a_missing_program(argv: list[str], timeout_seconds: int) -> str:
-        if "netem-hold" in argv[-1]:
-            raise drivers.CommandFailed("netem-hold: not found", exit_code=127)
-        return "fq_codel"
-
-    driver = a_netem_driver(monkeypatch, answers_with_a_missing_program, settle_seconds=0)
-
-    with pytest.raises(drivers.CommandFailed, match="not found"):
-        driver.apply("edge", "eth0", Impairment(delay_ms=0, jitter_ms=0, loss_percent=100.0), 30)
+def static_host_entry(role: str, ssh_user: str, traffic_role: str | None) -> dict:
+    entry = {"ansible_user": ssh_user, "testbed_role": role}
+    if role == "edge":
+        entry["testbed_data_interface"] = "eth0"
+    entry["testbed_labels"] = {} if traffic_role is None else {TRAFFIC_ROLE_LABEL: traffic_role}
+    return entry
 
 
 def write_inventory(directory: Path) -> Path:
     inventory = directory / "infra/ansible/inventory"
     inventory.mkdir(parents=True)
 
-    (inventory / "unit.static.yaml").write_text(
-        yaml.safe_dump(
-            {
-                "all": {
-                    "children": {
-                        "cloud": {
-                            "hosts": {
-                                "unit-cloud-1": {
-                                    "ansible_user": "debian",
-                                    "testbed_role": "cloud",
-                                    "testbed_labels": {},
-                                }
-                            }
-                        },
-                        "edge": {
-                            "hosts": {
-                                "unit-edge-1": {
-                                    "ansible_user": "root",
-                                    "testbed_role": "edge",
-                                    "testbed_data_interface": "eth0",
-                                    "testbed_labels": {"testbed.thesis.uio.no/traffic-role": "sender"},
-                                },
-                                "unit-edge-2": {
-                                    "ansible_user": "root",
-                                    "testbed_role": "edge",
-                                    "testbed_data_interface": "eth0",
-                                    "testbed_labels": {"testbed.thesis.uio.no/traffic-role": "receiver"},
-                                },
-                            }
-                        },
-                    }
-                }
-            }
-        )
-    )
-    (inventory / "unit.addresses.yaml").write_text(
-        yaml.safe_dump(
-            {
-                "all": {
-                    "hosts": {
-                        "unit-cloud-1": {"ansible_host": "10.0.0.1"},
-                        "unit-edge-1": {"ansible_host": "10.0.0.2"},
-                        "unit-edge-2": {"ansible_host": "10.0.0.3"},
-                    }
-                }
-            }
-        )
-    )
+    children: dict[str, dict] = {}
+    for name, role, ssh_user, traffic_role, _ in INVENTORY_HOSTS:
+        hosts = children.setdefault(role, {"hosts": {}})["hosts"]
+        hosts[name] = static_host_entry(role, ssh_user, traffic_role)
+    addresses = {name: {"ansible_host": address} for name, _, _, _, address in INVENTORY_HOSTS}
+
+    (inventory / "unit.static.yaml").write_text(yaml.safe_dump({"all": {"children": children}}))
+    (inventory / "unit.addresses.yaml").write_text(yaml.safe_dump({"all": {"hosts": addresses}}))
     return directory
 
 
 def test_the_environment_is_wired_from_the_generated_inventory(tmp_path: Path) -> None:
-    from orchestrator.wiring import load_environment
-
     environment = load_environment(write_inventory(tmp_path), "unit")
 
     assert environment.cloud_node == "unit-cloud-1"
@@ -453,8 +459,6 @@ def test_the_environment_is_wired_from_the_generated_inventory(tmp_path: Path) -
 
 
 def test_the_traffic_driver_reaches_the_edge_nodes_through_the_cloud_node(tmp_path: Path) -> None:
-    from orchestrator.wiring import load_environment
-
     environment = load_environment(write_inventory(tmp_path), "unit")
     traffic = environment.traffic_driver(
         MgenTraffic(script="constant-udp.mgn", protocol="UDP", duration_seconds=60), "unit-run"
@@ -469,23 +473,12 @@ def test_the_traffic_driver_reaches_the_edge_nodes_through_the_cloud_node(tmp_pa
 
 
 def test_an_environment_without_an_address_file_says_what_to_run(tmp_path: Path) -> None:
-    from orchestrator.wiring import WiringError, load_environment
-
     with pytest.raises(WiringError, match="testbed generate"):
         load_environment(tmp_path, "unit")
 
 
 def test_a_missing_traffic_role_names_the_environment() -> None:
-    from orchestrator.wiring import Environment, WiringError
-
-    environment = Environment(
-        name="unit",
-        ssh_user_by_node={"unit-cloud-1": "debian"},
-        address_by_node={"unit-cloud-1": "10.0.0.1"},
-        data_interface_by_node={},
-        node_by_traffic_role={"sender": "unit-edge-1"},
-        cloud_node="unit-cloud-1",
-    )
+    environment = an_environment(node_by_traffic_role={"sender": "unit-edge-1"})
 
     with pytest.raises(WiringError, match="unit topology declares no node"):
         environment.node_with_traffic_role("receiver")
@@ -506,8 +499,6 @@ def test_reachability_is_never_answered_by_a_multiplexed_connection(monkeypatch)
 
 
 def test_the_reachability_probe_has_its_own_short_deadline(monkeypatch) -> None:
-    from orchestrator import drivers
-
     timeouts: list[int] = []
 
     def record(argv: list[str], timeout_seconds: int) -> str:
@@ -517,35 +508,12 @@ def test_the_reachability_probe_has_its_own_short_deadline(monkeypatch) -> None:
     driver = a_netem_driver(monkeypatch, record, jump_host="debian@10.0.0.1", settle_seconds=0)
 
     with pytest.raises(drivers.CommandFailed):
-        driver.apply("edge", "eth0", Impairment(delay_ms=0, jitter_ms=0, loss_percent=100.0), 20)
+        driver.apply("edge", "eth0", FULL_PARTITION, 20)
 
     assert timeouts[-1] < 20, (
         "ConnectTimeout only bounds the first hop, so a probe through a jump host hangs for the "
         "whole partition and then succeeds, reporting a node reachable that was cut off"
     )
-
-
-def test_a_cycle_refuses_to_start_on_a_node_that_is_still_impaired(monkeypatch) -> None:
-    from orchestrator import drivers
-
-    driver = a_netem_driver(
-        monkeypatch,
-        lambda argv, timeout_seconds: "netem\n",
-        reachability_timeout_seconds=0,
-        settle_seconds=0,
-    )
-
-    with pytest.raises(drivers.CommandFailed, match="still impaired from an earlier cycle"):
-        driver.apply("edge", "eth0", Impairment(delay_ms=0, jitter_ms=0, loss_percent=100.0), 20)
-
-
-def test_a_partition_too_short_to_confirm_is_refused(monkeypatch) -> None:
-    from orchestrator import drivers
-
-    driver = a_netem_driver(monkeypatch, lambda argv, timeout_seconds: "fq_codel")
-
-    with pytest.raises(drivers.CommandFailed, match="leaves no room to confirm itself"):
-        driver.apply("edge", "eth0", Impairment(delay_ms=0, jitter_ms=0, loss_percent=100.0), 10)
 
 
 def test_confirming_the_partition_does_not_extend_the_hold(tmp_path: Path) -> None:
@@ -580,8 +548,6 @@ def test_confirming_the_partition_does_not_extend_the_hold(tmp_path: Path) -> No
 
 
 def test_a_run_whose_traffic_never_arrives_is_refused(tmp_path: Path) -> None:
-    from orchestrator.runner import TrafficNeverArrived
-
     impairment_driver = RecordingImpairmentDriver()
     traffic_driver = RecordingTrafficDriver(packets_the_receiver_sees=0)
     plan = load_plan(write_plan(tmp_path, MINIMAL_PLAN))
@@ -595,8 +561,6 @@ def test_a_run_whose_traffic_never_arrives_is_refused(tmp_path: Path) -> None:
 
 
 def test_a_node_with_an_empty_spool_refuses_to_pass_as_zero_cost(monkeypatch) -> None:
-    from orchestrator import drivers
-
     monkeypatch.setattr(drivers, "run_command", lambda argv, timeout_seconds: "")
     collector = drivers.SpooledNodeMetricsCollector(shell=a_remote_shell("edge"), nodes=("edge",))
 
@@ -620,8 +584,6 @@ def test_a_baseline_is_measured_before_the_first_impairment(tmp_path: Path) -> N
 
 
 def test_a_run_is_refused_when_the_sender_stops_partway_through(tmp_path: Path) -> None:
-    from orchestrator.runner import SenderStopped
-
     impairment_driver = RecordingImpairmentDriver()
     traffic_driver = RecordingTrafficDriver(sender_keeps_transmitting=False)
     plan = load_plan(write_plan(tmp_path, MINIMAL_PLAN))
@@ -657,8 +619,6 @@ def test_a_run_refuses_to_measure_a_sender_that_belongs_to_another_run(tmp_path:
         def packets_sent(self) -> int:
             return 0
 
-    from orchestrator.runner import TrafficNeverArrived
-
     clock = FrozenClock()
     plan = load_plan(write_plan(tmp_path, MINIMAL_PLAN))
 
@@ -667,8 +627,6 @@ def test_a_run_refuses_to_measure_a_sender_that_belongs_to_another_run(tmp_path:
 
 
 def test_a_sender_that_will_not_fall_silent_stops_the_run_before_it_starts(monkeypatch) -> None:
-    from orchestrator import drivers
-
     def always_transmitting(argv: list[str], timeout_seconds: int) -> str:
         return "4711\n" if drivers.MGEN_PROCESS_QUERY in argv[-1] else ""
 

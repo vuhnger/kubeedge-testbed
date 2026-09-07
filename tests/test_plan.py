@@ -27,6 +27,65 @@ IDLE_PLAN = {
     "baseline_seconds": 120,
 }
 
+PROBE_TRAFFIC = {"kind": "probe", "protocol": "TCP", "duration_seconds": 60}
+FIRST_CYCLE = MINIMAL_PLAN["cycles"][0]
+
+REJECTED_PLANS = [
+    pytest.param({**MINIMAL_PLAN, "arm": "meshless"}, "arm 'meshless' is not one of", id="unknown arm"),
+    pytest.param(
+        {**MINIMAL_PLAN, "arms": "direct"},
+        "unknown top-level keys \\['arms'\\]",
+        id="misspelled top-level key",
+    ),
+    pytest.param(
+        {**MINIMAL_PLAN, "cycles": []}, "at least one entry under 'cycles'", id="traffic without cycles"
+    ),
+    pytest.param({**IDLE_PLAN, "baseline_seconds": 0}, "measures nothing", id="idle without a baseline"),
+    pytest.param(
+        {**IDLE_PLAN, "traffic": {"kind": "none", "script": "constant-udp.mgn"}},
+        "names \\['script'\\]",
+        id="idle naming a script",
+    ),
+    pytest.param(
+        {**MINIMAL_PLAN, "traffic": {"kind": "iperf"}},
+        "traffic kind 'iperf' is not one of",
+        id="unknown traffic kind",
+    ),
+    pytest.param(
+        {**MINIMAL_PLAN, "arm": "direct", "traffic": PROBE_TRAFFIC},
+        "runs only under the 'edgemesh' arm",
+        id="probe under the direct arm",
+    ),
+    pytest.param(
+        {**MINIMAL_PLAN, "traffic": {**PROBE_TRAFFIC, "script": "x.mgn"}},
+        "takes no 'script'",
+        id="probe with a script",
+    ),
+    pytest.param(
+        {**MINIMAL_PLAN, "cycles": [{**FIRST_CYCLE, "kind": "node-reboot"}]},
+        "cycle kind 'node-reboot' is not one of",
+        id="unknown cycle kind",
+    ),
+    pytest.param(
+        {**MINIMAL_PLAN, "traffic": {**MINIMAL_PLAN["traffic"], "protocol": "SCTP"}},
+        "protocol 'SCTP'",
+        id="unsupported protocol",
+    ),
+    pytest.param(
+        {**MINIMAL_PLAN, "cycles": [{**FIRST_CYCLE, "impairment": {"loss_percent": 120}}]},
+        "between 0 and 100",
+        id="loss above one hundred percent",
+    ),
+]
+
+
+@pytest.mark.parametrize(("document", "message"), REJECTED_PLANS)
+def test_an_invalid_plan_is_rejected_with_a_message_that_names_the_fault(
+    tmp_path: Path, document: dict, message: str
+) -> None:
+    with pytest.raises(PlanError, match=message):
+        load_plan(write_plan(tmp_path, document))
+
 
 def test_a_plan_without_an_arm_is_the_edgemesh_arm(tmp_path: Path) -> None:
     plan = load_plan(write_plan(tmp_path, MINIMAL_PLAN))
@@ -35,29 +94,11 @@ def test_a_plan_without_an_arm_is_the_edgemesh_arm(tmp_path: Path) -> None:
     )
 
 
-def test_an_unknown_arm_is_rejected_with_the_supported_ones(tmp_path: Path) -> None:
-    document = {**MINIMAL_PLAN, "arm": "meshless"}
-    with pytest.raises(PlanError, match="arm 'meshless' is not one of"):
-        load_plan(write_plan(tmp_path, document))
-
-
-def test_a_misspelled_top_level_key_is_rejected_rather_than_ignored(tmp_path: Path) -> None:
-    document = {**MINIMAL_PLAN, "arms": "direct"}
-    with pytest.raises(PlanError, match="unknown top-level keys \\['arms'\\]"):
-        load_plan(write_plan(tmp_path, document))
-
-
 def test_every_supported_arm_has_a_shape() -> None:
     for arm in SUPPORTED_ARMS:
         assert shape_of(arm) == ARM_SHAPES[arm]
     with pytest.raises(KeyError):
         shape_of("meshless")
-
-
-def test_a_plan_with_traffic_and_no_cycles_is_rejected(tmp_path: Path) -> None:
-    document = {**MINIMAL_PLAN, "cycles": []}
-    with pytest.raises(PlanError, match="at least one entry under 'cycles'"):
-        load_plan(write_plan(tmp_path, document))
 
 
 def test_an_idle_plan_may_have_no_cycles(tmp_path: Path) -> None:
@@ -69,43 +110,9 @@ def test_an_idle_plan_may_have_no_cycles(tmp_path: Path) -> None:
     assert load_plan(write_plan(tmp_path, MINIMAL_PLAN)).total_seconds == 2 * (5 + 5)
 
 
-def test_an_idle_plan_without_a_baseline_is_rejected(tmp_path: Path) -> None:
-    document = {**IDLE_PLAN, "baseline_seconds": 0}
-    with pytest.raises(PlanError, match="measures nothing"):
-        load_plan(write_plan(tmp_path, document))
-
-
-def test_an_idle_plan_that_names_a_script_is_rejected(tmp_path: Path) -> None:
-    document = {**IDLE_PLAN, "traffic": {"kind": "none", "script": "constant-udp.mgn"}}
-    with pytest.raises(PlanError, match="names \\['script'\\]"):
-        load_plan(write_plan(tmp_path, document))
-
-
-def test_an_unknown_traffic_kind_is_rejected(tmp_path: Path) -> None:
-    document = {**MINIMAL_PLAN, "traffic": {"kind": "iperf"}}
-    with pytest.raises(PlanError, match="traffic kind 'iperf' is not one of"):
-        load_plan(write_plan(tmp_path, document))
-
-
-def test_probe_traffic_runs_only_under_the_edgemesh_arm(tmp_path: Path) -> None:
-    probe = {"kind": "probe", "protocol": "TCP", "duration_seconds": 60}
-    plan = load_plan(write_plan(tmp_path, {**MINIMAL_PLAN, "traffic": probe}))
+def test_probe_traffic_is_accepted_under_the_edgemesh_arm(tmp_path: Path) -> None:
+    plan = load_plan(write_plan(tmp_path, {**MINIMAL_PLAN, "traffic": PROBE_TRAFFIC}))
     assert isinstance(plan.traffic, ProbeTraffic)
-
-    with pytest.raises(PlanError, match="runs only under the 'edgemesh' arm"):
-        load_plan(write_plan(tmp_path, {**MINIMAL_PLAN, "arm": "direct", "traffic": probe}))
-
-
-def test_probe_traffic_takes_no_script(tmp_path: Path) -> None:
-    probe = {"kind": "probe", "protocol": "TCP", "duration_seconds": 60, "script": "x.mgn"}
-    with pytest.raises(PlanError, match="takes no 'script'"):
-        load_plan(write_plan(tmp_path, {**MINIMAL_PLAN, "traffic": probe}))
-
-
-def test_an_unknown_cycle_kind_is_rejected(tmp_path: Path) -> None:
-    cycle = {**MINIMAL_PLAN["cycles"][0], "kind": "node-reboot"}
-    with pytest.raises(PlanError, match="cycle kind 'node-reboot' is not one of"):
-        load_plan(write_plan(tmp_path, {**MINIMAL_PLAN, "cycles": [cycle]}))
 
 
 def test_a_cycle_without_a_kind_is_a_partition(tmp_path: Path) -> None:
@@ -133,18 +140,6 @@ def test_a_pod_churn_cycle_needs_a_ready_timeout(tmp_path: Path) -> None:
 def test_every_parser_table_names_the_kind_its_dataclass_declares() -> None:
     assert set(CYCLE_PARSERS) == {PartitionCycle.kind, PodChurnCycle.kind}
     assert set(TRAFFIC_PARSERS) == {"mgen", ProbeTraffic.kind, NoTraffic.kind}
-
-
-def test_an_unsupported_protocol_is_rejected(tmp_path: Path) -> None:
-    document = {**MINIMAL_PLAN, "traffic": {**MINIMAL_PLAN["traffic"], "protocol": "SCTP"}}
-    with pytest.raises(PlanError, match="protocol 'SCTP'"):
-        load_plan(write_plan(tmp_path, document))
-
-
-def test_loss_above_one_hundred_percent_is_rejected(tmp_path: Path) -> None:
-    cycle = {**MINIMAL_PLAN["cycles"][0], "impairment": {"loss_percent": 120}}
-    with pytest.raises(PlanError, match="between 0 and 100"):
-        load_plan(write_plan(tmp_path, {**MINIMAL_PLAN, "cycles": [cycle]}))
 
 
 @pytest.mark.parametrize("path", EXPERIMENT_FILES, ids=lambda path: path.stem)

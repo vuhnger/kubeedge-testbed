@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import pytest
-from conftest import FrozenClock
+from conftest import FrozenClock, an_environment
 from orchestrator.disruptions import (
     POD_FIELD_SEPARATOR,
     ChurnNeverRecovered,
@@ -134,18 +134,7 @@ def test_the_churn_disruptor_refuses_a_partition_cycle() -> None:
 
 
 def test_every_cycle_kind_a_plan_can_name_has_a_disruptor() -> None:
-    from orchestrator.wiring import Environment
-
-    environment = Environment(
-        name="unit",
-        ssh_user_by_node={"unit-cloud-1": "debian"},
-        address_by_node={"unit-cloud-1": "10.0.0.1"},
-        data_interface_by_node={},
-        node_by_traffic_role={},
-        cloud_node="unit-cloud-1",
-    )
-
-    wired = environment.disruptors(now=FrozenClock(), sleep=lambda seconds: None)
+    wired = an_environment().disruptors(now=FrozenClock(), sleep=lambda seconds: None)
 
     assert set(wired) == set(CYCLE_PARSERS), (
         "a cycle kind the plan loader accepts but no environment can drive would be refused "
