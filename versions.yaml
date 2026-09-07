@@ -5,9 +5,7 @@ openwrt:
   imagebuilder_sha256: 313221253d9bac534e4a4ee6492a4941b4ba0f43200eceb8d16a4785470ae9df
 
 kubernetes:
-  distribution: k3s
   version: v1.32.13
-  k3s_channel: v1.32
 
 kubeedge:
   version: v1.23.1

@@ -7,13 +7,9 @@ import (
 	"strings"
 )
 
-type Dialer interface {
-	DialContext(ctx context.Context, network string, address string) (net.Conn, error)
-}
-
 type ResolveFunc func(ctx context.Context, host string) ([]string, error)
 
-func ResolverAt(server string, dialer Dialer) *net.Resolver {
+func ResolverAt(server string, dialer *net.Dialer) *net.Resolver {
 	return &net.Resolver{
 		PreferGo: true,
 		Dial: func(ctx context.Context, network string, _ string) (net.Conn, error) {
