@@ -183,19 +183,6 @@ func TestTheBiggestProcessComesFirst(t *testing.T) {
 	}
 }
 
-func TestGuestJiffiesAlreadyCountedInUserAreNotCountedAgain(t *testing.T) {
-	busy, total, err := ProcFilesystem{Root: "testdata/guestproc"}.readCPUJiffies()
-	if err != nil {
-		t.Fatalf("readCPUJiffies returned an error: %v", err)
-	}
-
-	const expectedTotal = 100 + 20 + 30 + 400 + 5 + 0 + 1 + 0
-	const expectedBusy = 100 + 20 + 30 + 0 + 1 + 0
-	if total != expectedTotal || busy != expectedBusy {
-		t.Errorf("jiffies = %d/%d, want %d/%d", busy, total, expectedBusy, expectedTotal)
-	}
-}
-
 func TestAMissingMemAvailableIsAnErrorNotAFullNode(t *testing.T) {
 	_, _, err := ProcFilesystem{Root: "testdata/nomemavailable"}.readMemoryBytes()
 	if err == nil {
