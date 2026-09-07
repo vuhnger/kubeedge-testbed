@@ -119,7 +119,7 @@ func storagePathOrSpoolDirectory(storagePath string, spoolPath string) string {
 
 func collectUntilStopped(
 	ctx context.Context,
-	sampler Sampler,
+	sampler NodeProbe,
 	spool *Spool,
 	settings collectorSettings,
 ) error {

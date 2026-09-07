@@ -1,6 +1,2 @@
 kubernetes_version: v1.32.13
-kubeedge_version: v1.23.1
-kubeedge_release_url: https://github.com/kubeedge/kubeedge/releases/download
 flux_version: v2.9.4
-cloudhub_websocket_port: 10000
-cloudhub_quic_port: 10001

@@ -25,18 +25,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: resolve the version being promoted
-        id: version
-        env:
-          VERSION: ${{ inputs.version }}
-        run: |
-          set -euo pipefail
-          if [ -z "${VERSION}" ]; then
-            echo "no version to promote" >&2
-            exit 1
-          fi
-          echo "value=${VERSION}" >> "${GITHUB_OUTPUT}"
-
       - name: read the tag staging is currently running
         id: staging
         run: |
@@ -59,7 +47,7 @@ jobs:
         env:
           OWNER: ${{ github.repository_owner }}
           STAGING_TAG: ${{ steps.staging.outputs.tag }}
-          VERSION: ${{ steps.version.outputs.value }}
+          VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
           for image in mgen edge-metrics-collector service-probe; do
@@ -70,7 +58,7 @@ jobs:
 
       - name: point the exp overlay at the release version
         env:
-          VERSION: ${{ steps.version.outputs.value }}
+          VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
           sed -i -E "s/^(    newTag: ).*/\1\"${VERSION}\"/" workloads/overlays/exp/kustomization.yaml
@@ -78,12 +66,12 @@ jobs:
       - uses: peter-evans/create-pull-request@v7
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          branch: promote/exp-${{ steps.version.outputs.value }}
+          branch: promote/exp-${{ inputs.version }}
           base: main
-          title: "chore(exp): promote ${{ steps.version.outputs.value }} from staging"
-          commit-message: "chore(exp): promote ${{ steps.version.outputs.value }} from staging"
+          title: "chore(exp): promote ${{ inputs.version }} from staging"
+          commit-message: "chore(exp): promote ${{ inputs.version }} from staging"
           delete-branch: true
           body: |
-            Promoterer ${{ steps.version.outputs.value }} til exp. Imagene er de samme
+            Promoterer ${{ inputs.version }} til exp. Imagene er de samme
             som staging har kjørt på taggen ${{ steps.staging.outputs.tag }}, retagget
             uten ny bygging. Merge trigger Flux-reconcile mot exp-clusteret.

@@ -5,10 +5,6 @@ import (
 	"time"
 )
 
-type Sampler interface {
-	Sample(nodeName string, environment string, now time.Time) (Sample, error)
-}
-
 type NodeProbe struct {
 	Proc        ProcFilesystem
 	Storage     StorageProbe

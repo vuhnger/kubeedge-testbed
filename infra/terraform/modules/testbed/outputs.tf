@@ -8,8 +8,3 @@ output "node_addresses" {
     }
   }
 }
-
-output "security_group_name" {
-  description = "Name of the security group every testbed instance is a member of."
-  value       = openstack_networking_secgroup_v2.testbed.name
-}
