@@ -56,8 +56,9 @@ def store_run(cursor: Cursor, results_directory: Path) -> str:
     cursor.execute("DELETE FROM experiment_run WHERE run_id = %s", (run_id,))
     cursor.execute(
         "INSERT INTO experiment_run "
-        "(run_id, plan, environment, started_at, finished_at, arm, traffic_kind, protocol) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+        "(run_id, plan, environment, started_at, finished_at, arm, traffic_kind, protocol, "
+        "git_revision, edge_image_tag) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
         (
             run_id,
             record["plan"],
@@ -67,6 +68,8 @@ def store_run(cursor: Cursor, results_directory: Path) -> str:
             _arm_of(record),
             record.get("traffic_kind", TRAFFIC_KIND_BEFORE_KINDS_EXISTED),
             record.get("protocol"),
+            record.get("git_revision"),
+            record.get("edge_image_tag"),
         ),
     )
 

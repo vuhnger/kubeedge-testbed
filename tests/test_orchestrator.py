@@ -9,7 +9,9 @@ from orchestrator import ExperimentRunner, PlanError, load_plan
 from orchestrator.disruptions import NetemDisruptor
 from orchestrator.drivers import RemoteShell
 from orchestrator.plan import Impairment
+from orchestrator.ports import ClusterState
 from orchestrator.runner import MeasuredTestbed
+from testbed.arms import shape_of
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 EXPERIMENT_FILES = sorted((REPOSITORY_ROOT / "experiments").glob("*.yaml"))
@@ -97,6 +99,24 @@ class RecordingNodeMetricsCollector:
         return [f"{destination_directory}/edge.metrics.ndjson"]
 
 
+class ClusterShapedFor:
+    def __init__(self, arm: str = "edgemesh", agents: int = 3) -> None:
+        shape = shape_of(arm)
+        self.calls = 0
+        self._state = ClusterState(
+            edgemesh_agents_desired=agents if shape.edgemesh_deployed else 0,
+            edgemesh_agents_ready=agents if shape.edgemesh_deployed else 0,
+            nodes_still_running_edgemesh=(),
+            traffic_pods_on_host_network=shape.traffic_on_host_network,
+            deployed_revision="main@sha1:abc123",
+            edge_image="ghcr.io/vuhnger/mgen:0.10.0",
+        )
+
+    def observe(self) -> ClusterState:
+        self.calls += 1
+        return self._state
+
+
 class FrozenClock:
     def __init__(self) -> None:
         self._now = datetime(2026, 8, 24, 12, 0, tzinfo=UTC)
@@ -119,6 +139,7 @@ def build_runner(
     traffic_driver,
     clock: FrozenClock,
     node_metrics_collector=None,
+    cluster_state=None,
 ) -> ExperimentRunner:
     testbed = MeasuredTestbed(
         disruptor_by_cycle_kind={
@@ -130,8 +151,41 @@ def build_runner(
         },
         traffic_driver=traffic_driver,
         node_metrics_collector=node_metrics_collector or RecordingNodeMetricsCollector(),
+        cluster_state=cluster_state or ClusterShapedFor("edgemesh"),
     )
     return ExperimentRunner(testbed, sleep=clock.advance, now=clock)
+
+
+def test_the_arm_is_checked_before_any_traffic_is_started(tmp_path: Path) -> None:
+    from orchestrator.cluster import ArmMismatch
+
+    traffic_driver = RecordingTrafficDriver()
+    plan = load_plan(write_plan(tmp_path, {**MINIMAL_PLAN, "arm": "direct"}))
+
+    with pytest.raises(ArmMismatch, match="'direct' arm"):
+        build_runner(
+            RecordingImpairmentDriver(),
+            traffic_driver,
+            FrozenClock(),
+            cluster_state=ClusterShapedFor("edgemesh"),
+        ).run(plan, str(tmp_path))
+
+    assert traffic_driver.calls == [], (
+        "traffic started under the wrong arm would be a measurement filed under a label it does not deserve"
+    )
+
+
+def test_the_run_manifest_records_the_arm_and_the_deployed_revision(tmp_path: Path) -> None:
+    plan = load_plan(write_plan(tmp_path, MINIMAL_PLAN))
+    record = build_runner(RecordingImpairmentDriver(), RecordingTrafficDriver(), FrozenClock()).run(
+        plan, str(tmp_path / "logs")
+    )
+
+    assert record.arm == "edgemesh"
+    assert record.git_revision == "main@sha1:abc123", (
+        "without the deployed revision nobody can say which manifests produced a number"
+    )
+    assert record.edge_image_tag == "ghcr.io/vuhnger/mgen:0.10.0"
 
 
 def test_the_runner_asks_the_disruptor_for_the_cycle_kind(tmp_path: Path) -> None:
@@ -155,6 +209,7 @@ def test_the_runner_asks_the_disruptor_for_the_cycle_kind(tmp_path: Path) -> Non
         disruptor_by_cycle_kind={"partition": partition, "pod-churn": churn},
         traffic_driver=RecordingTrafficDriver(),
         node_metrics_collector=RecordingNodeMetricsCollector(),
+        cluster_state=ClusterShapedFor("edgemesh"),
     )
     churn_cycle = {
         "kind": "pod-churn",
