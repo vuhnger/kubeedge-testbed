@@ -174,3 +174,45 @@ def test_a_small_backwards_clock_step_is_not_mistaken_for_midnight(tmp_path: Pat
         "ntpd stepping the clock back two seconds is not midnight; adding a day would push every "
         "later packet out of the run window and empty the partition phases without a word"
     )
+
+
+def test_node_samples_from_outside_the_run_are_left_out(tmp_path: Path) -> None:
+    def sample(observed_at: str) -> str:
+        return json.dumps(
+            {
+                "nodeName": "edge",
+                "environment": "unit",
+                "observedAt": observed_at,
+                "cpuBusyJiffies": 1,
+                "cpuTotalJiffies": 2,
+                "memoryTotalBytes": 3,
+                "memoryAvailableBytes": 4,
+                "interfaces": [],
+            }
+        )
+
+    write_manifest(
+        tmp_path,
+        run_id="unit-run",
+        environment="unit",
+        started_at="2026-08-25T10:00:00+00:00",
+        finished_at="2026-08-25T10:01:00+00:00",
+    )
+    (tmp_path / "edge.metrics.ndjson").write_text(
+        "\n".join(
+            [
+                sample("2026-08-25T09:00:00Z"),
+                sample("2026-08-25T10:00:30Z"),
+                sample("2026-08-25T11:00:00Z"),
+            ]
+        )
+    )
+
+    cursor = RecordingCursor()
+    store_run(cursor, tmp_path)
+
+    stored = [statement for statement, _ in cursor.rows if "INSERT INTO node_sample" in statement]
+    assert len(stored) == 1, (
+        "the spool is append-only across the node's whole life, so ingesting all of it would "
+        "average a 60s run over hours of idle time"
+    )

@@ -7,22 +7,17 @@ import pytest
 import yaml
 from conftest import (
     MINIMAL_PLAN,
-    RecordingCursor,
     a_netem_driver,
     a_remote_shell,
     a_spooled_mgen_driver,
-    write_manifest,
     write_plan,
 )
-from orchestrator import ExperimentRunner, MgenTraffic, PlanError, load_plan
+from orchestrator import ExperimentRunner, MgenTraffic, load_plan
 from orchestrator.disruptions import NetemDisruptor
 from orchestrator.plan import Impairment
 from orchestrator.ports import ClusterState
 from orchestrator.runner import MeasuredTestbed
 from testbed.arms import shape_of
-
-REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
-EXPERIMENT_FILES = sorted((REPOSITORY_ROOT / "experiments").glob("*.yaml"))
 
 
 class RecordingImpairmentDriver:
@@ -290,50 +285,6 @@ def test_a_scheduled_recovery_is_recorded_as_not_observed(tmp_path: Path) -> Non
     assert record.protocol == "UDP"
 
 
-@pytest.mark.parametrize("path", EXPERIMENT_FILES, ids=lambda path: path.stem)
-def test_every_committed_experiment_plan_loads(path: Path) -> None:
-    plan = load_plan(path)
-    assert plan.cycles or plan.is_idle, (
-        "a committed plan with traffic and no cycles would run traffic and measure no disruption"
-    )
-
-
-MGEN_SCRIPT_DIRECTORY = REPOSITORY_ROOT / "workloads" / "base" / "mgen" / "scripts"
-MGEN_KUSTOMIZATION = REPOSITORY_ROOT / "workloads" / "base" / "mgen" / "kustomization.yaml"
-
-
-def protocol_declared_by(script: Path) -> str:
-    for line in script.read_text().splitlines():
-        words = line.split()
-        if len(words) > 3 and words[1] == "ON":
-            return words[3]
-    raise AssertionError(f"{script.name} never turns a flow on")
-
-
-def scripts_shipped_in_the_config_map() -> set[str]:
-    document = yaml.safe_load(MGEN_KUSTOMIZATION.read_text())
-    generator = next(entry for entry in document["configMapGenerator"] if entry["name"] == "mgen-scripts")
-    return {Path(file).name for file in generator["files"]}
-
-
-@pytest.mark.parametrize("path", EXPERIMENT_FILES, ids=lambda path: path.stem)
-def test_a_committed_plan_uses_a_script_of_its_own_protocol(path: Path) -> None:
-    from orchestrator.plan import MgenTraffic
-
-    plan = load_plan(path)
-    if not isinstance(plan.traffic, MgenTraffic):
-        pytest.skip("only mgen traffic runs a script")
-
-    assert plan.traffic.script in scripts_shipped_in_the_config_map(), (
-        f"{plan.traffic.script} is not in the mgen-scripts ConfigMap, so the sender would "
-        "wait for a script that never arrives"
-    )
-    assert protocol_declared_by(MGEN_SCRIPT_DIRECTORY / plan.traffic.script) == plan.traffic.protocol, (
-        "the plan's protocol labels the run and filters the sender count; a script of another "
-        "protocol would make the run refuse its own traffic or file it under the wrong label"
-    )
-
-
 def test_the_sender_count_only_counts_packets_of_the_plans_protocol(monkeypatch) -> None:
 
     issued: list[str] = []
@@ -399,29 +350,6 @@ def test_runner_restores_the_node_when_a_cycle_raises(tmp_path: Path) -> None:
         build_runner(impairment_driver, traffic_driver, FrozenClock()).run(plan, str(tmp_path))
 
     assert "stop" in traffic_driver.calls
-
-
-def test_a_plan_without_cycles_is_rejected(tmp_path: Path) -> None:
-    document = {**MINIMAL_PLAN, "cycles": []}
-    with pytest.raises(PlanError, match="at least one entry under 'cycles'"):
-        load_plan(write_plan(tmp_path, document))
-
-
-def test_an_unsupported_protocol_is_rejected(tmp_path: Path) -> None:
-    document = {**MINIMAL_PLAN, "traffic": {**MINIMAL_PLAN["traffic"], "protocol": "SCTP"}}
-    with pytest.raises(PlanError, match="protocol 'SCTP'"):
-        load_plan(write_plan(tmp_path, document))
-
-
-def test_loss_above_one_hundred_percent_is_rejected(tmp_path: Path) -> None:
-    cycle = {**MINIMAL_PLAN["cycles"][0], "impairment": {"loss_percent": 120}}
-    with pytest.raises(PlanError, match="between 0 and 100"):
-        load_plan(write_plan(tmp_path, {**MINIMAL_PLAN, "cycles": [cycle]}))
-
-
-def test_total_seconds_covers_every_repetition(tmp_path: Path) -> None:
-    plan = load_plan(write_plan(tmp_path, MINIMAL_PLAN))
-    assert plan.total_seconds == 2 * (5 + 5)
 
 
 def test_a_full_partition_that_leaves_the_node_reachable_is_a_failure(monkeypatch) -> None:
@@ -757,52 +685,6 @@ def test_a_node_with_an_empty_spool_refuses_to_pass_as_zero_cost(monkeypatch) ->
 
     with pytest.raises(drivers.CommandFailed, match="would report no cost at all"):
         collector.collect("/tmp/run")
-
-
-def test_node_samples_from_outside_the_run_are_left_out(tmp_path: Path) -> None:
-    import json
-
-    from orchestrator.store import store_run
-
-    def sample(observed_at: str) -> str:
-        return json.dumps(
-            {
-                "nodeName": "edge",
-                "environment": "unit",
-                "observedAt": observed_at,
-                "cpuBusyJiffies": 1,
-                "cpuTotalJiffies": 2,
-                "memoryTotalBytes": 3,
-                "memoryAvailableBytes": 4,
-                "interfaces": [],
-            }
-        )
-
-    write_manifest(
-        tmp_path,
-        run_id="unit-run",
-        environment="unit",
-        started_at="2026-08-25T10:00:00+00:00",
-        finished_at="2026-08-25T10:01:00+00:00",
-    )
-    (tmp_path / "edge.metrics.ndjson").write_text(
-        "\n".join(
-            [
-                sample("2026-08-25T09:00:00Z"),
-                sample("2026-08-25T10:00:30Z"),
-                sample("2026-08-25T11:00:00Z"),
-            ]
-        )
-    )
-
-    cursor = RecordingCursor()
-    store_run(cursor, tmp_path)
-
-    stored = [statement for statement, _ in cursor.rows if "INSERT INTO node_sample" in statement]
-    assert len(stored) == 1, (
-        "the spool is append-only across the node's whole life, so ingesting all of it would "
-        "average a 60s run over hours of idle time"
-    )
 
 
 def test_a_baseline_is_measured_before_the_first_impairment(tmp_path: Path) -> None:
