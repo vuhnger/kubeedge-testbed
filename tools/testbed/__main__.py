@@ -5,14 +5,13 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from .diagram import Diagram, cluster_diagram, promotion_pipeline_diagram
+from .diagram import ENVIRONMENTS_NEEDED_FOR_A_PIPELINE, cluster_diagram, promotion_pipeline_diagram
 from .promotion import PromotionError, environment_facts, promoted_by_a_workflow
 from .renderers import leftover_paths, render_all
 from .topology import TopologyError, load_topology
 from .versions import VersionsError, load_versions
 
 TOPOLOGY_DIRECTORY = Path("topology")
-ENVIRONMENTS_NEEDED_FOR_A_PIPELINE = 2
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -76,15 +75,11 @@ def _write_diagrams(repository_root: Path, sources: list[Path], into: Path | Non
             file=sys.stderr,
         )
 
-    for diagram in diagrams:
-        print(f"wrote {_write_one_diagram(diagram, destination)}")
-    return 0
-
-
-def _write_one_diagram(diagram: Diagram, destination: Path) -> Path:
     from analysis.diagrams import write_diagram_png
 
-    return write_diagram_png(diagram, destination / f"{diagram.name}.png")
+    for diagram in diagrams:
+        print(f"wrote {write_diagram_png(diagram, destination / f'{diagram.name}.png')}")
+    return 0
 
 
 def _print_versions(repository_root: Path) -> int:

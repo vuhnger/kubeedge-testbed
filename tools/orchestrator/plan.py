@@ -7,6 +7,7 @@ from typing import Any, ClassVar
 
 import yaml
 from testbed.arms import DEFAULT_ARM, SUPPORTED_ARMS
+from testbed.topology import required_string
 
 
 class PlanError(ValueError):
@@ -126,8 +127,8 @@ def load_plan(path: Path) -> ExperimentPlan:
         raise PlanError(f"{path}: 'baseline_seconds' cannot be negative")
 
     plan = ExperimentPlan(
-        name=_required_string(document, "name", path),
-        environment=_required_string(document, "environment", path),
+        name=required_string(document, "name", path, PlanError),
+        environment=required_string(document, "environment", path, PlanError),
         arm=arm,
         traffic=traffic,
         cycles=cycles,
@@ -176,7 +177,7 @@ def _parse_traffic(section: Any, path: Path) -> Traffic:
 
 def _parse_mgen_traffic(section: Mapping[str, Any], path: Path) -> MgenTraffic:
     return MgenTraffic(
-        script=_required_string(section, "script", path),
+        script=required_string(section, "script", path, PlanError),
         protocol=_parse_protocol(section, path),
         duration_seconds=_parse_duration(section, path),
     )
@@ -206,7 +207,7 @@ TRAFFIC_PARSERS: dict[str, Callable[[Mapping[str, Any], Path], Traffic]] = {
 
 
 def _parse_protocol(section: Mapping[str, Any], path: Path) -> str:
-    protocol = _required_string(section, "protocol", path).upper()
+    protocol = required_string(section, "protocol", path, PlanError).upper()
     if protocol not in SUPPORTED_PROTOCOLS:
         raise PlanError(f"{path}: traffic protocol '{protocol}' is not one of {SUPPORTED_PROTOCOLS}")
     return protocol
@@ -242,7 +243,7 @@ def _parse_partition_cycle(entry: Mapping[str, Any], path: Path) -> PartitionCyc
         raise PlanError(f"{path}: 'hold_seconds' and 'recover_seconds' must both be at least 1")
 
     return PartitionCycle(
-        target_node=_required_string(entry, "target_node", path),
+        target_node=required_string(entry, "target_node", path, PlanError),
         impairment=Impairment(
             delay_ms=int(impairment.get("delay_ms", 0)),
             jitter_ms=int(impairment.get("jitter_ms", 0)),
@@ -264,7 +265,7 @@ def _parse_pod_churn_cycle(entry: Mapping[str, Any], path: Path) -> PodChurnCycl
             "it bounds how long the run waits for the replacement pod"
         )
     return PodChurnCycle(
-        target_node=_required_string(entry, "target_node", path),
+        target_node=required_string(entry, "target_node", path, PlanError),
         recover_seconds=recover_seconds,
         ready_timeout_seconds=ready_timeout_seconds,
     )
@@ -274,10 +275,3 @@ CYCLE_PARSERS: dict[str, Callable[[Mapping[str, Any], Path], Cycle]] = {
     PartitionCycle.kind: _parse_partition_cycle,
     PodChurnCycle.kind: _parse_pod_churn_cycle,
 }
-
-
-def _required_string(document: Mapping[str, Any], key: str, path: Path) -> str:
-    value = document.get(key)
-    if not isinstance(value, str) or not value:
-        raise PlanError(f"{path}: '{key}' is required and must be a non-empty string")
-    return value

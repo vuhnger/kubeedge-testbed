@@ -49,7 +49,6 @@ class ChurnNeverRecovered(RuntimeError):
 class ObservedPod:
     uid: str
     name: str
-    address: str
     ready: bool
 
 
@@ -115,8 +114,8 @@ def _pod_from(line: str) -> ObservedPod:
     fields = line.split(POD_FIELD_SEPARATOR)
     if len(fields) < FIELDS_IN_A_POD_LINE:
         fields += [""] * (FIELDS_IN_A_POD_LINE - len(fields))
-    uid, name, address, ready = (field.strip() for field in fields[:FIELDS_IN_A_POD_LINE])
-    return ObservedPod(uid=uid, name=name, address=address, ready=ready == "True")
+    uid, name, _, ready = (field.strip() for field in fields[:FIELDS_IN_A_POD_LINE])
+    return ObservedPod(uid=uid, name=name, ready=ready == "True")
 
 
 @dataclass(frozen=True)
