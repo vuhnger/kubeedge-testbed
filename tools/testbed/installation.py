@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
-from pathlib import Path
 
 MEMORY_BACKED_FILESYSTEMS = frozenset({"tmpfs", "ramfs"})
 KILOBYTES_TO_BYTES = 1024
@@ -98,56 +97,6 @@ class NodeInventory:
     def unique_image_bytes(self) -> int:
         return sum({image.digest: image.size_bytes for image in self.images}.values())
 
-    def filesystem_at(self, mount_point: str) -> Filesystem | None:
-        for filesystem in self.filesystems:
-            if filesystem.mount_point == mount_point:
-                return filesystem
-        return None
-
 
 def as_json(inventories: Sequence[NodeInventory]) -> str:
     return json.dumps([asdict(inventory) for inventory in inventories], indent=2, sort_keys=True)
-
-
-def read_inventories(source: Path) -> tuple[NodeInventory, ...]:
-    try:
-        recorded = json.loads(source.read_text())
-    except (OSError, ValueError) as error:
-        raise InventoryError(f"cannot read the inventory at {source}: {error}") from error
-
-    if not isinstance(recorded, list) or not recorded:
-        raise InventoryError(f"{source} holds no node inventory")
-    return tuple(_inventory_from(entry) for entry in recorded)
-
-
-def _inventory_from(entry: dict) -> NodeInventory:
-    try:
-        filesystems = tuple(Filesystem(**values) for values in entry["filesystems"])
-        return NodeInventory(
-            environment=entry["environment"],
-            node=entry["node"],
-            filesystems=filesystems,
-            components=tuple(_component_from(values, filesystems) for values in entry["components"]),
-            images=tuple(ContainerImage(**values) for values in entry["images"]),
-        )
-    except (KeyError, TypeError) as error:
-        raise InventoryError(f"an inventory entry is missing {error}") from error
-
-
-def _component_from(values: dict, filesystems: Sequence[Filesystem]) -> ComponentUsage:
-    declared = values["filesystem"]
-    holding = None if declared is None else _matching(filesystems, declared["mount_point"])
-    return ComponentUsage(
-        label=values["label"],
-        declared_path=values["declared_path"],
-        resolved_path=values["resolved_path"],
-        size_bytes=values["size_bytes"],
-        filesystem=holding,
-    )
-
-
-def _matching(filesystems: Sequence[Filesystem], mount_point: str) -> Filesystem:
-    for filesystem in filesystems:
-        if filesystem.mount_point == mount_point:
-            return filesystem
-    raise InventoryError(f"a component names the mount point {mount_point}, which is not recorded")

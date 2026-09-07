@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from testbed.topology import CLOUD_ROLE, EDGE_ROLE, TRAFFIC_ROLE_LABEL
 
 from .cluster import (
     TRAFFIC_RECEIVER_POD_SELECTOR,
@@ -25,10 +26,6 @@ from .drivers import (
 )
 from .plan import MgenTraffic, NoTraffic, PartitionCycle, PodChurnCycle, Traffic
 from .ports import Disruptor, Sleeper, TrafficDriver
-
-CLOUD_ROLE = "cloud"
-EDGE_ROLE = "edge"
-TRAFFIC_ROLE_LABEL = "testbed.thesis.uio.no/traffic-role"
 
 
 class WiringError(RuntimeError):

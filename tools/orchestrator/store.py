@@ -3,14 +3,14 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import astuple, dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
 
 from testbed.arms import DEFAULT_ARM
 
-from .measurements import FlowSample, NodeSample, read_flow_samples, read_node_samples
+from .measurements import NodeSample, read_flow_samples, read_node_samples
 
 logger = logging.getLogger(__name__)
 
@@ -109,7 +109,7 @@ def _arm_of(record: dict[str, Any]) -> str:
 
 def _store_spools(cursor: Cursor, run_id: str, results_directory: Path, window: RunWindow) -> None:
     for path in sorted(results_directory.glob("*.ndjson")):
-        role = _role_from(path.name)
+        _, role = _node_and_role_from(path.name)
         reader = READER_BY_ROLE.get(role)
         if reader is None:
             raise StoreError(
@@ -130,13 +130,13 @@ def _window_of(record: dict[str, Any]) -> RunWindow:
 
 def _store_flow_samples(cursor: Cursor, run_id: str, results_directory: Path, started_at: datetime) -> None:
     for path in sorted(results_directory.glob("*.log")):
-        node = _node_from(path.name)
+        node, _ = _node_and_role_from(path.name)
         samples = read_flow_samples(path, node, started_at.date())
         cursor.executemany(
             "INSERT INTO flow_sample "
             "(run_id, node, event, flow, sequence, occurred_at, size_bytes, protocol, destination) "
             "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
-            [_flow_row(run_id, sample) for sample in samples],
+            [(run_id, *astuple(sample)) for sample in samples],
         )
 
 
@@ -180,20 +180,6 @@ SpoolReader = Callable[[Cursor, str, Path, RunWindow], None]
 READER_BY_ROLE: dict[str, SpoolReader] = {
     "metrics": _store_node_samples,
 }
-
-
-def _flow_row(run_id: str, sample: FlowSample) -> tuple[Any, ...]:
-    return (
-        run_id,
-        sample.node,
-        sample.event,
-        sample.flow,
-        sample.sequence,
-        sample.occurred_at,
-        sample.size_bytes,
-        sample.protocol,
-        sample.destination,
-    )
 
 
 def _node_row(run_id: str, sample: NodeSample) -> tuple[Any, ...]:
@@ -243,14 +229,6 @@ def _read_record(results_directory: Path) -> dict[str, Any]:
     if not manifest.exists():
         raise StoreError(f"{manifest} is missing, so this directory is not a finished run")
     return json.loads(manifest.read_text())
-
-
-def _node_from(filename: str) -> str:
-    return _node_and_role_from(filename)[0]
-
-
-def _role_from(filename: str) -> str:
-    return _node_and_role_from(filename)[1]
 
 
 def _node_and_role_from(filename: str) -> tuple[str, str]:

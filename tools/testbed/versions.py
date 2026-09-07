@@ -21,12 +21,6 @@ class Versions:
     def openwrt_release(self) -> str:
         return self._require("openwrt", "release")
 
-    def openwrt_imagebuilder_archive(self) -> str:
-        return self._require("openwrt", "imagebuilder_archive")
-
-    def openwrt_imagebuilder_sha256(self) -> str:
-        return self._require("openwrt", "imagebuilder_sha256")
-
     def openwrt_target(self) -> str:
         return self._require("openwrt", "target")
 
@@ -34,8 +28,8 @@ class Versions:
         return {
             "OPENWRT_RELEASE": self.openwrt_release(),
             "OPENWRT_TARGET": self.openwrt_target(),
-            "OPENWRT_IMAGEBUILDER_ARCHIVE": self.openwrt_imagebuilder_archive(),
-            "OPENWRT_IMAGEBUILDER_SHA256": self.openwrt_imagebuilder_sha256(),
+            "OPENWRT_IMAGEBUILDER_ARCHIVE": self._require("openwrt", "imagebuilder_archive"),
+            "OPENWRT_IMAGEBUILDER_SHA256": self._require("openwrt", "imagebuilder_sha256"),
             "KUBERNETES_VERSION": self._require("kubernetes", "version"),
             "KUBEEDGE_VERSION": self._require("kubeedge", "version"),
             "EDGEMESH_VERSION": self._require("edgemesh", "version"),

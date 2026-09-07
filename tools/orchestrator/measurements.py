@@ -13,10 +13,6 @@ _MGEN_LINE = re.compile(r"^(?P<time>\d{2}:\d{2}:\d{2}\.\d+)\s+(?P<event>[A-Z]+)\
 _FIELD = re.compile(r"(?P<key>\w+)>(?P<value>\S+)")
 
 
-class MeasurementError(ValueError):
-    pass
-
-
 @dataclass(frozen=True)
 class FlowSample:
     node: str
