@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.11.0](https://github.com/vuhnger/kubeedge-testbed/compare/v0.10.0...v0.11.0) (2026-09-07)
+
+
+### Features
+
+* **analysis:** derive reconnect-to-correct and the attribution ladder ([#119](https://github.com/vuhnger/kubeedge-testbed/issues/119)) ([d0cf754](https://github.com/vuhnger/kubeedge-testbed/commit/d0cf754246c5c8a583e079abd8f55f45c7f443a5))
+* **experiments:** add probe partition and pod-churn plans ([#115](https://github.com/vuhnger/kubeedge-testbed/issues/115)) ([693a9ce](https://github.com/vuhnger/kubeedge-testbed/commit/693a9ceb5e03d27315b939477eaae2c5180f724a))
+* **observability:** provision experiment dashboard and grafana access script ([#84](https://github.com/vuhnger/kubeedge-testbed/issues/84)) ([6b6afa9](https://github.com/vuhnger/kubeedge-testbed/commit/6b6afa994746f3c3f48bfdaf5782df3c8fcfd5a6))
+* **orchestrator:** churn the receiver pod and stamp recovery when its replacement is ready ([#92](https://github.com/vuhnger/kubeedge-testbed/issues/92)) ([14b81b1](https://github.com/vuhnger/kubeedge-testbed/commit/14b81b13fa2dbcda047271d1ff5df6a3d902d29a))
+* **orchestrator:** cycles run through disruptors and runs record their arm ([#90](https://github.com/vuhnger/kubeedge-testbed/issues/90)) ([b8cfabe](https://github.com/vuhnger/kubeedge-testbed/commit/b8cfabe5cdaa4542120565e0f57f488f64a4246e))
+* **orchestrator:** drive the probe and collect the convergence spool ([#116](https://github.com/vuhnger/kubeedge-testbed/issues/116)) ([bc369bf](https://github.com/vuhnger/kubeedge-testbed/commit/bc369bf82b4340b9be3e420126e080340d01b8e7))
+* **orchestrator:** ingest the probe and convergence spools ([#113](https://github.com/vuhnger/kubeedge-testbed/issues/113)) ([4ff48ac](https://github.com/vuhnger/kubeedge-testbed/commit/4ff48ac308198170f04c636254e7c822ef1cac10))
+* **orchestrator:** plans declare an arm, a traffic kind and a cycle kind ([#86](https://github.com/vuhnger/kubeedge-testbed/issues/86)) ([736f17e](https://github.com/vuhnger/kubeedge-testbed/commit/736f17e8cb79e778c033fb587b68bae85febb860))
+* **orchestrator:** refuse a run whose arm does not match the cluster ([#88](https://github.com/vuhnger/kubeedge-testbed/issues/88)) ([427e9d6](https://github.com/vuhnger/kubeedge-testbed/commit/427e9d6c2ac2e448d7cc734693e4ba62492ea3bb))
+* **orchestrator:** run idle plans without traffic and still collect cost ([#93](https://github.com/vuhnger/kubeedge-testbed/issues/93)) ([d34f3cc](https://github.com/vuhnger/kubeedge-testbed/commit/d34f3ccb6197ed628423195326c3685a671ce7b1))
+* **service-probe:** add probe, echo and state sampler module ([#89](https://github.com/vuhnger/kubeedge-testbed/issues/89)) ([461518f](https://github.com/vuhnger/kubeedge-testbed/commit/461518fc04944b952c7b6e098a82222dea6476f1))
+* **testbed:** the topology declares the arm and the generator renders the overlays for it ([#94](https://github.com/vuhnger/kubeedge-testbed/issues/94)) ([afe6707](https://github.com/vuhnger/kubeedge-testbed/commit/afe67074ad13ef35d9f159c3c9f0ef57fcc23a65))
+* **traffic:** drive TCP flows and keep protocols apart in the analysis ([#91](https://github.com/vuhnger/kubeedge-testbed/issues/91)) ([61b383f](https://github.com/vuhnger/kubeedge-testbed/commit/61b383f0b852958c6ae0807a0e3b06948e9b4ea1))
+* **workloads:** deploy the echo, probe and state sampler ([#114](https://github.com/vuhnger/kubeedge-testbed/issues/114)) ([07952e8](https://github.com/vuhnger/kubeedge-testbed/commit/07952e8ac56df1506124920fae01efe5dcb020f7))
+
+
+### Bug Fixes
+
+* **ci:** promote to exp from the release run itself ([#82](https://github.com/vuhnger/kubeedge-testbed/issues/82)) ([43607d0](https://github.com/vuhnger/kubeedge-testbed/commit/43607d0519d7c361125ed17fcea72f8eb41baa66))
+* **orchestrator:** copy only the metrics spooled during the run ([#112](https://github.com/vuhnger/kubeedge-testbed/issues/112)) ([2cbfd8b](https://github.com/vuhnger/kubeedge-testbed/commit/2cbfd8b25236b4696c50786644770b24de53fa46))
+* **orchestrator:** reach the cloud node without jumping through itself ([#111](https://github.com/vuhnger/kubeedge-testbed/issues/111)) ([2b52df0](https://github.com/vuhnger/kubeedge-testbed/commit/2b52df0f83d8750c4b079b0aef96074bef1108a3))
+* **service-probe:** take the echo socket deadline from the system clock ([#95](https://github.com/vuhnger/kubeedge-testbed/issues/95)) ([c36903b](https://github.com/vuhnger/kubeedge-testbed/commit/c36903bdfbdccc8c5242c16f394b68d4ae4c1ea8))
+* **workloads:** pin service-probe to the sha that actually built it ([#117](https://github.com/vuhnger/kubeedge-testbed/issues/117)) ([03adb7e](https://github.com/vuhnger/kubeedge-testbed/commit/03adb7e417810739dc5a9c3f9c02846d77de0d47))
+
 ## [0.10.0](https://github.com/vuhnger/kubeedge-testbed/compare/v0.9.0...v0.10.0) (2026-08-25)
 
 
