@@ -802,6 +802,19 @@ def test_only_the_samples_appended_during_the_run_are_copied_off_the_node(monkey
     assert not any(command.startswith("cat ") for command in commands)
 
 
+@pytest.mark.parametrize(
+    "collector_type", [drivers.SpooledNodeMetricsCollector, drivers.SpooledConvergenceCollector]
+)
+def test_a_spool_the_cap_emptied_during_the_run_fails_the_run(monkeypatch, tmp_path, collector_type) -> None:
+    monkeypatch.setattr(
+        drivers, "run_command", lambda argv, timeout_seconds: "12\n" if "ls -l" in argv[-1] else "late line\n"
+    )
+    collector = collector_type(shell=a_remote_shell("edge"), nodes=("edge",))
+
+    with pytest.raises(drivers.CommandFailed, match="held 5000 when the run started"):
+        collector.collect(str(tmp_path), {"edge": 5000})
+
+
 def test_a_baseline_is_measured_before_the_first_impairment(tmp_path: Path) -> None:
     impairment_driver = RecordingImpairmentDriver()
     traffic_driver = RecordingTrafficDriver()

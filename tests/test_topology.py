@@ -222,6 +222,29 @@ def test_the_role_gives_the_root_state_sampler_a_spool_file_it_can_append_to() -
     )
 
 
+def test_the_role_caps_every_spool_that_a_sampler_appends_to_for_the_life_of_the_node() -> None:
+    role = REPOSITORY_ROOT / "infra/ansible/roles/edge_node"
+    defaults = yaml.safe_load((role / "defaults/main.yaml").read_text())
+    tasks = yaml.safe_load((role / "tasks/main.yaml").read_text())
+    capped = next(task for task in tasks if "spool that outgrows its cap" in task["name"])
+
+    assert "{{ edge_spool_directory }}/*.ndjson" in capped["ansible.builtin.raw"]
+    assert "{{ edge_spool_cap_bytes }}" in capped["ansible.builtin.raw"]
+    for daemonset in (EDGE_METRICS_COLLECTOR_DAEMONSET, SERVICE_STATE_DAEMONSET):
+        container = daemonset["spec"]["template"]["spec"]["containers"][0]
+        spool_argument = next(
+            argument for argument in container["args"] if argument.startswith("-spool-path=")
+        )
+        spool_path = Path(spool_argument.removeprefix("-spool-path="))
+        assert (
+            str(spool_path.parent) == defaults["edge_spool_directory"] and spool_path.suffix == ".ndjson"
+        ), (
+            f"{spool_path} grows for as long as the node runs, and outside the capped glob it fills the "
+            "1.9 GB OpenWrt root until every later write on the node, the netem programs included, comes "
+            "out empty"
+        )
+
+
 def test_the_state_sampler_runs_as_root_with_every_capability_dropped() -> None:
     container = SERVICE_STATE_DAEMONSET["spec"]["template"]["spec"]["containers"][0]
     security_context = container["securityContext"]

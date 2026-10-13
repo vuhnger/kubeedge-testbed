@@ -447,6 +447,7 @@ class SpooledNodeMetricsCollector:
         return int(size or 0)
 
     def _read_samples_from(self, node: str, already_spooled_bytes: int) -> str:
+        _require_an_unshrunk_spool(node, self.spool_path, already_spooled_bytes, self._bytes_spooled_on(node))
         samples = self.shell.read(
             node,
             f"tail -c +{already_spooled_bytes + 1} {shlex.quote(self.spool_path)} 2>/dev/null || true",
@@ -486,11 +487,22 @@ class SpooledConvergenceCollector:
         return int(size or 0)
 
     def _read_appended_since(self, node: str, already_spooled_bytes: int) -> str:
+        _require_an_unshrunk_spool(node, self.spool_path, already_spooled_bytes, self._bytes_spooled_on(node))
         return self.shell.read(
             node,
             f"tail -c +{already_spooled_bytes + 1} {shlex.quote(self.spool_path)} 2>/dev/null || true",
             LOG_COPY_TIMEOUT_SECONDS,
         )
+
+
+def _require_an_unshrunk_spool(node: str, spool_path: str, marked_bytes: int, spooled_bytes: int) -> None:
+    if spooled_bytes >= marked_bytes:
+        return
+    raise CommandFailed(
+        f"{spool_path} on {node} holds {spooled_bytes} bytes but held {marked_bytes} when the run "
+        "started, so the size cap emptied it during the run and the lines this run appended "
+        "before that are gone; rerun it"
+    )
 
 
 def _write_each(destination_directory: str, named_contents: Iterable[tuple[str, str]]) -> list[str]:
