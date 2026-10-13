@@ -99,8 +99,8 @@
     set -e
     mkdir -p /etc/crontabs
     printf '%s %s %s\n' '*/10 * * * *' \
-      'for spool in {{ edge_spool_directory }}/*.ndjson; do exec 3<> "$spool" || continue; [ "$(readlink /proc/$$/fd/3)" != "$spool" ] ||' \
-      '[ "$(wc -c <&3)" -le {{ edge_spool_cap_bytes }} ] || : > /proc/$$/fd/3; exec 3>&-; done' \
+      'for spool in {{ edge_spool_directory }}/*.ndjson; do { [ "$(readlink /proc/$$/fd/3)" != "$spool" ] ||' \
+      '[ "$(wc -c <&3)" -le {{ edge_spool_cap_bytes }} ] || : > /proc/$$/fd/3; } 3< "$spool"; done' \
       > /etc/crontabs/root.new
     changed=no
     if cmp -s /etc/crontabs/root.new /etc/crontabs/root; then
