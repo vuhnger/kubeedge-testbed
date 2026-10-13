@@ -30,6 +30,8 @@
     dest: /etc/rancher/k3s/config.yaml
     content: |
       egress-selector-mode: disabled
+      kube-apiserver-arg:
+        - kubelet-certificate-authority=
     owner: root
     group: root
     mode: "0600"
