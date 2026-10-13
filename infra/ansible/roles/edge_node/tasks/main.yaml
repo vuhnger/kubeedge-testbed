@@ -94,8 +94,34 @@
   register: root_spool_files
   changed_when: "'changed' in root_spool_files.stdout"
 
+- name: Empty a spool that outgrows its cap so the samplers never fill the root filesystem
+  ansible.builtin.raw: |
+    set -e
+    mkdir -p /etc/crontabs
+    printf '%s %s %s\n' '*/10 * * * *' \
+      'for spool in {{ edge_spool_directory }}/*.ndjson; do exec 3<> "$spool" || continue; [ "$(readlink /proc/$$/fd/3)" != "$spool" ] ||' \
+      '[ "$(wc -c <&3)" -le {{ edge_spool_cap_bytes }} ] || : > /proc/$$/fd/3; exec 3>&-; done' \
+      > /etc/crontabs/root.new
+    changed=no
+    if cmp -s /etc/crontabs/root.new /etc/crontabs/root; then
+      rm -f /etc/crontabs/root.new
+    else
+      mv /etc/crontabs/root.new /etc/crontabs/root
+      changed=yes
+    fi
+    /etc/init.d/cron enable
+    if [ "${changed}" = yes ] || ! pidof crond > /dev/null; then
+      /etc/init.d/cron restart
+      echo changed
+    else
+      echo unchanged
+    fi
+  register: spool_cap
+  changed_when: "'changed' in spool_cap.stdout"
+
 - name: Install the programs that impair a link and restore it again
   ansible.builtin.raw: |
+    set -e
     mkdir -p /srv/testbed/netem /usr/local/bin
     cat > /usr/local/bin/netem-warden.new <<'WARDEN'
     {{ lookup('file', edge_warden_program) }}
