@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import re
+import subprocess
 from pathlib import Path
 
 import pytest
 import yaml
+from jinja2 import Environment
 from testbed import TopologyError, load_topology, load_versions, render_all
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
@@ -432,3 +435,68 @@ def test_a_traffic_script_takes_its_duration_from_the_plan(path: Path) -> None:
             "run, so a second shorter bound inside the script wins silently and every phase after "
             "it reports a delivery ratio for traffic that was never sent"
         )
+
+
+EDGE_NODE_TASKS = yaml.safe_load(
+    (REPOSITORY_ROOT / "infra/ansible/roles/edge_node/tasks/main.yaml").read_text()
+)
+
+
+@pytest.mark.parametrize(
+    "task",
+    [task for task in EDGE_NODE_TASKS if "'changed' in" in str(task.get("changed_when"))],
+    ids=lambda task: task["name"],
+)
+def test_an_edge_task_that_reports_unchanged_is_not_counted_as_changed(task: dict) -> None:
+    variable = task["register"]
+    condition = Environment().compile_expression(task["changed_when"])
+
+    assert not condition({variable: {"stdout": "unchanged\r\n", "stdout_lines": ["unchanged"]}})
+    assert condition({variable: {"stdout": "changed\r\n", "stdout_lines": ["changed"]}})
+
+
+def test_the_edgecore_configuration_is_left_alone_when_only_the_join_token_rotated(tmp_path: Path) -> None:
+    task = next(task for task in EDGE_NODE_TASKS if task["name"] == "Write the edgecore configuration")
+    script = task["ansible.builtin.raw"].replace("/etc/kubeedge/config", str(tmp_path))
+
+    def provision(address: str, token: str) -> str:
+        rendered = f"modules:\n  edgeHub:\n    server: {address}\n    token: {token}\n"
+        body = re.sub(r"\{\{ lookup\('template'.*?\}\}", lambda _: rendered, script)
+        return subprocess.run(["sh", "-c", body], capture_output=True, text=True, check=True).stdout.strip()
+
+    assert provision("10.0.0.1", "first") == "written"
+    (tmp_path / "edgecore.yaml").write_text("the full configuration edgecore writes back on start\n")
+    assert provision("10.0.0.1", "second") == "unchanged"
+    assert provision("10.0.0.2", "second") == "written"
+    (tmp_path / "edgecore.yaml").unlink()
+    assert provision("10.0.0.2", "second") == "written"
+
+
+def test_no_edge_task_calls_a_program_the_openwrt_image_does_not_ship() -> None:
+    for task in EDGE_NODE_TASKS:
+        assert not re.search(r"\bstat -c\b", str(task.get("ansible.builtin.raw", ""))), task["name"]
+
+
+def test_dnsmasq_is_left_alone_when_it_already_binds_to_the_management_networks(tmp_path: Path) -> None:
+    name = "Bind dnsmasq only to the management networks"
+    task = next(task for task in EDGE_NODE_TASKS if task["name"] == name)
+    uci = tmp_path / "uci"
+    uci.write_text(
+        "#!/bin/sh\n"
+        'case "$1 $2" in\n'
+        '  "show network") printf "%s\\n" network.mgmt0=interface network.lan=interface '
+        "network.mgmt06=interface ;;\n"
+        '  "-q get") echo "mgmt0 mgmt06" ;;\n'
+        "  *) exit 1 ;;\n"
+        "esac\n"
+    )
+    uci.chmod(0o755)
+    result = subprocess.run(
+        ["sh", "-c", task["ansible.builtin.raw"]],
+        capture_output=True,
+        text=True,
+        env={"PATH": f"{tmp_path}:/usr/bin:/bin"},
+        check=True,
+    )
+
+    assert result.stdout.strip() == "unchanged"
