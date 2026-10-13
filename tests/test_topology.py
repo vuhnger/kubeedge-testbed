@@ -192,17 +192,37 @@ def test_workloads_that_schedule_on_edge_nodes_are_labelled_for_edge_dns(path: P
             )
 
 
-def test_the_metrics_collector_runs_as_the_user_that_owns_its_spool() -> None:
-    defaults_path = REPOSITORY_ROOT / "infra/ansible/roles/edge_node/defaults/main.yaml"
-
+def test_the_metrics_collector_runs_as_root_with_only_the_capability_to_read_pss() -> None:
     container = EDGE_METRICS_COLLECTOR_DAEMONSET["spec"]["template"]["spec"]["containers"][0]
-    declared_user = container["securityContext"]["runAsUser"]
+    security_context = container["securityContext"]
 
-    expected_owner = yaml.safe_load(defaults_path.read_text())["edge_spool_owner_uid"]
+    assert security_context["runAsUser"] == 0, (
+        "reading smaps_rollup of another process needs CAP_SYS_PTRACE in the effective set, which "
+        "a non-root user never gets under no_new_privs, so the collector falls back to RSS"
+    )
+    assert security_context["capabilities"] == {"drop": ["ALL"], "add": ["SYS_PTRACE"]}, (
+        "the collector needs SYS_PTRACE to read PSS and no other capability"
+    )
 
-    assert declared_user == expected_owner, (
-        f"the collector runs as {declared_user} but the role gives its spool directory to "
-        f"{expected_owner}, so it cannot write the samples it collects"
+
+@pytest.mark.parametrize(
+    "daemonset",
+    [EDGE_METRICS_COLLECTOR_DAEMONSET, SERVICE_STATE_DAEMONSET],
+    ids=["edge-metrics-collector", "service-state"],
+)
+def test_the_role_gives_every_root_sampler_a_spool_file_it_can_append_to(daemonset: dict) -> None:
+    defaults_path = REPOSITORY_ROOT / "infra/ansible/roles/edge_node/defaults/main.yaml"
+    defaults = yaml.safe_load(defaults_path.read_text())
+
+    container = daemonset["spec"]["template"]["spec"]["containers"][0]
+    spool_argument = next(argument for argument in container["args"] if argument.startswith("-spool-path="))
+    spool_path = Path(spool_argument.removeprefix("-spool-path="))
+
+    assert container["securityContext"]["runAsUser"] == 0
+    assert str(spool_path.parent) == defaults["edge_spool_directory"]
+    assert spool_path.name in defaults["edge_root_spool_files"], (
+        f"root without DAC_OVERRIDE cannot create {spool_path.name} in a directory owned by "
+        f"{defaults['edge_spool_owner_uid']}, so the role must create it root-owned"
     )
 
 
