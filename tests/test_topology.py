@@ -230,10 +230,11 @@ def test_the_role_caps_every_spool_that_a_sampler_appends_to_for_the_life_of_the
 
     assert "{{ edge_spool_directory }}/*.ndjson" in capped["ansible.builtin.raw"]
     assert "{{ edge_spool_cap_bytes }}" in capped["ansible.builtin.raw"]
-    assert '[ -L "$spool" ] ||' in capped["ansible.builtin.raw"], (
+    assert '[ "$(readlink /proc/$$/fd/3)" != "$spool" ] ||' in capped["ansible.builtin.raw"], (
         "the spool directory belongs to the non-root workloads, so a root cron that follows a symlink "
-        "they plant there would empty any file on the node"
+        "they plant or swap in there would empty any file on the node"
     )
+    assert ": > /proc/$$/fd/3" in capped["ansible.builtin.raw"]
     for daemonset in (EDGE_METRICS_COLLECTOR_DAEMONSET, SERVICE_STATE_DAEMONSET):
         container = daemonset["spec"]["template"]["spec"]["containers"][0]
         spool_argument = next(
