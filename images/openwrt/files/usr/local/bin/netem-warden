@@ -37,7 +37,9 @@ restore_if_expired() {
     [ "${now}" -lt "${deadline}" ] && return
 
     interface="$(basename "${deadline_file}" .deadline)"
-    tc qdisc del dev "${interface}" root 2>/dev/null
+    if tc qdisc del dev "${interface}" root 2>/dev/null; then
+        printf 'restored %s\n' "$(jq -n now)" >> "${DEADLINE_DIRECTORY}/${interface}.window"
+    fi
     rm -f "${deadline_file}"
     logger -t netem-warden "restored ${interface}, its deadline had passed"
 }
