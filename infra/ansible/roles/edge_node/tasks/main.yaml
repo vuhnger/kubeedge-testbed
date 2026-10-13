@@ -99,7 +99,7 @@
     set -e
     mkdir -p /etc/crontabs
     printf '%s %s\n' '*/10 * * * *' \
-      'for spool in {{ edge_spool_directory }}/*.ndjson; do [ "$(wc -c < "$spool")" -le {{ edge_spool_cap_bytes }} ] || : > "$spool"; done' \
+      'for spool in {{ edge_spool_directory }}/*.ndjson; do [ -L "$spool" ] || [ "$(wc -c < "$spool")" -le {{ edge_spool_cap_bytes }} ] || : > "$spool"; done' \
       > /etc/crontabs/root.new
     changed=no
     if cmp -s /etc/crontabs/root.new /etc/crontabs/root; then
