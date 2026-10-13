@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import shlex
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import NamedTuple
@@ -778,26 +779,37 @@ def test_a_node_with_an_empty_spool_refuses_to_pass_as_zero_cost(monkeypatch) ->
         collector.collect("/tmp/run", {"edge": 0})
 
 
-def test_only_the_samples_appended_during_the_run_are_copied_off_the_node(monkeypatch, tmp_path) -> None:
+@pytest.mark.parametrize(
+    "collector_type", [drivers.SpooledNodeMetricsCollector, drivers.SpooledConvergenceCollector]
+)
+def test_marking_the_run_start_empties_the_spool_so_idle_samples_never_pile_up(
+    monkeypatch, tmp_path, collector_type
+) -> None:
     commands: list[str] = []
 
     def record(argv: list[str], timeout_seconds: int) -> str:
         command = argv[-1]
         commands.append(command)
+        if command.startswith("[ ! -f "):
+            return "37\n"
         if command.startswith("ls -l"):
-            return "598412707\n"
+            return "4096\n"
         return "a sample line\n"
 
     monkeypatch.setattr(drivers, "run_command", record)
-    collector = drivers.SpooledNodeMetricsCollector(shell=a_remote_shell("edge"), nodes=("edge",))
+    collector = collector_type(shell=a_remote_shell("edge"), nodes=("edge",))
+    spool_path = shlex.quote(collector.spool_path)
 
     marks = collector.mark()
     collector.collect(str(tmp_path), marks)
 
-    assert marks == {"edge": 598412707}
-    assert any(command.startswith("tail -c +598412708 ") for command in commands), (
-        "the spool grows for the life of the node, so copying it whole runs past the transfer "
-        "timeout; only the bytes appended during the run may cross the link"
+    assert f": > {spool_path}; ls -l {spool_path}" in commands[0], (
+        "the samplers write every few seconds while the testbed sits idle between runs, so the "
+        "spool is emptied when a run starts instead of carrying weeks of samples no run reads"
+    )
+    assert marks == {"edge": 37}
+    assert any(command.startswith("tail -c +38 ") for command in commands), (
+        "a sample can land between emptying the spool and measuring it, and it predates the run"
     )
     assert not any(command.startswith("cat ") for command in commands)
 
