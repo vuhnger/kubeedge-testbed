@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.11.1](https://github.com/vuhnger/kubeedge-testbed/compare/v0.11.0...v0.11.1) (2026-10-13)
+
+
+### Bug Fixes
+
+* **metrics:** let the root state sampler write its spool ([#122](https://github.com/vuhnger/kubeedge-testbed/issues/122)) ([20de26e](https://github.com/vuhnger/kubeedge-testbed/commit/20de26ea336e0d54c31bc24b24e08958a9ef523a)), closes [#118](https://github.com/vuhnger/kubeedge-testbed/issues/118)
+* **orchestrator:** record the partition window the node stamped ([#123](https://github.com/vuhnger/kubeedge-testbed/issues/123)) ([50e91ab](https://github.com/vuhnger/kubeedge-testbed/commit/50e91abb55e41cc88301c38113a59ac27b460657))
+
 ## [0.11.0](https://github.com/vuhnger/kubeedge-testbed/compare/v0.10.0...v0.11.0) (2026-09-07)
 
 
