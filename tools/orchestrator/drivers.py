@@ -6,7 +6,7 @@ import subprocess
 import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 from .plan import Impairment
@@ -35,6 +35,7 @@ CONVERGENCE_SPOOL_PATH = "/srv/testbed/convergence.ndjson"
 
 
 SSH_TRANSPORT_FAILURE_EXIT_CODE = 255
+PARTITION_WINDOW_EVENTS = frozenset({"impaired", "restored"})
 
 
 class CommandFailed(RuntimeError):
@@ -146,6 +147,8 @@ class SshNetemDriver:
     schedule_timeout_seconds: int = 15
     partition_confirmation_seconds: int = 5
     hold_program: str = "/usr/local/bin/netem-hold"
+    window_directory: str = "/srv/testbed/netem"
+    window_timeout_seconds: int = 15
 
     def apply(
         self,
@@ -197,12 +200,47 @@ class SshNetemDriver:
         deadline = time.monotonic() + self.reachability_timeout_seconds
         while True:
             try:
-                self._read(node_name, f"tc qdisc del dev {interface} root 2>/dev/null || true")
+                self._read(node_name, self._restore_and_stamp(interface))
                 return
             except CommandFailed:
                 if time.monotonic() >= deadline:
                     raise
                 time.sleep(5)
+
+    def _restore_and_stamp(self, interface: str) -> str:
+        return (
+            f"if tc qdisc del dev {interface} root 2>/dev/null; then "
+            f"printf 'restored %s\\n' \"$(jq -n now)\" >> {self._window_path(interface)}; fi; true"
+        )
+
+    def observed_window(self, node_name: str, interface: str) -> tuple[datetime, datetime]:
+        deadline = time.monotonic() + self.window_timeout_seconds
+        while True:
+            stamps = self._window_stamps(node_name, interface)
+            if stamps.keys() >= PARTITION_WINDOW_EVENTS:
+                return stamps["impaired"], stamps["restored"]
+            if time.monotonic() >= deadline:
+                missing = sorted(PARTITION_WINDOW_EVENTS - stamps.keys())
+                raise CommandFailed(
+                    f"{node_name} has no {missing} stamp for {interface} after "
+                    f"{self.window_timeout_seconds}s, and a partition is only measured when the "
+                    "node stamped both when the impairment took effect and when it was lifted"
+                )
+            time.sleep(1)
+
+    def _window_stamps(self, node_name: str, interface: str) -> dict[str, datetime]:
+        listing = self._read(node_name, f"cat {self._window_path(interface)} 2>/dev/null || true")
+        stamps: dict[str, datetime] = {}
+        for line in listing.splitlines():
+            event, _, epoch = line.partition(" ")
+            try:
+                stamps.setdefault(event, datetime.fromtimestamp(float(epoch), UTC))
+            except ValueError as error:
+                raise CommandFailed(f"{node_name} wrote an unreadable window stamp '{line}'") from error
+        return stamps
+
+    def _window_path(self, interface: str) -> str:
+        return f"{self.window_directory}/{interface}.window"
 
     def _require_no_impairment_in_flight(self, node_name: str, interface: str) -> None:
         deadline = time.monotonic() + self.reachability_timeout_seconds

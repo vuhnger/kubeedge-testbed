@@ -112,6 +112,8 @@ class Disruptor(Protocol):
 
     def restore(self, target_node: str) -> None: ...
 
+    def observe(self, target_node: str, outage: Outage) -> Outage: ...
+
 
 class TrafficDriver(Protocol):
     def start(self, script_name: str, duration_seconds: int) -> None: ...
@@ -217,9 +219,10 @@ class ExperimentRunner:
             )
             disruptor = self._disruptor_by_cycle_kind[cycle.kind]
 
-            outage = disruptor.disrupt(cycle)
-            self._sleep_until(outage.ended_at)
+            planned = disruptor.disrupt(cycle)
+            self._sleep_until(planned.ended_at)
             disruptor.restore(cycle.target_node)
+            outage = disruptor.observe(cycle.target_node, planned)
             self._sleep(cycle.recover_seconds)
 
             completed.append(

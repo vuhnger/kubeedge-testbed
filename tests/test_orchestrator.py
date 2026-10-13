@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import NamedTuple
 
@@ -37,9 +37,15 @@ CHURN_CYCLE = {
 FULL_PARTITION = Impairment(delay_ms=0, jitter_ms=0, loss_percent=100.0)
 
 
+NETEM_LANDS_AFTER = timedelta(milliseconds=250)
+WARDEN_LIFTS_AFTER_THE_HOLD = timedelta(milliseconds=500)
+
+
 class RecordingImpairmentDriver:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str, str]] = []
+        self.clock: FrozenClock | None = None
+        self.window: tuple[datetime, datetime] | None = None
 
     def apply(
         self,
@@ -49,9 +55,18 @@ class RecordingImpairmentDriver:
         restore_after_seconds: int,
     ) -> None:
         self.calls.append(("apply", node_name, interface))
+        if self.clock:
+            impaired_at = self.clock() + NETEM_LANDS_AFTER
+            hold = timedelta(seconds=restore_after_seconds)
+            self.window = (impaired_at, impaired_at + hold + WARDEN_LIFTS_AFTER_THE_HOLD)
 
     def clear(self, node_name: str, interface: str) -> None:
         self.calls.append(("clear", node_name, interface))
+
+    def observed_window(self, node_name: str, interface: str) -> tuple[datetime, datetime]:
+        self.calls.append(("observed_window", node_name, interface))
+        assert self.window, "the fake stamps a window only when the runner hands it a clock"
+        return self.window
 
 
 class RecordingTrafficDriver:
@@ -131,6 +146,7 @@ def build_runner(
     node_metrics_collector=None,
     convergence_collector=None,
 ) -> ExperimentRunner:
+    impairment_driver.clock = clock
     testbed = MeasuredTestbed(
         disruptor_by_cycle_kind={
             "partition": NetemDisruptor(
@@ -178,9 +194,8 @@ def test_a_run_impairs_once_per_repetition_and_records_where_and_under_what_it_r
     )
     assert record.collected_node_metrics == [f"{logs}/edge.metrics.ndjson"]
     assert all(cycle.kind == "partition" for cycle in record.cycles)
-    assert not any(cycle.recovery_observed for cycle in record.cycles), (
-        "netem restores itself on the node at a planned deadline; calling that observed would "
-        "lend the recovery timestamp a precision nobody measured"
+    assert all(cycle.recovery_observed for cycle in record.cycles), (
+        "the node stamps when netem took effect and when it was lifted, so the window is measured"
     )
     assert record.arm == "edgemesh"
     assert record.traffic_kind == "mgen"
@@ -233,6 +248,9 @@ def test_the_runner_asks_the_disruptor_for_the_cycle_kind(tmp_path: Path) -> Non
 
         def restore(self, target_node: str) -> None:
             self.calls.append(("restore", target_node))
+
+        def observe(self, target_node: str, outage: Outage) -> Outage:
+            return outage
 
     clock = FrozenClock()
     churn = RecordingDisruptor()
@@ -554,6 +572,44 @@ def test_the_node_is_handed_the_hold_and_the_impairment_and_schedules_its_own_re
     )
 
 
+def test_the_window_is_read_from_the_stamps_the_node_wrote(monkeypatch) -> None:
+    window = "impaired 1787572801.25\nrestored 1787572806.75\n"
+    driver = a_netem_driver(monkeypatch, lambda argv, timeout_seconds: window)
+
+    impaired_at, restored_at = driver.observed_window("edge", "eth0")
+
+    assert impaired_at == datetime(2026, 8, 24, 12, 0, 1, 250000, tzinfo=UTC)
+    assert (restored_at - impaired_at).total_seconds() == 5.5
+
+
+def test_a_window_the_node_never_closed_fails_the_cycle(monkeypatch) -> None:
+    driver = a_netem_driver(
+        monkeypatch, lambda argv, timeout_seconds: "impaired 1787572801.25\n", window_timeout_seconds=0
+    )
+
+    with pytest.raises(drivers.CommandFailed, match="'restored'"):
+        driver.observed_window("edge", "eth0")
+
+
+def test_lifting_the_impairment_stamps_the_window_only_when_netem_was_still_there(monkeypatch) -> None:
+    issued: list[str] = []
+    driver = a_netem_driver(monkeypatch, lambda argv, timeout_seconds: issued.append(argv[-1]) or "")
+
+    driver.clear("edge", "eth0")
+
+    assert issued == [
+        "if tc qdisc del dev eth0 root 2>/dev/null; then printf 'restored %s\\n' \"$(jq -n now)\" "
+        ">> /srv/testbed/netem/eth0.window; fi; true"
+    ], "the warden may already have lifted it, and only whoever lifted it knows when"
+
+
+def test_a_stamp_without_a_time_fails_the_cycle(monkeypatch) -> None:
+    driver = a_netem_driver(monkeypatch, lambda argv, timeout_seconds: "impaired \nrestored 1787572806.75\n")
+
+    with pytest.raises(drivers.CommandFailed, match="unreadable window stamp 'impaired '"):
+        driver.observed_window("edge", "eth0")
+
+
 TRAFFIC_ROLE_LABEL = "testbed.thesis.uio.no/traffic-role"
 INVENTORY_HOSTS = (
     ("unit-cloud-1", "cloud", "debian", None, "10.0.0.1"),
@@ -673,10 +729,8 @@ def test_the_jump_host_itself_is_reached_without_jumping(monkeypatch) -> None:
     assert "ProxyJump=root@10.0.0.2" in commands[1]
 
 
-def test_confirming_the_partition_does_not_extend_the_hold(tmp_path: Path) -> None:
+def test_the_cycle_window_is_the_one_the_node_stamped(tmp_path: Path) -> None:
     clock = FrozenClock()
-
-    applied_at: list[datetime] = []
 
     class SlowToConfirmDriver(RecordingImpairmentDriver):
         def apply(
@@ -687,21 +741,20 @@ def test_confirming_the_partition_does_not_extend_the_hold(tmp_path: Path) -> No
             restore_after_seconds: int,
         ) -> None:
             super().apply(node_name, interface, impairment, restore_after_seconds)
-            applied_at.append(clock())
             clock.advance(3)
 
+    driver = SlowToConfirmDriver()
     plan = load_plan(write_plan(tmp_path, MINIMAL_PLAN))
-    hold_seconds = plan.cycles[0].hold_seconds
-    record = build_runner(SlowToConfirmDriver(), RecordingTrafficDriver(), clock).run(
-        plan, str(tmp_path / "logs")
-    )
+    record = build_runner(driver, RecordingTrafficDriver(), clock).run(plan, str(tmp_path / "logs"))
 
-    cycle = record.cycles[0]
-    assert cycle.impaired_at == applied_at[0], (
-        "the node starts counting down when the impairment lands, so a window that opens once "
-        "the confirmation is done reports a partition that had already begun"
+    cycle = record.cycles[-1]
+    assert (cycle.impaired_at, cycle.recovered_at) == driver.window, (
+        "the orchestrator only knows when it asked and how long the warden should wait; the node "
+        "knows when netem took effect and when it was lifted"
     )
-    assert (cycle.recovered_at - cycle.impaired_at).total_seconds() == hold_seconds
+    assert driver.calls.index(("observed_window", cycle.target_node, "eth0")) > driver.calls.index(
+        ("clear", cycle.target_node, "eth0")
+    ), "a partitioned node cannot be asked for its window until the link is back"
 
 
 def test_a_run_whose_traffic_never_arrives_is_refused(tmp_path: Path) -> None:
