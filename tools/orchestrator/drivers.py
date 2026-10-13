@@ -428,7 +428,7 @@ class SpooledNodeMetricsCollector:
     spool_path: str = "/srv/testbed/metrics.ndjson"
 
     def mark(self) -> dict[str, int]:
-        return {node: self._bytes_spooled_on(node) for node in self.nodes}
+        return {node: _empty_the_spool_on(self.shell, node, self.spool_path) for node in self.nodes}
 
     def collect(self, destination_directory: str, marks: Mapping[str, int]) -> list[str]:
         return _write_each(
@@ -468,7 +468,7 @@ class SpooledConvergenceCollector:
     spool_path: str = CONVERGENCE_SPOOL_PATH
 
     def mark(self) -> dict[str, int]:
-        return {node: self._bytes_spooled_on(node) for node in self.nodes}
+        return {node: _empty_the_spool_on(self.shell, node, self.spool_path) for node in self.nodes}
 
     def collect(self, destination_directory: str, marks: Mapping[str, int]) -> list[str]:
         return _write_each(
@@ -493,6 +493,14 @@ class SpooledConvergenceCollector:
             f"tail -c +{already_spooled_bytes + 1} {shlex.quote(self.spool_path)} 2>/dev/null || true",
             LOG_COPY_TIMEOUT_SECONDS,
         )
+
+
+def _empty_the_spool_on(shell: RemoteShell, node: str, spool_path: str) -> int:
+    quoted = shlex.quote(spool_path)
+    size = shell.read(
+        node, f"[ ! -f {quoted} ] || : > {quoted}; ls -l {quoted} 2>/dev/null | awk '{{print $5}}'"
+    ).strip()
+    return int(size or 0)
 
 
 def _require_an_unshrunk_spool(node: str, spool_path: str, marked_bytes: int, spooled_bytes: int) -> None:
