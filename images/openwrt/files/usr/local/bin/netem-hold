@@ -11,9 +11,13 @@ seconds_since_boot() {
     sed 's/[.].*//' /proc/uptime
 }
 
+WINDOW_FILE="${DEADLINE_DIRECTORY}/${INTERFACE}.window"
+
 mkdir -p "${DEADLINE_DIRECTORY}"
+rm -f "${WINDOW_FILE}"
 boot_seconds="$(seconds_since_boot)"
 printf '%s' "$((boot_seconds + HOLD_SECONDS))" > "${DEADLINE_DIRECTORY}/${INTERFACE}.deadline"
 
 tc qdisc replace dev "${INTERFACE}" root netem "$@"
+printf 'impaired %s\n' "$(jq -n now)" > "${WINDOW_FILE}"
 echo impaired

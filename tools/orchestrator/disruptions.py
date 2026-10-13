@@ -80,6 +80,9 @@ class PodChurnDisruptor:
     def restore(self, target_node: str) -> None:
         self._the_only_ready_pod_on(target_node)
 
+    def observe(self, _target_node: str, outage: Outage) -> Outage:
+        return outage
+
     def _the_only_ready_pod_on(self, node_name: str) -> ObservedPod:
         ready = [pod for pod in self._pods_on(node_name) if pod.ready]
         if len(ready) != 1:
@@ -142,3 +145,9 @@ class NetemDisruptor:
         interface = self.data_interface_of(target_node)
         logger.info("restoring %s on %s", target_node, interface)
         self.netem.clear(target_node, interface)
+
+    def observe(self, target_node: str, _outage: Outage) -> Outage:
+        impaired_at, restored_at = self.netem.observed_window(
+            target_node, self.data_interface_of(target_node)
+        )
+        return Outage(began_at=impaired_at, ended_at=restored_at, end_was_observed=True)
