@@ -62,28 +62,28 @@
     done
     echo changed
   register: node_resolver
-  changed_when: "'changed' in node_resolver.stdout"
+  changed_when: "'changed' in node_resolver.stdout_lines"
 
 - name: Let the workloads that do not run as root write their spools
   ansible.builtin.raw: >
     changed=no;
     for directory in {{ edge_spool_directory }} {{ edge_spool_directory }}/mgen {{ edge_spool_directory }}/probe; do
       mkdir -p "${directory}";
-      if [ "$(stat -c %u "${directory}")" != "{{ edge_spool_owner_uid }}" ]; then
+      if [ "$(ls -nd "${directory}" | awk '{print $3}')" != "{{ edge_spool_owner_uid }}" ]; then
         chown {{ edge_spool_owner_uid }}:{{ edge_spool_owner_uid }} "${directory}";
         changed=yes;
       fi;
     done;
     if [ "${changed}" = yes ]; then echo changed; else echo unchanged; fi
   register: spool_directory
-  changed_when: "'changed' in spool_directory.stdout"
+  changed_when: "'changed' in spool_directory.stdout_lines"
 
 - name: Give the samplers that run as root a spool file they can append to without DAC_OVERRIDE
   ansible.builtin.raw: >
     changed=no;
     for file in {{ edge_root_spool_files | join(' ') }}; do
       path="{{ edge_spool_directory }}/${file}";
-      if [ ! -e "${path}" ] || [ "$(stat -c %u "${path}")" != 0 ]; then
+      if [ ! -e "${path}" ] || [ "$(ls -nd "${path}" | awk '{print $3}')" != 0 ]; then
         touch "${path}";
         chown 0:0 "${path}";
         chmod 0644 "${path}";
@@ -92,7 +92,7 @@
     done;
     if [ "${changed}" = yes ]; then echo changed; else echo unchanged; fi
   register: root_spool_files
-  changed_when: "'changed' in root_spool_files.stdout"
+  changed_when: "'changed' in root_spool_files.stdout_lines"
 
 - name: Empty a spool that outgrows its cap so the samplers never fill the root filesystem
   ansible.builtin.raw: |
@@ -117,7 +117,7 @@
       echo unchanged
     fi
   register: spool_cap
-  changed_when: "'changed' in spool_cap.stdout"
+  changed_when: "'changed' in spool_cap.stdout_lines"
 
 - name: Install the programs that impair a link and restore it again
   ansible.builtin.raw: |
@@ -152,7 +152,7 @@
       echo unchanged
     fi
   register: netem_warden
-  changed_when: "'changed' in netem_warden.stdout"
+  changed_when: "'changed' in netem_warden.stdout_lines"
 
 - name: Open the EdgeMesh tunnel port to the other testbed nodes
   ansible.builtin.raw: |
@@ -191,7 +191,7 @@
          | reject('equalto', hostvars[inventory_hostname].ansible_host)
          | list }}
   register: edgemesh_tunnel_rule
-  changed_when: "'changed' in edgemesh_tunnel_rule.stdout"
+  changed_when: "'changed' in edgemesh_tunnel_rule.stdout_lines"
 
 - name: Write the edgecore configuration
   ansible.builtin.raw: |
@@ -199,11 +199,13 @@
     cat > /etc/kubeedge/config/edgecore.yaml.new <<'EDGECORE'
     {{ lookup('template', 'edgecore.yaml.j2', template_vars={'cloudhub_address': cloudhub_address, 'join_token': join_token.stdout | trim}) }}
     EDGECORE
-    if cmp -s /etc/kubeedge/config/edgecore.yaml.new /etc/kubeedge/config/edgecore.yaml; then
-      rm /etc/kubeedge/config/edgecore.yaml.new
+    grep -v '^    token: ' /etc/kubeedge/config/edgecore.yaml.new > /etc/kubeedge/config/edgecore.yaml.rendered.new
+    if [ -f /etc/kubeedge/config/edgecore.yaml ] && cmp -s /etc/kubeedge/config/edgecore.yaml.rendered.new /etc/kubeedge/config/edgecore.yaml.rendered; then
+      rm /etc/kubeedge/config/edgecore.yaml.new /etc/kubeedge/config/edgecore.yaml.rendered.new
       echo unchanged
     else
       mv /etc/kubeedge/config/edgecore.yaml.new /etc/kubeedge/config/edgecore.yaml
+      mv /etc/kubeedge/config/edgecore.yaml.rendered.new /etc/kubeedge/config/edgecore.yaml.rendered
       echo written
     fi
   register: edgecore_config
@@ -252,7 +254,7 @@
       exit 1
     fi
     current=$(uci -q get dhcp.@dnsmasq[0].interface | tr '\n' ' ')
-    if [ "${current}" = "${wanted% }" ]; then
+    if [ "${current}" = "${wanted}" ]; then
       echo unchanged
       exit 0
     fi
@@ -265,7 +267,7 @@
     /etc/init.d/dnsmasq restart
     echo changed
   register: dnsmasq_scope
-  changed_when: "'changed' in dnsmasq_scope.stdout"
+  changed_when: "'changed' in dnsmasq_scope.stdout_lines"
 
 - name: Write the CNI configuration
   ansible.builtin.raw: |
