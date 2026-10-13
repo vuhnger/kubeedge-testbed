@@ -64,7 +64,7 @@
   register: node_resolver
   changed_when: "'changed' in node_resolver.stdout"
 
-- name: Let the metrics collector write its spool without running as root
+- name: Let the workloads that do not run as root write their spools
   ansible.builtin.raw: >
     changed=no;
     for directory in {{ edge_spool_directory }} {{ edge_spool_directory }}/mgen {{ edge_spool_directory }}/probe; do
@@ -77,6 +77,22 @@
     if [ "${changed}" = yes ]; then echo changed; else echo unchanged; fi
   register: spool_directory
   changed_when: "'changed' in spool_directory.stdout"
+
+- name: Give the samplers that run as root a spool file they can append to without DAC_OVERRIDE
+  ansible.builtin.raw: >
+    changed=no;
+    for file in {{ edge_root_spool_files | join(' ') }}; do
+      path="{{ edge_spool_directory }}/${file}";
+      if [ ! -e "${path}" ] || [ "$(stat -c %u "${path}")" != 0 ]; then
+        touch "${path}";
+        chown 0:0 "${path}";
+        chmod 0644 "${path}";
+        changed=yes;
+      fi;
+    done;
+    if [ "${changed}" = yes ]; then echo changed; else echo unchanged; fi
+  register: root_spool_files
+  changed_when: "'changed' in root_spool_files.stdout"
 
 - name: Install the programs that impair a link and restore it again
   ansible.builtin.raw: |

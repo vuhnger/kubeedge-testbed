@@ -206,6 +206,22 @@ def test_the_metrics_collector_runs_as_the_user_that_owns_its_spool() -> None:
     )
 
 
+def test_the_role_gives_the_root_state_sampler_a_spool_file_it_can_append_to() -> None:
+    defaults_path = REPOSITORY_ROOT / "infra/ansible/roles/edge_node/defaults/main.yaml"
+    defaults = yaml.safe_load(defaults_path.read_text())
+
+    container = SERVICE_STATE_DAEMONSET["spec"]["template"]["spec"]["containers"][0]
+    spool_argument = next(argument for argument in container["args"] if argument.startswith("-spool-path="))
+    spool_path = Path(spool_argument.removeprefix("-spool-path="))
+
+    assert container["securityContext"]["runAsUser"] == 0
+    assert str(spool_path.parent) == defaults["edge_spool_directory"]
+    assert spool_path.name in defaults["edge_root_spool_files"], (
+        f"root without DAC_OVERRIDE cannot create {spool_path.name} in a directory owned by "
+        f"{defaults['edge_spool_owner_uid']}, so the role must create it root-owned"
+    )
+
+
 def test_the_state_sampler_runs_as_root_with_every_capability_dropped() -> None:
     container = SERVICE_STATE_DAEMONSET["spec"]["template"]["spec"]["containers"][0]
     security_context = container["securityContext"]
