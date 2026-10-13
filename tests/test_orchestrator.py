@@ -600,7 +600,14 @@ def test_lifting_the_impairment_stamps_the_window_only_when_netem_was_still_ther
     assert issued == [
         "if tc qdisc del dev eth0 root 2>/dev/null; then printf 'restored %s\\n' \"$(jq -n now)\" "
         ">> /srv/testbed/netem/eth0.window; fi; true"
-    ], "the warden may already have lifted it, and a second stamp would close the window late"
+    ], "the warden may already have lifted it, and only whoever lifted it knows when"
+
+
+def test_a_stamp_without_a_time_fails_the_cycle(monkeypatch) -> None:
+    driver = a_netem_driver(monkeypatch, lambda argv, timeout_seconds: "impaired \nrestored 1787572806.75\n")
+
+    with pytest.raises(drivers.CommandFailed, match="unreadable window stamp 'impaired '"):
+        driver.observed_window("edge", "eth0")
 
 
 TRAFFIC_ROLE_LABEL = "testbed.thesis.uio.no/traffic-role"

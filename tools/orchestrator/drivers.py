@@ -233,7 +233,10 @@ class SshNetemDriver:
         stamps: dict[str, datetime] = {}
         for line in listing.splitlines():
             event, _, epoch = line.partition(" ")
-            stamps.setdefault(event, datetime.fromtimestamp(float(epoch), UTC))
+            try:
+                stamps.setdefault(event, datetime.fromtimestamp(float(epoch), UTC))
+            except ValueError as error:
+                raise CommandFailed(f"{node_name} wrote an unreadable window stamp '{line}'") from error
         return stamps
 
     def _window_path(self, interface: str) -> str:
