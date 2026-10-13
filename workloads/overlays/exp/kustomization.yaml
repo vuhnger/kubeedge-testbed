@@ -6,8 +6,8 @@ resources:
 
 images:
   - name: ghcr.io/vuhnger/mgen
-    newTag: "0.11.0"
+    newTag: "0.11.1"
   - name: ghcr.io/vuhnger/edge-metrics-collector
-    newTag: "0.11.0"
+    newTag: "0.11.1"
   - name: ghcr.io/vuhnger/service-probe
-    newTag: "0.11.0"
+    newTag: "0.11.1"
