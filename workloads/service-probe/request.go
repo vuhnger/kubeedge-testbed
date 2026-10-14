@@ -54,6 +54,7 @@ func ParseRequest(content string) (RunRequest, error) {
 	return RunRequest{RunID: runID, Profile: profile, Duration: time.Duration(seconds) * time.Second}, nil
 }
 
+// Service-probe for the file containing the run id, profile etc.
 func WatchForRequests(
 	ctx context.Context,
 	directory string,

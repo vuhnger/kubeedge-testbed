@@ -1,5 +1,6 @@
+# Defines the experiment configuration
 name: exp-probe-partition
-environment: exp
+environment: exp 
 repetitions: 5
 baseline_seconds: 45
 

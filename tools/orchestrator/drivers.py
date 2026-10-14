@@ -138,6 +138,7 @@ class KubectlOnCloudNode:
         return self.shell.read(self.cloud_node, f"{self.program} {arguments}", self.timeout_seconds)
 
 
+# Driver for tc netem
 @dataclass(frozen=True)
 class SshNetemDriver:
     shell: RemoteShell
@@ -372,7 +373,7 @@ class SpooledMgenDriver:
     def _remote(self, node_name: str, command: str, timeout_seconds: int = COMMAND_TIMEOUT_SECONDS) -> str:
         return self.shell.read(node_name, command, timeout_seconds)
 
-
+# Writes one record per attempt
 @dataclass(frozen=True)
 class ProbeDriver:
     shell: RemoteShell
