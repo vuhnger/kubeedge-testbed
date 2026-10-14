@@ -40,11 +40,11 @@ class NodeSample:
     cpu_total_jiffies: int
     memory_total_bytes: int
     memory_available_bytes: int
-    interfaces: tuple[dict[str, int | str], ...]
-    processes: tuple[dict[str, int | str], ...] = ()
     storage_path: str | None = None
     storage_total_bytes: int | None = None
     storage_free_bytes: int | None = None
+    interfaces: tuple[dict[str, int | str], ...] = ()
+    processes: tuple[dict[str, int | str], ...] = ()
 
 
 def read_flow_samples(path: Path, node: str, run_date: date) -> Iterator[FlowSample]:
@@ -71,14 +71,7 @@ def read_flow_samples(path: Path, node: str, run_date: date) -> Iterator[FlowSam
 
 
 def read_node_samples(path: Path) -> Iterator[NodeSample]:
-    for line in path.read_text(errors="replace").splitlines():
-        if not line.strip():
-            continue
-        try:
-            document = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-
+    for document in _json_lines(path):
         yield NodeSample(
             node=document["nodeName"],
             observed_at=datetime.fromisoformat(document["observedAt"]),
@@ -133,7 +126,7 @@ class ProbeSample:
     target_name: str
     target_port: int | None
     dns_server: str
-    dns_addresses: tuple[str, ...]
+    dns_addresses: list[str]
     dns_latency_millis: float | None
     dns_error_class: str
     connect_address: str
@@ -226,7 +219,7 @@ def read_probe_samples(path: Path) -> Iterator[ProbeSample]:
             target_name=target.get("name", ""),
             target_port=target.get("port"),
             dns_server=target.get("dnsServer", ""),
-            dns_addresses=tuple(dns.get("addresses") or ()),
+            dns_addresses=list(dns.get("addresses") or ()),
             dns_latency_millis=dns.get("latencyMillis"),
             dns_error_class=dns.get("errorClass", ""),
             connect_address=connect.get("address", ""),
@@ -266,14 +259,18 @@ def read_state_samples(path: Path) -> Iterator[StateSample]:
         )
 
 
-def _json_lines_of_kind(path: Path, expected_kind: str) -> Iterator[dict]:
+def _json_lines(path: Path) -> Iterator[dict]:
     for line in path.read_text(errors="replace").splitlines():
         if not line.strip():
             continue
         try:
-            document = json.loads(line)
+            yield json.loads(line)
         except json.JSONDecodeError:
             continue
+
+
+def _json_lines_of_kind(path: Path, expected_kind: str) -> Iterator[dict]:
+    for document in _json_lines(path):
         kind = document.get("kind")
         if kind != expected_kind:
             raise MeasurementError(

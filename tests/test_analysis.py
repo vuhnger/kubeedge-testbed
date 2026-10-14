@@ -5,17 +5,8 @@ from dataclasses import fields
 from datetime import datetime, timedelta
 
 import pytest
-from analysis import (
-    PartitionWindow,
-    ReceivedPacket,
-    ResourceSample,
-    RunObservations,
-    SentPacket,
-    queries,
-)
-from analysis import (
-    figures as drawing,
-)
+from analysis import figures as drawing
+from analysis import queries
 from analysis.convergence import (
     CLOCK_STEPPED_DURING_THE_RUN,
     derive_convergence,
@@ -38,8 +29,13 @@ from analysis.observations import (
     DnsAnswer,
     EndpointAddress,
     InterfaceSample,
+    PartitionWindow,
     ProbeAttempt,
     ProcessSample,
+    ReceivedPacket,
+    ResourceSample,
+    RunObservations,
+    SentPacket,
     StateSample,
 )
 from analysis.queries import MixedProtocols, read_run

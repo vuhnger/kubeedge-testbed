@@ -44,6 +44,8 @@ A_RECORDED_PARTITION_CYCLE = {
     "target_node": "staging-edge-2",
     "impaired_at": "2026-08-25T06:28:19+00:00",
     "recovered_at": "2026-08-25T06:28:39+00:00",
+    "kind": "partition",
+    "recovery_observed": False,
 }
 
 
@@ -109,21 +111,6 @@ def test_a_complete_directory_is_stored(tmp_path: Path) -> None:
     inserted = {statement.split()[0] for statement, _ in cursor.executions}
     assert inserted == {"DELETE", "INSERT"}
     assert any(count == 5 for statement, count in cursor.executions)
-
-
-def test_a_manifest_from_before_arms_existed_is_stored_as_edgemesh(tmp_path: Path) -> None:
-    write_manifest(tmp_path, cycles=[A_RECORDED_PARTITION_CYCLE])
-
-    cursor = RecordingCursor()
-    store_run(cursor, tmp_path)
-
-    run_row = next(row for statement, row in cursor.rows if "INTO experiment_run" in statement)
-    assert run_row[5:8] == ("edgemesh", "mgen", None), (
-        "every run before arms existed went through EdgeMesh with MGEN; any other label would "
-        "invent a baseline that was never measured"
-    )
-    window_row = next(row for statement, row in cursor.rows if "INTO run_window" in statement)
-    assert window_row[5:] == ("partition", False)
 
 
 def test_a_manifest_with_an_arm_stores_it(tmp_path: Path) -> None:

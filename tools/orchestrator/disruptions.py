@@ -4,19 +4,14 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Protocol
 
+from .cluster import TRAFFIC_RECEIVER_POD_SELECTOR, WORKLOAD_NAMESPACE
 from .drivers import KubectlOnCloudNode, SshNetemDriver
-from .plan import Cycle, PartitionCycle, PodChurnCycle
+from .plan import PartitionCycle, PodChurnCycle
 
 logger = logging.getLogger(__name__)
 
-POD_READY_CONDITION = "Ready"
 POD_FIELD_SEPARATOR = "\t"
-
-
-class Sleeper(Protocol):
-    def __call__(self, seconds: float) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -28,18 +23,8 @@ class Outage:
 
 POD_LISTING_JSONPATH = (
     "{range .items[*]}{.metadata.uid}{'\\t'}{.metadata.name}{'\\t'}{.status.podIP}{'\\t'}"
-    "{.status.conditions[?(@.type=='" + POD_READY_CONDITION + "')].status}{'\\n'}{end}"
+    "{.status.conditions[?(@.type=='Ready')].status}{'\\n'}{end}"
 )
-FIELDS_IN_A_POD_LINE = 4
-
-
-class WrongCycleKind(TypeError):
-    pass
-
-
-def _require_cycle_kind(cycle: Cycle, expected: type[Cycle], disruptor: str) -> None:
-    if not isinstance(cycle, expected):
-        raise WrongCycleKind(f"{disruptor} handles '{expected.kind}' cycles, not '{cycle.kind}'")
 
 
 class NoReadyPodToChurn(RuntimeError):
@@ -61,18 +46,15 @@ class ObservedPod:
 @dataclass(frozen=True)
 class PodChurnDisruptor:
     kubectl: KubectlOnCloudNode
-    namespace: str
-    pod_selector: str
     now: Callable[[], datetime]
-    sleep: Sleeper
+    sleep: Callable[[float], None]
     seconds_between_pod_checks: int = 2
 
-    def disrupt(self, cycle: Cycle) -> Outage:
-        _require_cycle_kind(cycle, PodChurnCycle, "the pod churn disruptor")
+    def disrupt(self, cycle: PodChurnCycle) -> Outage:
         victim = self._the_only_ready_pod_on(cycle.target_node)
         logger.info("deleting %s on %s", victim.name, cycle.target_node)
         began_at = self.now()
-        self.kubectl.read(f"-n {self.namespace} delete pod {victim.name} --wait=false")
+        self.kubectl.read(f"-n {WORKLOAD_NAMESPACE} delete pod {victim.name} --wait=false")
         replacement = self._wait_for_a_pod_other_than(victim, cycle)
         recovered_at = self.now()
         logger.info("%s is ready on %s, replacing %s", replacement.name, cycle.target_node, victim.name)
@@ -88,7 +70,7 @@ class PodChurnDisruptor:
         ready = [pod for pod in self._pods_on(node_name) if pod.ready]
         if len(ready) != 1:
             raise NoReadyPodToChurn(
-                f"{len(ready)} ready pods match '{self.pod_selector}' on {node_name}, and churn "
+                f"{len(ready)} ready pods match '{TRAFFIC_RECEIVER_POD_SELECTOR}' on {node_name}, and churn "
                 "needs exactly one so the outage it measures belongs to a single replacement"
             )
         return ready[0]
@@ -110,17 +92,14 @@ class PodChurnDisruptor:
 
     def _pods_on(self, node_name: str) -> list[ObservedPod]:
         listing = self.kubectl.read(
-            f"-n {self.namespace} get pods -l {self.pod_selector} "
+            f"-n {WORKLOAD_NAMESPACE} get pods -l {TRAFFIC_RECEIVER_POD_SELECTOR} "
             f'--field-selector spec.nodeName={node_name} -o jsonpath="{POD_LISTING_JSONPATH}"'
         )
         return [_pod_from(line) for line in listing.strip("' \n").splitlines() if line.strip()]
 
 
 def _pod_from(line: str) -> ObservedPod:
-    fields = line.split(POD_FIELD_SEPARATOR)
-    if len(fields) < FIELDS_IN_A_POD_LINE:
-        fields += [""] * (FIELDS_IN_A_POD_LINE - len(fields))
-    uid, name, _, ready = (field.strip() for field in fields[:FIELDS_IN_A_POD_LINE])
+    uid, name, _, ready = (field.strip() for field in line.split(POD_FIELD_SEPARATOR))
     return ObservedPod(uid=uid, name=name, ready=ready == "True")
 
 
@@ -130,8 +109,7 @@ class NetemDisruptor:
     data_interface_of: Callable[[str], str]
     now: Callable[[], datetime]
 
-    def disrupt(self, cycle: Cycle) -> Outage:
-        _require_cycle_kind(cycle, PartitionCycle, "the netem disruptor")
+    def disrupt(self, cycle: PartitionCycle) -> Outage:
         interface = self.data_interface_of(cycle.target_node)
         logger.info("impairing %s on %s", cycle.target_node, interface)
         began_at = self.now()

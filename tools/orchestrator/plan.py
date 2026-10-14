@@ -42,10 +42,6 @@ class PartitionCycle:
     recover_seconds: int
     kind: ClassVar[str] = "partition"
 
-    @property
-    def expected_seconds(self) -> int:
-        return self.hold_seconds + self.recover_seconds
-
 
 @dataclass(frozen=True)
 class PodChurnCycle:
@@ -53,10 +49,6 @@ class PodChurnCycle:
     recover_seconds: int
     ready_timeout_seconds: int
     kind: ClassVar[str] = "pod-churn"
-
-    @property
-    def expected_seconds(self) -> int:
-        return self.ready_timeout_seconds + self.recover_seconds
 
 
 Cycle = PartitionCycle | PodChurnCycle
@@ -98,11 +90,6 @@ class ExperimentPlan:
     @property
     def is_idle(self) -> bool:
         return isinstance(self.traffic, NoTraffic)
-
-    @property
-    def total_seconds(self) -> int:
-        cycle_seconds = sum(cycle.expected_seconds for cycle in self.cycles)
-        return self.baseline_seconds + self.repetitions * cycle_seconds
 
 
 # Loads the .yaml file for an experiment and returns its plan
