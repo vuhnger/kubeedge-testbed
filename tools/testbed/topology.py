@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -104,7 +105,9 @@ def load_topology(path: Path) -> Topology:
         nodes=tuple(_parse_node(entry, provider, path) for entry in document.get("nodes") or []),
     )
 
-    _reject_duplicate_names(topology)
+    for name, count in Counter(node.name for node in topology.nodes).items():
+        if count > 1:
+            raise TopologyError(f"{path}: node name '{name}' appears twice")
     _require_a_supported_arm(topology)
     _require_exactly_one_cloud_node(topology)
     _require_at_least_one_edge_node(topology)
@@ -176,14 +179,6 @@ def required_string(
     if not isinstance(value, str) or not value:
         raise error(f"{path}: '{key}' is required and must be a non-empty string")
     return value
-
-
-def _reject_duplicate_names(topology: Topology) -> None:
-    seen: set[str] = set()
-    for node in topology.nodes:
-        if node.name in seen:
-            raise TopologyError(f"{topology.source_path}: node name '{node.name}' appears twice")
-        seen.add(node.name)
 
 
 def _require_a_supported_arm(topology: Topology) -> None:

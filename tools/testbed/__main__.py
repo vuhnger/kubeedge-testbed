@@ -18,11 +18,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="testbed")
     parser.add_argument("command", choices=("generate", "check", "versions", "diagram"))
     parser.add_argument("--environment", action="append", dest="environments", default=None)
-    parser.add_argument("--repository-root", type=Path, default=Path.cwd())
     parser.add_argument("--into", type=Path, default=None)
     arguments = parser.parse_args(argv)
 
-    repository_root = arguments.repository_root.resolve()
+    repository_root = Path.cwd()
 
     if arguments.command == "versions":
         return _print_versions(repository_root)
@@ -88,7 +87,7 @@ def _print_versions(repository_root: Path) -> int:
     except VersionsError as error:
         print(f"invalid versions file: {error}", file=sys.stderr)
         return 1
-    for name, value in versions.as_environment_variables().items():
+    for name, value in versions.items():
         print(f"{name}={value}")
     return 0
 
