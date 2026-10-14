@@ -4,33 +4,19 @@ import argparse
 import json
 import logging
 import sys
-import time
-from dataclasses import asdict
 from pathlib import Path
 
 from analysis.metrics import analyse
 from analysis.queries import MixedProtocols, UnknownRun, read_run
 from analysis.report import as_markdown
 
-from .cluster import ArmMismatch
-from .database import DatabaseError, cursor_for_the_testbed_database
-from .drivers import CommandFailed
+from . import remote
 from .plan import PlanError, load_plan
-from .runner import utc_now
-from .store import StoreError, apply_schema, store_run
-from .wiring import WiringError, load_environment
+from .remote import RunError, load_environment
+from .run import run_experiment
+from .store import StoreError, apply_schema, database_cursor, store_run
 
-EXPECTED_FAILURES = (
-    PlanError,
-    OSError,
-    WiringError,
-    CommandFailed,
-    ArmMismatch,
-    DatabaseError,
-    StoreError,
-    UnknownRun,
-    MixedProtocols,
-)
+EXPECTED_FAILURES = (PlanError, OSError, RunError, StoreError, UnknownRun, MixedProtocols)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -49,7 +35,6 @@ def _parser() -> argparse.ArgumentParser:
 
     run = commands.add_parser("run")
     run.add_argument("experiment", type=Path)
-    run.add_argument("--run-id", default=None)
     run.set_defaults(handler=_run)
 
     commands.add_parser("schema").set_defaults(handler=_apply_schema)
@@ -73,25 +58,23 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-# Loads the plan and the corresponding environment
 def _run(arguments: argparse.Namespace) -> int:
     plan = load_plan(arguments.experiment)
-    run_id = arguments.run_id or f"{plan.name}-{utc_now().strftime('%Y%m%dT%H%M%SZ')}"
+    run_id = f"{plan['name']}-{remote.now().strftime('%Y%m%dT%H%M%SZ')}"
     results_directory = Path.cwd() / "results" / run_id
 
-    environment = load_environment(Path.cwd(), plan.environment)
-    runner = environment.runner(plan, run_id, utc_now, time.sleep)
-    record = runner.run(plan, str(results_directory))
+    environment = load_environment(Path.cwd(), plan["environment"])
+    record = run_experiment(environment, plan, run_id, str(results_directory))
 
     manifest = results_directory / "run.json"
-    document = asdict(record) | {"run_id": run_id, "plan": plan.name}
+    document = record | {"run_id": run_id, "plan": plan["name"]}
     manifest.write_text(json.dumps(document, indent=2, sort_keys=True, default=str) + "\n")
     sys.stdout.write(f"wrote {manifest}\n")
     return 0
 
 
 def _apply_schema(_arguments: argparse.Namespace) -> int:
-    with cursor_for_the_testbed_database() as cursor:
+    with database_cursor() as cursor:
         apply_schema(cursor, Path.cwd())
 
     sys.stdout.write("schema applied\n")
@@ -99,7 +82,7 @@ def _apply_schema(_arguments: argparse.Namespace) -> int:
 
 
 def _ingest(arguments: argparse.Namespace) -> int:
-    with cursor_for_the_testbed_database() as cursor:
+    with database_cursor() as cursor:
         run_id = store_run(cursor, arguments.results_directory)
 
     sys.stdout.write(f"stored {run_id}\n")
@@ -107,7 +90,7 @@ def _ingest(arguments: argparse.Namespace) -> int:
 
 
 def _analysis_of(arguments: argparse.Namespace):
-    with cursor_for_the_testbed_database() as cursor:
+    with database_cursor() as cursor:
         return analyse(read_run(cursor, arguments.run_id, arguments.protocol))
 
 
