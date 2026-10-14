@@ -11,7 +11,6 @@ import (
 
 const (
 	maxEndpointsBodyBytes = 4 * 1024 * 1024
-	endpointsPathFormat   = "%s/api/v1/namespaces/%s/endpoints/%s"
 )
 
 type EndpointAddress struct {
@@ -65,33 +64,30 @@ func (document endpointAddressDocument) toEndpointAddress(ready bool) EndpointAd
 }
 
 type EndpointsLayer struct {
-	Client    *http.Client
-	BaseURL   string
-	Namespace string
-	Service   string
+	BaseURL string
 }
 
 func (EndpointsLayer) Name() string {
-	return layerEndpoints
+	return "endpoints"
 }
 
 func (layer EndpointsLayer) Sample(ctx context.Context) LayerSample {
 	empty := []EndpointAddress{}
 
-	url := fmt.Sprintf(endpointsPathFormat, layer.BaseURL, layer.Namespace, layer.Service)
+	url := fmt.Sprintf("%s/api/v1/namespaces/%s/endpoints/%s", layer.BaseURL, serviceNamespace, serviceName)
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, http.NoBody)
 	if err != nil {
 		return LayerSample{Items: empty, Err: fmt.Errorf("building the endpoints request: %w", err)}
 	}
 
-	response, err := layer.Client.Do(request)
+	response, err := http.DefaultClient.Do(request)
 	if err != nil {
 		return LayerSample{Items: empty, Err: fmt.Errorf("asking the metaserver: %w", err)}
 	}
 	defer func() { _ = response.Body.Close() }()
 
 	if response.StatusCode == http.StatusNotFound {
-		return LayerSample{Items: empty, Err: fmt.Errorf("%w: %s/%s has no endpoints object", errNotFound, layer.Namespace, layer.Service)}
+		return LayerSample{Items: empty, Err: fmt.Errorf("%w: %s/%s has no endpoints object", errNotFound, serviceNamespace, serviceName)}
 	}
 	if response.StatusCode != http.StatusOK {
 		return LayerSample{Items: empty, Err: fmt.Errorf("metaserver answered status %d", response.StatusCode)}

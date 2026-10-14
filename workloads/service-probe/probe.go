@@ -12,20 +12,7 @@ import (
 	"time"
 )
 
-const (
-	recordKindProbe = "probe"
-	transportTCP    = "tcp"
-
-	outcomeSuccess = "success"
-	outcomeFailure = "failure"
-	outcomeSkipped = "skipped"
-
-	phaseDNS      = "dns"
-	phaseConnect  = "connect"
-	phaseResponse = "response"
-)
-
-var errNoAddresses = errors.New("the resolver answered with no addresses")
+const transportTCP = "tcp"
 
 type Target struct {
 	Name      string `json:"name"`
@@ -92,7 +79,7 @@ type Prober struct {
 
 func (prober Prober) newRecord(sequence int64, sentAt time.Time) ProbeRecord {
 	return ProbeRecord{
-		Kind:            recordKindProbe,
+		Kind:            "probe",
 		RunID:           prober.RunID,
 		NodeName:        prober.NodeName,
 		Sequence:        sequence,
@@ -106,8 +93,8 @@ func (prober Prober) newRecord(sequence int64, sentAt time.Time) ProbeRecord {
 
 func (prober Prober) Skipped(sequence int64) ProbeRecord {
 	record := prober.newRecord(sequence, time.Now())
-	record.Outcome = outcomeSkipped
-	record.ErrorClass = errorClassOverloaded
+	record.Outcome = "skipped"
+	record.ErrorClass = "overloaded"
 	return record
 }
 
@@ -118,21 +105,24 @@ func (prober Prober) Attempt(ctx context.Context, sequence int64) ProbeRecord {
 	started := time.Now()
 	record := prober.newRecord(sequence, started)
 
-	addresses, err := prober.resolveTarget(attemptCtx)
-	record.DNS.Addresses = addresses
+	addresses, err := prober.Resolve(attemptCtx, fullyQualified(prober.Target.Name))
+	if err == nil && len(addresses) == 0 {
+		err = errors.New("the resolver answered with no addresses")
+	}
 	record.DNS.LatencyMillis = millisecondsOf(time.Since(started))
 	if err != nil {
 		record.DNS.ErrorClass, record.DNS.Error = ClassifyError(err), err.Error()
-		return prober.failed(record, started, phaseDNS, record.DNS.ErrorClass)
+		return prober.failed(record, started, "dns", record.DNS.ErrorClass)
 	}
 
+	record.DNS.Addresses = addresses
 	connectStarted := time.Now()
 	record.Connect.Address = net.JoinHostPort(addresses[0], strconv.Itoa(prober.Target.Port))
 	conn, err := (&net.Dialer{}).DialContext(attemptCtx, transportTCP, record.Connect.Address)
 	record.Connect.LatencyMillis = millisecondsOf(time.Since(connectStarted))
 	if err != nil {
 		record.Connect.ErrorClass, record.Connect.Error = ClassifyError(err), err.Error()
-		return prober.failed(record, started, phaseConnect, record.Connect.ErrorClass)
+		return prober.failed(record, started, "connect", record.Connect.ErrorClass)
 	}
 	defer func() { _ = conn.Close() }()
 
@@ -141,44 +131,27 @@ func (prober Prober) Attempt(ctx context.Context, sequence int64) ProbeRecord {
 	record.Response.LatencyMillis = millisecondsOf(time.Since(responseStarted))
 	if err != nil {
 		record.Response.ErrorClass, record.Response.Error = ClassifyError(err), err.Error()
-		return prober.failed(record, started, phaseResponse, record.Response.ErrorClass)
+		return prober.failed(record, started, "response", record.Response.ErrorClass)
 	}
 
 	record.Response.Responder = reply.Identity
 	record.TotalLatencyMillis = millisecondsOf(time.Since(started))
-	record.Outcome = outcomeSuccess
+	record.Outcome = "success"
 	return record
 }
 
 func (prober Prober) failed(record ProbeRecord, started time.Time, phase string, errorClass string) ProbeRecord {
 	record.TotalLatencyMillis = millisecondsOf(time.Since(started))
-	record.Outcome = outcomeFailure
+	record.Outcome = "failure"
 	record.FailedPhase = phase
 	record.ErrorClass = errorClass
 	return record
 }
 
-func (prober Prober) resolveTarget(ctx context.Context) ([]string, error) {
-	addresses, err := prober.Resolve(ctx, fullyQualified(prober.Target.Name))
-	if err != nil {
-		return []string{}, err
-	}
-	if len(addresses) == 0 {
-		return []string{}, errNoAddresses
-	}
-	return addresses, nil
-}
-
 func (prober Prober) exchange(ctx context.Context, conn net.Conn, sequence int64) (EchoReply, error) {
-	if deadline, hasDeadline := ctx.Deadline(); hasDeadline {
-		if err := conn.SetDeadline(deadline); err != nil {
-			return EchoReply{}, fmt.Errorf("setting the connection deadline: %w", err)
-		}
-	}
-	request, err := json.Marshal(EchoRequest{RunID: prober.RunID, Sequence: sequence})
-	if err != nil {
-		return EchoReply{}, fmt.Errorf("encoding the echo request: %w", err)
-	}
+	deadline, _ := ctx.Deadline()
+	_ = conn.SetDeadline(deadline)
+	request, _ := json.Marshal(EchoRequest{RunID: prober.RunID, Sequence: sequence})
 	if _, err := conn.Write(append(request, '\n')); err != nil {
 		return EchoReply{}, fmt.Errorf("sending the echo request: %w", err)
 	}

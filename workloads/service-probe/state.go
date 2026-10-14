@@ -7,15 +7,6 @@ import (
 	"time"
 )
 
-const (
-	recordKindState = "state"
-
-	layerDNS       = "dns"
-	layerEndpoints = "endpoints"
-	layerMesh      = "mesh"
-	layerConntrack = "conntrack"
-)
-
 type ServiceView struct {
 	Namespace string `json:"namespace"`
 	Name      string `json:"name"`
@@ -68,7 +59,7 @@ func SampleLayer(ctx context.Context, schedule LayerSchedule, settings StateSett
 
 	started := time.Now()
 	record := StateRecord{
-		Kind:            recordKindState,
+		Kind:            "state",
 		Layer:           schedule.Layer.Name(),
 		NodeName:        settings.NodeName,
 		Environment:     settings.Environment,

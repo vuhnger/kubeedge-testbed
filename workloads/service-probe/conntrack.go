@@ -9,15 +9,10 @@ import (
 )
 
 const (
-	conntrackTableFile = "net/nf_conntrack"
-
 	conntrackColumnProtocol       = 2
 	conntrackColumnTimeout        = 4
 	conntrackFirstColumnAfterFixd = 5
 	conntrackTuplesPerEntry       = 2
-
-	conntrackFlagUnreplied = "[UNREPLIED]"
-	conntrackFlagAssured   = "[ASSURED]"
 )
 
 type ConntrackTuple struct {
@@ -38,24 +33,23 @@ type ConntrackEntry struct {
 }
 
 type ConntrackLayer struct {
-	ProcRoot     string
-	ServicePorts []int
-	MaxEntries   int
+	ProcRoot   string
+	MaxEntries int
 }
 
 func (ConntrackLayer) Name() string {
-	return layerConntrack
+	return "conntrack"
 }
 
 func (layer ConntrackLayer) Sample(context.Context) LayerSample {
 	entries := []ConntrackEntry{}
 	truncated := false
-	err := scanProcTable(layer.ProcRoot, conntrackTableFile, func(line string) (bool, error) {
+	err := scanProcTable(layer.ProcRoot, "net/nf_conntrack", func(line string) (bool, error) {
 		entry, err := parseConntrackLine(line)
 		if err != nil {
 			return false, err
 		}
-		if !slices.Contains(layer.ServicePorts, entry.Original.DestinationPort) {
+		if !slices.Contains(conntrackPorts, entry.Original.DestinationPort) {
 			return true, nil
 		}
 		if len(entries) >= layer.MaxEntries {
@@ -85,9 +79,9 @@ func parseConntrackLine(line string) (ConntrackEntry, error) {
 	entry := ConntrackEntry{Protocol: fields[conntrackColumnProtocol], TimeoutSeconds: timeout}
 	tuples := make([]ConntrackTuple, 0, conntrackTuplesPerEntry)
 	for _, field := range fields[conntrackFirstColumnAfterFixd:] {
-		if isConntrackFlag(field) {
-			entry.Unreplied = entry.Unreplied || field == conntrackFlagUnreplied
-			entry.Assured = entry.Assured || field == conntrackFlagAssured
+		if strings.HasPrefix(field, "[") && strings.HasSuffix(field, "]") {
+			entry.Unreplied = entry.Unreplied || field == "[UNREPLIED]"
+			entry.Assured = entry.Assured || field == "[ASSURED]"
 			continue
 		}
 		key, value, isKeyValue := strings.Cut(field, "=")
@@ -112,10 +106,6 @@ func parseConntrackLine(line string) (ConntrackEntry, error) {
 	}
 	entry.Original, entry.Reply = tuples[0], tuples[1]
 	return entry, nil
-}
-
-func isConntrackFlag(field string) bool {
-	return strings.HasPrefix(field, "[") && strings.HasSuffix(field, "]")
 }
 
 func (tuple *ConntrackTuple) assign(key string, value string) error {

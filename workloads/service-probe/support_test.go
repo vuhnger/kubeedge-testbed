@@ -37,12 +37,12 @@ func listenOnLoopback(t *testing.T) net.Listener {
 	return listener
 }
 
-func loopbackEchoServer(t *testing.T, identity Identity) net.Listener {
+func loopbackEchoServer(t *testing.T, identity Identity, maxConcurrent int) net.Listener {
 	t.Helper()
 	listener := listenOnLoopback(t)
 	server := EchoServer{
 		Identity:      identity,
-		MaxConcurrent: 4,
+		MaxConcurrent: maxConcurrent,
 		Logger:        quietLogger(),
 	}
 	ctx, cancel := context.WithCancel(context.Background())

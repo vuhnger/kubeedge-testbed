@@ -28,10 +28,10 @@ func TestARefusedConnectIsNotReportedAsATimeout(t *testing.T) {
 
 	record := prober.Attempt(context.Background(), 1)
 
-	if record.FailedPhase != phaseConnect {
+	if record.FailedPhase != "connect" {
 		t.Fatalf("failed phase %q would blame dns or the response for a port nobody listens on", record.FailedPhase)
 	}
-	if record.Connect.ErrorClass != errorClassRefused {
+	if record.Connect.ErrorClass != "refused" {
 		t.Fatalf("error class %q would make a dead backend look like a slow one", record.Connect.ErrorClass)
 	}
 	if record.DNS.ErrorClass != "" || len(record.DNS.Addresses) != 1 {
@@ -56,7 +56,7 @@ func TestAReplyForAnotherSequenceIsMalformedNotASuccess(t *testing.T) {
 
 	record := prober.Attempt(context.Background(), 1)
 
-	if record.FailedPhase != phaseResponse || record.Response.ErrorClass != errorClassMalformedResponse {
+	if record.FailedPhase != "response" || record.Response.ErrorClass != "malformed-response" {
 		t.Fatalf("a reply echoing another sequence must be malformed-response in the response phase, got %+v", record)
 	}
 }
@@ -80,9 +80,9 @@ func TestASkippedTickIsRecordedRatherThanDropped(t *testing.T) {
 	skipped := 0
 	highestSequence := int64(0)
 	for _, record := range records {
-		if record["outcome"] == outcomeSkipped {
+		if record["outcome"] == "skipped" {
 			skipped++
-			if record["errorClass"] != errorClassOverloaded {
+			if record["errorClass"] != "overloaded" {
 				t.Fatalf("a skipped tick must say why, got %v", record["errorClass"])
 			}
 		}
@@ -98,21 +98,21 @@ func TestASkippedTickIsRecordedRatherThanDropped(t *testing.T) {
 
 func TestClassifyErrorSeparatesTheNetworkFailures(t *testing.T) {
 	cases := map[string]error{
-		errorClassTimeout:     context.DeadlineExceeded,
-		errorClassRefused:     &net.OpError{Op: "dial", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)},
-		errorClassUnreachable: &net.OpError{Op: "dial", Err: os.NewSyscallError("connect", syscall.EHOSTUNREACH)},
-		errorClassReset:       &net.OpError{Op: "read", Err: os.NewSyscallError("read", syscall.ECONNRESET)},
-		errorClassNxdomain:    &net.DNSError{Err: "no such host", IsNotFound: true},
-		errorClassServfail:    &net.DNSError{Err: "server misbehaving"},
-		errorClassOther:       os.ErrPermission,
-		errorClassUnavailable: errUnavailable,
+		"timeout":     context.DeadlineExceeded,
+		"refused":     &net.OpError{Op: "dial", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)},
+		"unreachable": &net.OpError{Op: "dial", Err: os.NewSyscallError("connect", syscall.EHOSTUNREACH)},
+		"reset":       &net.OpError{Op: "read", Err: os.NewSyscallError("read", syscall.ECONNRESET)},
+		"nxdomain":    &net.DNSError{Err: "no such host", IsNotFound: true},
+		"servfail":    &net.DNSError{Err: "server misbehaving"},
+		"other":       os.ErrPermission,
+		"unavailable": errUnavailable,
 	}
 	for want, err := range cases {
 		if got := ClassifyError(err); got != want {
 			t.Errorf("%v classified as %q, want %q; the analysis would count it under the wrong cause", err, got, want)
 		}
 	}
-	if got := ClassifyError(&net.DNSError{Err: "i/o timeout", IsTimeout: true}); got != errorClassTimeout {
+	if got := ClassifyError(&net.DNSError{Err: "i/o timeout", IsTimeout: true}); got != "timeout" {
 		t.Errorf("a dns timeout classified as %q would look like a negative answer", got)
 	}
 }

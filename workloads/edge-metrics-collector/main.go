@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -26,7 +25,7 @@ func run() int {
 
 	nodeName := os.Getenv("NODE_NAME")
 	if nodeName == "" {
-		logger.Error("missing configuration", "error", fmt.Errorf("environment variable NODE_NAME must be set"))
+		logger.Error("missing configuration", "error", "environment variable NODE_NAME must be set")
 		return 1
 	}
 
