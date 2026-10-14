@@ -80,7 +80,6 @@ metadata:
   name: grafana
   namespace: testbed-system
 spec:
-  type: ClusterIP
   selector:
     app.kubernetes.io/name: grafana
   ports:

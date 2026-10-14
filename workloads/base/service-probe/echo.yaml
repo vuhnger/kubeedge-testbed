@@ -47,7 +47,6 @@ spec:
           ports:
             - name: echo
               containerPort: 5003
-              protocol: TCP
           env:
             - name: POD_NAME
               valueFrom:
@@ -85,11 +84,8 @@ metadata:
   labels:
     app.kubernetes.io/name: echo
 spec:
-  type: ClusterIP
   selector:
     app.kubernetes.io/name: echo
   ports:
     - name: echo
       port: 5003
-      targetPort: 5003
-      protocol: TCP

@@ -19,7 +19,6 @@ spec:
       labels:
         app.kubernetes.io/name: mgen-receiver
     spec:
-      hostNetwork: false
       nodeSelector:
         testbed.thesis.uio.no/traffic-role: receiver
       tolerations:
@@ -43,7 +42,6 @@ spec:
               protocol: UDP
             - name: mgen-tcp
               containerPort: 5002
-              protocol: TCP
           resources:
             requests:
               cpu: 50m
@@ -71,7 +69,6 @@ metadata:
   name: mgen-receiver
   namespace: testbed-system
 spec:
-  type: ClusterIP
   selector:
     app.kubernetes.io/name: mgen-receiver
   ports:
@@ -82,4 +79,3 @@ spec:
     - name: mgen-tcp
       port: 5002
       targetPort: mgen-tcp
-      protocol: TCP

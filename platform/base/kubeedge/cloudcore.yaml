@@ -23,8 +23,6 @@ spec:
   values:
     cloudCore:
       modules:
-        cloudHub:
-          nodeLimit: 10
         dynamicController:
           enable: true
         cloudStream:
