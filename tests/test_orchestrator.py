@@ -22,7 +22,6 @@ from orchestrator.cluster import ArmMismatch, ClusterState
 from orchestrator.disruptions import NetemDisruptor, Outage
 from orchestrator.plan import Impairment, ProbeTraffic
 from orchestrator.runner import (
-    MeasuredTestbed,
     NoDisruptorForCycleKind,
     SenderStopped,
     TrafficNeverArrived,
@@ -148,7 +147,7 @@ def build_runner(
     convergence_collector=None,
 ) -> ExperimentRunner:
     impairment_driver.clock = clock
-    testbed = MeasuredTestbed(
+    return ExperimentRunner(
         disruptor_by_cycle_kind={
             "partition": NetemDisruptor(
                 netem=impairment_driver,
@@ -160,8 +159,9 @@ def build_runner(
         node_metrics_collector=node_metrics_collector or RecordingNodeMetricsCollector(),
         convergence_collector=convergence_collector or RecordingConvergenceCollector(),
         cluster_state=ClusterRunningEdgemesh(),
+        sleep=clock.advance,
+        now=clock,
     )
-    return ExperimentRunner(testbed, sleep=clock.advance, now=clock)
 
 
 def test_the_arm_is_checked_before_any_traffic_is_started(tmp_path: Path) -> None:
@@ -256,16 +256,18 @@ def test_the_runner_asks_the_disruptor_for_the_cycle_kind(tmp_path: Path) -> Non
     clock = FrozenClock()
     churn = RecordingDisruptor()
     partition = RecordingDisruptor()
-    testbed = MeasuredTestbed(
+    runner = ExperimentRunner(
         disruptor_by_cycle_kind={"partition": partition, "pod-churn": churn},
         traffic_driver=RecordingTrafficDriver(),
         node_metrics_collector=RecordingNodeMetricsCollector(),
         convergence_collector=RecordingConvergenceCollector(),
         cluster_state=ClusterRunningEdgemesh(),
+        sleep=clock.advance,
+        now=clock,
     )
     plan = load_plan(write_plan(tmp_path, {**MINIMAL_PLAN, "repetitions": 1, "cycles": [CHURN_CYCLE]}))
 
-    record = ExperimentRunner(testbed, sleep=clock.advance, now=clock).run(plan, str(tmp_path / "logs"))
+    record = runner.run(plan, str(tmp_path / "logs"))
 
     assert churn.calls == [
         ("disrupt", "staging-edge-2"),
@@ -347,6 +349,16 @@ def test_a_probe_run_starts_no_mgen_sender_and_is_not_guarded_for_packets(tmp_pa
     )
 
 
+def a_collector(role: str, require_samples: bool = False) -> drivers.SpooledCollector:
+    return drivers.SpooledCollector(
+        shell=a_remote_shell("edge"),
+        nodes=("edge",),
+        spool_path=f"/srv/testbed/{role}.ndjson",
+        role=role,
+        require_samples=require_samples,
+    )
+
+
 def test_the_probe_request_is_written_to_the_sender_nodes_spool(monkeypatch) -> None:
     issued: list[str] = []
     monkeypatch.setattr(drivers, "run_command", lambda argv, timeout_seconds: issued.append(argv[-1]) or "")
@@ -354,7 +366,6 @@ def test_the_probe_request_is_written_to_the_sender_nodes_spool(monkeypatch) -> 
         shell=a_remote_shell("sender"),
         sender_node="sender",
         run_id="probe-42",
-        now=FrozenClock(),
     )
 
     driver.start("probe", 90)
@@ -377,7 +388,6 @@ def test_the_probe_spool_is_collected_as_the_sender_probe_file(monkeypatch, tmp_
         shell=a_remote_shell("sender"),
         sender_node="sender",
         run_id="probe-42",
-        now=FrozenClock(),
     )
 
     written = driver.collect_logs(str(tmp_path))
@@ -416,7 +426,7 @@ def test_only_the_convergence_appended_during_the_run_is_copied(monkeypatch, tmp
         return "100\n" if "ls -l" in command else "converged-during-the-run\n"
 
     monkeypatch.setattr(drivers, "run_command", answer)
-    collector = drivers.SpooledConvergenceCollector(shell=a_remote_shell("edge"), nodes=("edge",))
+    collector = a_collector("convergence")
 
     marks = collector.mark()
     written = collector.collect(str(tmp_path), marks)
@@ -657,13 +667,17 @@ def test_the_traffic_driver_reaches_the_edge_nodes_through_the_cloud_node(tmp_pa
     traffic = environment.traffic_driver(
         MgenTraffic(script="constant-udp.mgn", protocol="UDP", duration_seconds=60), "unit-run"
     )
-    netem = environment.netem_driver()
+    netem = environment.disruptors(now=FrozenClock(), sleep=lambda seconds: None)["partition"].netem
 
     assert traffic.shell.jump_host == environment.jump_host
     assert netem.shell.jump_host == environment.jump_host
     assert traffic.sender_node == "unit-edge-1"
     assert traffic.receiver_node == "unit-edge-2"
-    assert environment.node_metrics_collector().nodes == ("unit-edge-1", "unit-edge-2")
+
+    runner = environment.runner(
+        load_plan(write_plan(tmp_path, MINIMAL_PLAN)), "unit-run", FrozenClock(), lambda seconds: None
+    )
+    assert runner.node_metrics_collector.nodes == ("unit-edge-1", "unit-edge-2")
 
 
 def test_an_environment_without_an_address_file_says_what_to_run(tmp_path: Path) -> None:
@@ -773,17 +787,15 @@ def test_a_run_whose_traffic_never_arrives_is_refused(tmp_path: Path) -> None:
 
 def test_a_node_with_an_empty_spool_refuses_to_pass_as_zero_cost(monkeypatch) -> None:
     monkeypatch.setattr(drivers, "run_command", lambda argv, timeout_seconds: "")
-    collector = drivers.SpooledNodeMetricsCollector(shell=a_remote_shell("edge"), nodes=("edge",))
+    collector = a_collector("metrics", require_samples=True)
 
     with pytest.raises(drivers.CommandFailed, match="would report no cost at all"):
         collector.collect("/tmp/run", {"edge": 0})
 
 
-@pytest.mark.parametrize(
-    "collector_type", [drivers.SpooledNodeMetricsCollector, drivers.SpooledConvergenceCollector]
-)
+@pytest.mark.parametrize("role", ["metrics", "convergence"])
 def test_marking_the_run_start_empties_the_spool_so_idle_samples_never_pile_up(
-    monkeypatch, tmp_path, collector_type
+    monkeypatch, tmp_path, role
 ) -> None:
     commands: list[str] = []
 
@@ -797,7 +809,7 @@ def test_marking_the_run_start_empties_the_spool_so_idle_samples_never_pile_up(
         return "a sample line\n"
 
     monkeypatch.setattr(drivers, "run_command", record)
-    collector = collector_type(shell=a_remote_shell("edge"), nodes=("edge",))
+    collector = a_collector(role)
     spool_path = shlex.quote(collector.spool_path)
 
     marks = collector.mark()
@@ -814,14 +826,12 @@ def test_marking_the_run_start_empties_the_spool_so_idle_samples_never_pile_up(
     assert not any(command.startswith("cat ") for command in commands)
 
 
-@pytest.mark.parametrize(
-    "collector_type", [drivers.SpooledNodeMetricsCollector, drivers.SpooledConvergenceCollector]
-)
-def test_a_spool_the_cap_emptied_during_the_run_fails_the_run(monkeypatch, tmp_path, collector_type) -> None:
+@pytest.mark.parametrize("role", ["metrics", "convergence"])
+def test_a_spool_the_cap_emptied_during_the_run_fails_the_run(monkeypatch, tmp_path, role) -> None:
     monkeypatch.setattr(
         drivers, "run_command", lambda argv, timeout_seconds: "12\n" if "ls -l" in argv[-1] else "late line\n"
     )
-    collector = collector_type(shell=a_remote_shell("edge"), nodes=("edge",))
+    collector = a_collector(role)
 
     with pytest.raises(drivers.CommandFailed, match="held 5000 when the run started"):
         collector.collect(str(tmp_path), {"edge": 5000})

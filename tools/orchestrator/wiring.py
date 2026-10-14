@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -10,24 +9,26 @@ from typing import Any
 import yaml
 from testbed.topology import CLOUD_ROLE, EDGE_ROLE, TRAFFIC_ROLE_LABEL
 
-from .cluster import (
-    TRAFFIC_RECEIVER_POD_SELECTOR,
-    WORKLOAD_NAMESPACE,
-    KubectlClusterStateProbe,
-)
-from .disruptions import NetemDisruptor, PodChurnDisruptor, Sleeper
+from .cluster import KubectlClusterStateProbe
+from .disruptions import NetemDisruptor, PodChurnDisruptor
 from .drivers import (
     KubectlOnCloudNode,
-    NoTrafficDriver,
     ProbeDriver,
     RemoteShell,
-    SpooledConvergenceCollector,
+    SpooledCollector,
     SpooledMgenDriver,
-    SpooledNodeMetricsCollector,
     SshNetemDriver,
 )
-from .plan import MgenTraffic, NoTraffic, PartitionCycle, PodChurnCycle, ProbeTraffic, Traffic
-from .runner import Disruptor, TrafficDriver, utc_now
+from .plan import (
+    ExperimentPlan,
+    MgenTraffic,
+    NoTraffic,
+    PartitionCycle,
+    PodChurnCycle,
+    ProbeTraffic,
+    Traffic,
+)
+from .runner import Disruptor, ExperimentRunner, TrafficDriver
 
 
 class WiringError(RuntimeError):
@@ -71,26 +72,17 @@ class Environment:
             jump_host=self.jump_host,
         )
 
-    def netem_driver(self) -> SshNetemDriver:
-        return SshNetemDriver(shell=self.remote_shell())
-
-    def disruptors(self, now: Callable[[], datetime], sleep: Sleeper) -> dict[str, Disruptor]:
+    def disruptors(self, now: Callable[[], datetime], sleep: Callable[[float], None]) -> dict[str, Disruptor]:
         return {
             PartitionCycle.kind: NetemDisruptor(
-                netem=self.netem_driver(),
+                netem=SshNetemDriver(shell=self.remote_shell()),
                 data_interface_of=self.data_interface_of,
                 now=now,
             ),
-            PodChurnCycle.kind: PodChurnDisruptor(
-                kubectl=self.kubectl(),
-                namespace=WORKLOAD_NAMESPACE,
-                pod_selector=TRAFFIC_RECEIVER_POD_SELECTOR,
-                now=now,
-                sleep=sleep,
-            ),
+            PodChurnCycle.kind: PodChurnDisruptor(kubectl=self.kubectl(), now=now, sleep=sleep),
         }
 
-    def traffic_driver(self, traffic: Traffic, run_id: str) -> TrafficDriver:
+    def traffic_driver(self, traffic: Traffic, run_id: str) -> TrafficDriver | None:
         match traffic:
             case MgenTraffic():
                 return SpooledMgenDriver(
@@ -105,10 +97,9 @@ class Environment:
                     shell=self.remote_shell(),
                     sender_node=self.node_with_traffic_role("sender"),
                     run_id=run_id,
-                    now=utc_now,
                 )
             case NoTraffic():
-                return NoTrafficDriver()
+                return None
             case _:
                 raise WiringError(
                     f"the {self.name} environment has no driver for '{traffic.kind}' traffic; "
@@ -118,24 +109,37 @@ class Environment:
     def kubectl(self) -> KubectlOnCloudNode:
         return KubectlOnCloudNode(shell=self.remote_shell(), cloud_node=self.cloud_node)
 
-    def cluster_state_probe(self) -> KubectlClusterStateProbe:
-        traffic_nodes = tuple(sorted(set(self.node_by_traffic_role.values())))
-        return KubectlClusterStateProbe(
-            kubectl=self.kubectl(),
-            shell=self.remote_shell(),
-            traffic_nodes=traffic_nodes,
-        )
-
-    def node_metrics_collector(self) -> SpooledNodeMetricsCollector:
-        return SpooledNodeMetricsCollector(
-            shell=self.remote_shell(),
-            nodes=self.edge_nodes,
-        )
-
-    def convergence_collector(self) -> SpooledConvergenceCollector:
-        return SpooledConvergenceCollector(
-            shell=self.remote_shell(),
-            nodes=tuple(sorted(self.ssh_user_by_node)),
+    def runner(
+        self,
+        plan: ExperimentPlan,
+        run_id: str,
+        now: Callable[[], datetime],
+        sleep: Callable[[float], None],
+    ) -> ExperimentRunner:
+        shell = self.remote_shell()
+        return ExperimentRunner(
+            disruptor_by_cycle_kind=self.disruptors(now, sleep),
+            traffic_driver=self.traffic_driver(plan.traffic, run_id),
+            node_metrics_collector=SpooledCollector(
+                shell=shell,
+                nodes=self.edge_nodes,
+                spool_path="/srv/testbed/metrics.ndjson",
+                role="metrics",
+                require_samples=True,
+            ),
+            convergence_collector=SpooledCollector(
+                shell=shell,
+                nodes=tuple(sorted(self.ssh_user_by_node)),
+                spool_path="/srv/testbed/convergence.ndjson",
+                role="convergence",
+            ),
+            cluster_state=KubectlClusterStateProbe(
+                kubectl=self.kubectl(),
+                shell=shell,
+                traffic_nodes=tuple(sorted(set(self.node_by_traffic_role.values()))),
+            ),
+            sleep=sleep,
+            now=now,
         )
 
 
@@ -202,7 +206,3 @@ def _addresses_from(
             raise WiringError(f"the {name} inventory has no address for '{node}'")
         resolved[node] = address
     return resolved
-
-
-def record_as_json(record: Any) -> str:
-    return json.dumps(record, indent=2, sort_keys=True, default=str) + "\n"

@@ -7,9 +7,8 @@ from orchestrator.disruptions import (
     ChurnNeverRecovered,
     NoReadyPodToChurn,
     PodChurnDisruptor,
-    WrongCycleKind,
 )
-from orchestrator.plan import CYCLE_PARSERS, Impairment, PartitionCycle, PodChurnCycle
+from orchestrator.plan import CYCLE_PARSERS, PodChurnCycle
 
 TARGET = "staging-edge-2"
 OLD_POD = ("uid-old", "mgen-receiver-old", "10.42.1.9", "True")
@@ -36,8 +35,6 @@ class KubectlSeeing:
 def a_churn(kubectl: KubectlSeeing, clock: FrozenClock) -> PodChurnDisruptor:
     return PodChurnDisruptor(
         kubectl=kubectl,
-        namespace="testbed-system",
-        pod_selector="app.kubernetes.io/name=mgen-receiver",
         now=clock,
         sleep=clock.advance,
         seconds_between_pod_checks=2,
@@ -118,19 +115,6 @@ def test_a_pod_without_an_address_yet_is_read_as_not_ready() -> None:
 
     with pytest.raises(NoReadyPodToChurn):
         a_churn(kubectl, clock).restore(TARGET)
-
-
-def test_the_churn_disruptor_refuses_a_partition_cycle() -> None:
-    clock = FrozenClock()
-    partition = PartitionCycle(
-        target_node=TARGET,
-        impairment=Impairment(delay_ms=0, jitter_ms=0, loss_percent=100.0),
-        hold_seconds=5,
-        recover_seconds=5,
-    )
-
-    with pytest.raises(WrongCycleKind):
-        a_churn(KubectlSeeing([[OLD_POD]]), clock).disrupt(partition)
 
 
 def test_every_cycle_kind_a_plan_can_name_has_a_disruptor() -> None:

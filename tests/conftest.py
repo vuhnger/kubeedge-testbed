@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import yaml
-from analysis import ResourceSample, RunObservations
+from analysis.observations import ResourceSample, RunObservations
 from orchestrator import drivers
 from orchestrator.drivers import RemoteShell
 from orchestrator.wiring import Environment
@@ -30,6 +30,8 @@ MINIMAL_MANIFEST = {
     "run_id": "unit",
     "plan": "unit",
     "environment": "staging",
+    "arm": "edgemesh",
+    "traffic_kind": "mgen",
     "started_at": "2026-08-25T06:28:07+00:00",
     "finished_at": "2026-08-25T06:29:07+00:00",
     "cycles": [],

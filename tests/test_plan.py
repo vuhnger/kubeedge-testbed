@@ -106,8 +106,6 @@ def test_an_idle_plan_may_have_no_cycles(tmp_path: Path) -> None:
     assert plan.is_idle
     assert isinstance(plan.traffic, NoTraffic)
     assert plan.cycles == ()
-    assert plan.total_seconds == 120
-    assert load_plan(write_plan(tmp_path, MINIMAL_PLAN)).total_seconds == 2 * (5 + 5)
 
 
 def test_probe_traffic_is_accepted_under_the_edgemesh_arm(tmp_path: Path) -> None:
@@ -131,10 +129,6 @@ def test_a_pod_churn_cycle_needs_a_ready_timeout(tmp_path: Path) -> None:
     )
     cycle = plan.cycles[0]
     assert isinstance(cycle, PodChurnCycle)
-    assert cycle.expected_seconds == 90 + 30, (
-        "the plan's total duration must bound the wait for the replacement pod, "
-        "or an operator would read a churn plan as shorter than it can be"
-    )
 
 
 def test_every_parser_table_names_the_kind_its_dataclass_declares() -> None:

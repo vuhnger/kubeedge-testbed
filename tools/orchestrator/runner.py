@@ -7,8 +7,8 @@ from datetime import UTC, datetime
 from typing import Protocol
 
 from .cluster import KubectlClusterStateProbe, require_cluster_to_match
-from .disruptions import Outage, Sleeper
-from .drivers import NoTrafficDriver, SpooledConvergenceCollector, SpooledNodeMetricsCollector
+from .disruptions import Outage
+from .drivers import SpooledCollector
 from .plan import Cycle, ExperimentPlan, MgenTraffic, NoTraffic, ProbeTraffic, Traffic
 
 logger = logging.getLogger(__name__)
@@ -53,17 +53,11 @@ class NoDisruptorForCycleKind(RuntimeError):
     pass
 
 
-class SenderWatch(Protocol):
-    def require_the_traffic_to_reach_the_receiver(self) -> None: ...
-
-    def require_the_sender_to_have_moved_on(self, before_what: str) -> None: ...
-
-
 @dataclass
 class SenderProgress:
     packets_sent: Callable[[], int]
     packets_received: Callable[[], int]
-    sleep: Sleeper
+    sleep: Callable[[float], None]
     attempts_before_giving_up_on_the_receiver: int = 10
     seconds_between_receiver_checks: int = 3
     seen_so_far: int = 0
@@ -99,14 +93,6 @@ class SenderProgress:
         return self.packets_received() > 0
 
 
-class NothingToWatch:
-    def require_the_traffic_to_reach_the_receiver(self) -> None:
-        return None
-
-    def require_the_sender_to_have_moved_on(self, before_what: str) -> None:
-        logger.debug("there is no sender to watch before %s", before_what)
-
-
 class Disruptor(Protocol):
     def disrupt(self, cycle: Cycle) -> Outage: ...
 
@@ -128,27 +114,18 @@ class TrafficDriver(Protocol):
 
 
 @dataclass(frozen=True)
-class MeasuredTestbed:
+class ExperimentRunner:
     disruptor_by_cycle_kind: Mapping[str, Disruptor]
     traffic_driver: TrafficDriver
-    node_metrics_collector: SpooledNodeMetricsCollector
-    convergence_collector: SpooledConvergenceCollector
+    node_metrics_collector: SpooledCollector
+    convergence_collector: SpooledCollector
     cluster_state: KubectlClusterStateProbe
-
-
-class ExperimentRunner:
-    def __init__(self, testbed: MeasuredTestbed, sleep: Sleeper, now: Callable[[], datetime]) -> None:
-        self._disruptor_by_cycle_kind = testbed.disruptor_by_cycle_kind
-        self._traffic_driver = testbed.traffic_driver
-        self._node_metrics_collector = testbed.node_metrics_collector
-        self._convergence_collector = testbed.convergence_collector
-        self._cluster_state = testbed.cluster_state
-        self._sleep = sleep
-        self._now = now
+    sleep: Callable[[float], None]
+    now: Callable[[], datetime]
 
     # Checks the cluster and that the deployed arm matches the plan
     def run(self, plan: ExperimentPlan, log_directory: str) -> ExperimentRecord:
-        cluster = self._cluster_state.observe()
+        cluster = self.cluster_state.observe()
         require_cluster_to_match(plan.name, plan.arm, cluster)
         self._require_a_disruptor_for_every_cycle_kind(plan)
         record = ExperimentRecord(
@@ -159,74 +136,80 @@ class ExperimentRunner:
             protocol=_protocol_of(plan.traffic),
             git_revision=cluster.deployed_revision,
             edge_image_tag=cluster.edge_image,
-            started_at=self._now(),
+            started_at=self.now(),
         )
 
-        spooled_before_the_run = self._node_metrics_collector.mark()
-        converged_before_the_run = self._convergence_collector.mark()
-        driver, watch = self._start(plan.traffic)
+        spooled_before_the_run = self.node_metrics_collector.mark()
+        converged_before_the_run = self.convergence_collector.mark()
+        driver, progress = self._start(plan.traffic)
         try:
-            watch.require_the_traffic_to_reach_the_receiver()
+            if progress:
+                progress.require_the_traffic_to_reach_the_receiver()
             self._measure_the_undisturbed_baseline(plan.baseline_seconds)
             for repetition in range(1, plan.repetitions + 1):
-                record.cycles.extend(self._run_cycles(plan.cycles, repetition, watch))
-            watch.require_the_sender_to_have_moved_on("the run finished")
+                record.cycles.extend(self._run_cycles(plan.cycles, repetition, progress))
+            if progress:
+                progress.require_the_sender_to_have_moved_on("the run finished")
         finally:
-            driver.stop()
+            if driver:
+                driver.stop()
             self._restore_every_touched_node(record.cycles)
 
-        record.collected_logs = driver.collect_logs(log_directory)
-        record.collected_node_metrics = self._node_metrics_collector.collect(
+        record.collected_logs = driver.collect_logs(log_directory) if driver else []
+        record.collected_node_metrics = self.node_metrics_collector.collect(
             log_directory, spooled_before_the_run
         )
-        record.collected_convergence = self._convergence_collector.collect(
+        record.collected_convergence = self.convergence_collector.collect(
             log_directory, converged_before_the_run
         )
-        record.finished_at = self._now()
+        record.finished_at = self.now()
         return record
 
-    def _start(self, traffic: Traffic) -> tuple[TrafficDriver, SenderWatch]:
+    def _start(self, traffic: Traffic) -> tuple[TrafficDriver | None, SenderProgress | None]:
         match traffic:
             case MgenTraffic():
-                self._traffic_driver.start(traffic.script, traffic.duration_seconds)
-                return self._traffic_driver, SenderProgress(
-                    packets_sent=self._traffic_driver.packets_sent,
-                    packets_received=self._traffic_driver.packets_received,
-                    sleep=self._sleep,
+                self.traffic_driver.start(traffic.script, traffic.duration_seconds)
+                return self.traffic_driver, SenderProgress(
+                    packets_sent=self.traffic_driver.packets_sent,
+                    packets_received=self.traffic_driver.packets_received,
+                    sleep=self.sleep,
                 )
             case ProbeTraffic():
-                self._traffic_driver.start(traffic.kind, traffic.duration_seconds)
-                return self._traffic_driver, NothingToWatch()
+                self.traffic_driver.start(traffic.kind, traffic.duration_seconds)
+                return self.traffic_driver, None
             case NoTraffic():
                 logger.info("idle run: no traffic is started, only cost and cycles are measured")
-                return NoTrafficDriver(), NothingToWatch()
+                return None, None
             case _:
                 raise NotImplementedError(f"the runner cannot drive '{traffic.kind}' traffic yet")
 
     def _require_a_disruptor_for_every_cycle_kind(self, plan: ExperimentPlan) -> None:
-        missing = sorted({cycle.kind for cycle in plan.cycles} - set(self._disruptor_by_cycle_kind))
+        missing = sorted({cycle.kind for cycle in plan.cycles} - set(self.disruptor_by_cycle_kind))
         if missing:
             raise NoDisruptorForCycleKind(
                 f"plan '{plan.name}' has cycles of kind {missing} and this testbed has no disruptor "
-                f"for them; it knows {sorted(self._disruptor_by_cycle_kind)}. Refusing before any "
+                f"for them; it knows {sorted(self.disruptor_by_cycle_kind)}. Refusing before any "
                 "traffic starts, so no half-run has to be thrown away"
             )
 
     # Asks the disruptor to apply the faults and records the observed outage window
     # the disruptor uses tc netem on the target node's data interfaces
-    def _run_cycles(self, cycles: Sequence[Cycle], repetition: int, watch: SenderWatch) -> list[CycleRecord]:
+    def _run_cycles(
+        self, cycles: Sequence[Cycle], repetition: int, progress: SenderProgress | None
+    ) -> list[CycleRecord]:
         completed: list[CycleRecord] = []
         for cycle in cycles:
-            watch.require_the_sender_to_have_moved_on(
-                f"repetition {repetition} could disrupt {cycle.target_node}"
-            )
-            disruptor = self._disruptor_by_cycle_kind[cycle.kind]
+            if progress:
+                progress.require_the_sender_to_have_moved_on(
+                    f"repetition {repetition} could disrupt {cycle.target_node}"
+                )
+            disruptor = self.disruptor_by_cycle_kind[cycle.kind]
 
             planned = disruptor.disrupt(cycle)
             self._sleep_until(planned.ended_at)
             disruptor.restore(cycle.target_node)
             outage = disruptor.observe(cycle.target_node, planned)
-            self._sleep(cycle.recover_seconds)
+            self.sleep(cycle.recover_seconds)
 
             completed.append(
                 CycleRecord(
@@ -244,16 +227,16 @@ class ExperimentRunner:
         if baseline_seconds <= 0:
             return
         logger.info("holding the link undisturbed for %ss to measure a baseline", baseline_seconds)
-        self._sleep(baseline_seconds)
+        self.sleep(baseline_seconds)
 
     def _sleep_until(self, moment: datetime) -> None:
-        remaining = (moment - self._now()).total_seconds()
-        self._sleep(max(0.0, remaining))
+        remaining = (moment - self.now()).total_seconds()
+        self.sleep(max(0.0, remaining))
 
     def _restore_every_touched_node(self, cycles: Sequence[CycleRecord]) -> None:
         for kind, node_name in {(cycle.kind, cycle.target_node) for cycle in cycles}:
             try:
-                self._disruptor_by_cycle_kind[kind].restore(node_name)
+                self.disruptor_by_cycle_kind[kind].restore(node_name)
             except Exception as error:
                 logger.error("could not restore %s after a %s cycle: %s", node_name, kind, error)
 
