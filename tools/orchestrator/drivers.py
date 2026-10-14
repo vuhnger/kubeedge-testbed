@@ -127,7 +127,9 @@ class SshNetemDriver:
     ) -> None:
         self._require_no_impairment_in_flight(node_name, interface)
 
-        command = self._impair_and_schedule_restore(interface, impairment, restore_after_seconds)
+        command = " ".join(
+            [self.hold_program, interface, str(restore_after_seconds), *_netem_arguments(impairment)]
+        )
         if not impairment.is_full_partition:
             self._read(node_name, command, self.schedule_timeout_seconds)
             logger.info("%s accepted the impairment and stayed reachable", node_name)
@@ -155,13 +157,6 @@ class SshNetemDriver:
             f"takes up to {seconds_needed}s, so the probe would land after the node on which the "
             "impairment expires had already recovered, and a recovered node looks exactly like an "
             "impairment that never took effect"
-        )
-
-    def _impair_and_schedule_restore(
-        self, interface: str, impairment: Impairment, restore_after_seconds: int
-    ) -> str:
-        return " ".join(
-            [self.hold_program, interface, str(restore_after_seconds), *_netem_arguments(impairment)]
         )
 
     def clear(self, node_name: str, interface: str) -> None:
@@ -266,7 +261,7 @@ class SpooledMgenDriver:
 
     def start(self, script_name: str, duration_seconds: int) -> None:
         self._silence_any_earlier_run()
-        self._empty_the_receiver_log()
+        self.shell.read(self.receiver_node, f": > {shlex.quote(self._path('receiver.log'))}")
         request = f"{self.run_id}\n{script_name}\n{duration_seconds}\n"
         _write_request(self.shell, self.sender_node, self._path("request"), request)
 
@@ -292,9 +287,6 @@ class SpooledMgenDriver:
 
     def _transmitting_process_ids(self) -> str:
         return self.shell.read(self.sender_node, f"{MGEN_PROCESS_QUERY} || true").strip()
-
-    def _empty_the_receiver_log(self) -> None:
-        self.shell.read(self.receiver_node, f": > {shlex.quote(self._path('receiver.log'))}")
 
     def stop(self) -> None:
         self._ask_the_sender_to_stop()

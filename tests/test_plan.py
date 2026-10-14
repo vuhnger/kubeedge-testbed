@@ -5,7 +5,9 @@ from pathlib import Path
 import pytest
 import yaml
 from conftest import MINIMAL_PLAN, write_plan
-from orchestrator import (
+from orchestrator.plan import (
+    CYCLE_PARSERS,
+    TRAFFIC_PARSERS,
     MgenTraffic,
     NoTraffic,
     PartitionCycle,
@@ -14,7 +16,6 @@ from orchestrator import (
     ProbeTraffic,
     load_plan,
 )
-from orchestrator.plan import CYCLE_PARSERS, TRAFFIC_PARSERS
 from testbed.arms import ARM_SHAPES, DEFAULT_ARM, SUPPORTED_ARMS, shape_of
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]

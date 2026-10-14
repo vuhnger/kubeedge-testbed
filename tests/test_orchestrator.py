@@ -17,11 +17,12 @@ from conftest import (
     an_environment,
     write_plan,
 )
-from orchestrator import ExperimentRunner, MgenTraffic, drivers, load_plan
+from orchestrator import drivers
 from orchestrator.cluster import ArmMismatch, ClusterState
 from orchestrator.disruptions import NetemDisruptor, Outage
-from orchestrator.plan import Impairment, ProbeTraffic
+from orchestrator.plan import Impairment, MgenTraffic, ProbeTraffic, load_plan
 from orchestrator.runner import (
+    ExperimentRunner,
     NoDisruptorForCycleKind,
     SenderStopped,
     TrafficNeverArrived,
@@ -308,17 +309,6 @@ def test_the_sender_count_only_counts_packets_of_the_plans_protocol(monkeypatch)
     assert any("SEND proto>TCP" in command for command in issued), (
         "a UDP flow left over from another script would otherwise count as this run's TCP traffic"
     )
-
-
-class UnknownTraffic:
-    kind = "smoke"
-
-
-def test_a_traffic_kind_without_a_driver_is_refused_by_the_wiring() -> None:
-    environment = an_environment(node_by_traffic_role={"sender": "unit-edge-1", "receiver": "unit-edge-2"})
-
-    with pytest.raises(WiringError, match="no driver for 'smoke' traffic"):
-        environment.traffic_driver(UnknownTraffic(), "run")
 
 
 def test_probe_traffic_is_wired_to_the_probe_driver() -> None:

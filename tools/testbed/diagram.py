@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from itertools import pairwise
 
-from .topology import CLOUD_ROLE, TRAFFIC_ROLE_LABEL, Node, Topology
+from .topology import CLOUD_ROLE, EDGE_ROLE, TRAFFIC_ROLE_LABEL, Node, Topology
 
 ENVIRONMENTS_NEEDED_FOR_A_PIPELINE = 2
 
@@ -78,7 +78,7 @@ class EnvironmentFacts:
 
 def cluster_diagram(topology: Topology) -> Diagram:
     cloud = topology.nodes_with_role(CLOUD_ROLE)[0]
-    edges = [node for node in topology.nodes if node.is_edge]
+    edges = topology.nodes_with_role(EDGE_ROLE)
     centre = (len(edges) - 1) / 2
 
     boxes = [
