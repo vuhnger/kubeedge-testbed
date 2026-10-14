@@ -197,6 +197,12 @@ def test_workloads_that_schedule_on_edge_nodes_are_labelled_for_edge_dns(path: P
             )
 
 
+def go_spool_path(source: str, constant: str) -> Path:
+    match = re.search(rf'\b{constant}\s*=\s*"([^"]+)"', (REPOSITORY_ROOT / source).read_text())
+    assert match, f"{constant} is not declared in {source}"
+    return Path(match.group(1))
+
+
 def test_the_metrics_collector_runs_as_the_user_that_owns_its_spool() -> None:
     defaults_path = REPOSITORY_ROOT / "infra/ansible/roles/edge_node/defaults/main.yaml"
 
@@ -216,8 +222,7 @@ def test_the_role_gives_the_root_state_sampler_a_spool_file_it_can_append_to() -
     defaults = yaml.safe_load(defaults_path.read_text())
 
     container = SERVICE_STATE_DAEMONSET["spec"]["template"]["spec"]["containers"][0]
-    spool_argument = next(argument for argument in container["args"] if argument.startswith("-spool-path="))
-    spool_path = Path(spool_argument.removeprefix("-spool-path="))
+    spool_path = go_spool_path("workloads/service-probe/main.go", "stateSpoolPath")
 
     assert container["securityContext"]["runAsUser"] == 0
     assert str(spool_path.parent) == defaults["edge_spool_directory"]
@@ -243,12 +248,11 @@ def test_the_role_caps_every_spool_that_a_sampler_appends_to_for_the_life_of_the
     assert '3< "$spool"' in capped["ansible.builtin.raw"], (
         "opening the spool for writing would create the target of a dangling symlink as root"
     )
-    for daemonset in (EDGE_METRICS_COLLECTOR_DAEMONSET, SERVICE_STATE_DAEMONSET):
-        container = daemonset["spec"]["template"]["spec"]["containers"][0]
-        spool_argument = next(
-            argument for argument in container["args"] if argument.startswith("-spool-path=")
-        )
-        spool_path = Path(spool_argument.removeprefix("-spool-path="))
+    for source, constant in (
+        ("workloads/edge-metrics-collector/main.go", "spoolPath"),
+        ("workloads/service-probe/main.go", "stateSpoolPath"),
+    ):
+        spool_path = go_spool_path(source, constant)
         assert (
             str(spool_path.parent) == defaults["edge_spool_directory"] and spool_path.suffix == ".ndjson"
         ), (

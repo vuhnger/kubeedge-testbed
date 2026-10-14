@@ -15,9 +15,6 @@ import (
 
 const (
 	requestFileName        = "request"
-	completedFileName      = "completed"
-	errorFileSuffix        = ".error"
-	errorFileForNoRunID    = "request" + errorFileSuffix
 	requestLineCount       = 3
 	requestLineRunID       = 0
 	requestLineProfile     = 1
@@ -32,8 +29,6 @@ type RunRequest struct {
 	Duration time.Duration
 }
 
-type RequestHandler func(ctx context.Context, request RunRequest) error
-
 func ParseRequest(content string) (RunRequest, error) {
 	lines := strings.Split(strings.TrimRight(content, "\n"), "\n")
 	if len(lines) != requestLineCount {
@@ -45,11 +40,11 @@ func ParseRequest(content string) (RunRequest, error) {
 	}
 	profile := strings.TrimSpace(lines[requestLineProfile])
 	if profile == "" {
-		return RunRequest{RunID: runID}, errors.New("profile is empty")
+		return RunRequest{}, errors.New("profile is empty")
 	}
 	seconds, err := strconv.Atoi(strings.TrimSpace(lines[requestLineDurationSec]))
 	if err != nil || seconds <= 0 {
-		return RunRequest{RunID: runID}, fmt.Errorf("duration %q is not a positive number of seconds", lines[requestLineDurationSec])
+		return RunRequest{}, fmt.Errorf("duration %q is not a positive number of seconds", lines[requestLineDurationSec])
 	}
 	return RunRequest{RunID: runID, Profile: profile, Duration: time.Duration(seconds) * time.Second}, nil
 }
@@ -60,7 +55,7 @@ func WatchForRequests(
 	directory string,
 	poll time.Duration,
 	logger *slog.Logger,
-	handle RequestHandler,
+	handle func(context.Context, RunRequest) error,
 ) error {
 	ticker := time.NewTicker(poll)
 	defer ticker.Stop()
@@ -77,7 +72,7 @@ func WatchForRequests(
 	}
 }
 
-func serveOneRequestIfPresent(ctx context.Context, directory string, logger *slog.Logger, handle RequestHandler) error {
+func serveOneRequestIfPresent(ctx context.Context, directory string, logger *slog.Logger, handle func(context.Context, RunRequest) error) error {
 	requestPath := filepath.Join(directory, requestFileName)
 	content, err := os.ReadFile(requestPath)
 	if errors.Is(err, os.ErrNotExist) {
@@ -92,33 +87,15 @@ func serveOneRequestIfPresent(ctx context.Context, directory string, logger *slo
 	}
 	if err != nil {
 		logger.Error("ignoring malformed request", "error", err)
-		return writeErrorFile(directory, request.RunID, err)
+		return nil
 	}
 
 	logger.Info("starting run", "run", request.RunID, "profile", request.Profile, "duration", request.Duration.String())
 	if err := handle(ctx, request); err != nil {
 		logger.Error("run failed", "run", request.RunID, "error", err)
-		return writeErrorFile(directory, request.RunID, err)
+		return nil
 	}
 
 	logger.Info("finished run", "run", request.RunID)
-	return writeCompletedFile(directory, request.RunID)
-}
-
-func writeErrorFile(directory string, runID string, cause error) error {
-	name := errorFileForNoRunID
-	if runID != "" {
-		name = runID + errorFileSuffix
-	}
-	if err := os.WriteFile(filepath.Join(directory, name), []byte(cause.Error()+"\n"), 0o644); err != nil {
-		return fmt.Errorf("writing %s: %w", name, err)
-	}
-	return nil
-}
-
-func writeCompletedFile(directory string, runID string) error {
-	if err := os.WriteFile(filepath.Join(directory, completedFileName), []byte(runID+"\n"), 0o644); err != nil {
-		return fmt.Errorf("writing %s: %w", completedFileName, err)
-	}
 	return nil
 }

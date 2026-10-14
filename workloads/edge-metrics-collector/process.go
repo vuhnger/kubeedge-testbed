@@ -9,11 +9,10 @@ import (
 )
 
 const (
-	kilobytesToBytes            = 1024
-	proportionalSetSizePrefix   = "Pss:"
-	residentSetSizeFieldInStatm = 1
-	proportionalSetSizeMetric   = "pss"
-	residentSetSizeMetric       = "rss"
+	smallestReportedProcessBytes = 1024 * 1024
+	nameForEverythingSmaller     = "everything smaller"
+	proportionalSetSizeMetric    = "pss"
+	residentSetSizeMetric        = "rss"
 )
 
 type ProcessMemory struct {
@@ -23,47 +22,39 @@ type ProcessMemory struct {
 	Metric       string `json:"metric"`
 }
 
-type ProcessProbe struct {
-	Root                  string
-	SmallestReportedBytes uint64
-	PageSizeBytes         uint64
-}
-
-func (probe ProcessProbe) Usage() ([]ProcessMemory, error) {
-	entries, err := os.ReadDir(probe.Root)
+func processMemory(procRoot string) ([]ProcessMemory, error) {
+	entries, err := os.ReadDir(procRoot)
 	if err != nil {
 		return nil, err
 	}
 
 	measured := map[string]*ProcessMemory{}
 	for _, entry := range entries {
-		if _, isProcess := strconv.Atoi(entry.Name()); isProcess != nil {
+		if _, notProcess := strconv.Atoi(entry.Name()); notProcess != nil {
 			continue
 		}
-		name, bytes, metric, ok := probe.readOneProcess(entry.Name())
-		if !ok || bytes == 0 {
+		directory := filepath.Join(procRoot, entry.Name())
+		raw, err := os.ReadFile(filepath.Join(directory, "comm"))
+		name := strings.TrimSpace(string(raw))
+		if err != nil || name == "" {
 			continue
 		}
-		probe.addTo(measured, name, bytes, metric)
+		bytes, metric := residentMemory(directory)
+		if bytes == 0 {
+			continue
+		}
+		if existing, seen := measured[name]; seen {
+			existing.ProcessCount++
+			existing.MemoryBytes += bytes
+			continue
+		}
+		measured[name] = &ProcessMemory{Name: name, ProcessCount: 1, MemoryBytes: bytes, Metric: metric}
 	}
-	return probe.foldSmallOnesTogether(measured), nil
-}
 
-func (probe ProcessProbe) addTo(measured map[string]*ProcessMemory, name string, bytes uint64, metric string) {
-	if existing, seen := measured[name]; seen {
-		existing.ProcessCount++
-		existing.MemoryBytes += bytes
-		return
-	}
-	measured[name] = &ProcessMemory{Name: name, ProcessCount: 1, MemoryBytes: bytes, Metric: metric}
-}
-
-func (probe ProcessProbe) foldSmallOnesTogether(measured map[string]*ProcessMemory) []ProcessMemory {
 	reported := make([]ProcessMemory, 0, len(measured))
 	smaller := ProcessMemory{Name: nameForEverythingSmaller, Metric: proportionalSetSizeMetric}
-
 	for _, process := range measured {
-		if process.MemoryBytes >= probe.SmallestReportedBytes {
+		if process.MemoryBytes >= smallestReportedProcessBytes {
 			reported = append(reported, *process)
 			continue
 		}
@@ -73,77 +64,37 @@ func (probe ProcessProbe) foldSmallOnesTogether(measured map[string]*ProcessMemo
 			smaller.Metric = residentSetSizeMetric
 		}
 	}
-
 	if smaller.ProcessCount > 0 {
 		reported = append(reported, smaller)
 	}
 	sort.Slice(reported, func(earlier, later int) bool {
 		return reported[earlier].MemoryBytes > reported[later].MemoryBytes
 	})
-	return reported
+	return reported, nil
 }
 
-func (probe ProcessProbe) readOneProcess(pid string) (name string, bytes uint64, metric string, ok bool) {
-	name, ok = probe.readName(pid)
-	if !ok {
-		return "", 0, "", false
-	}
-
-	if bytes, ok = probe.readProportionalSetSize(pid); ok {
-		return name, bytes, proportionalSetSizeMetric, true
-	}
-	if bytes, ok = probe.readResidentSetSize(pid); ok {
-		return name, bytes, residentSetSizeMetric, true
-	}
-	return "", 0, "", false
-}
-
-func (probe ProcessProbe) readName(pid string) (string, bool) {
-	raw, err := os.ReadFile(filepath.Join(probe.Root, pid, "comm"))
-	if err != nil {
-		return "", false
-	}
-	name := strings.TrimSpace(string(raw))
-	if name == "" {
-		return "", false
-	}
-	return name, true
-}
-
-func (probe ProcessProbe) readProportionalSetSize(pid string) (uint64, bool) {
-	raw, err := os.ReadFile(filepath.Join(probe.Root, pid, "smaps_rollup"))
-	if err != nil {
-		return 0, false
-	}
-	for _, line := range strings.Split(string(raw), "\n") {
-		if !strings.HasPrefix(line, proportionalSetSizePrefix) {
-			continue
+func residentMemory(directory string) (uint64, string) {
+	if raw, err := os.ReadFile(filepath.Join(directory, "smaps_rollup")); err == nil {
+		for _, line := range strings.Split(string(raw), "\n") {
+			if !strings.HasPrefix(line, "Pss:") {
+				continue
+			}
+			fields := strings.Fields(line)
+			if len(fields) < 2 {
+				break
+			}
+			if kilobytes, err := strconv.ParseUint(fields[1], 10, 64); err == nil {
+				return kilobytes * 1024, proportionalSetSizeMetric
+			}
+			break
 		}
-		fields := strings.Fields(line)
-		if len(fields) < 2 {
-			return 0, false
+	}
+	if raw, err := os.ReadFile(filepath.Join(directory, "statm")); err == nil {
+		if fields := strings.Fields(string(raw)); len(fields) > 1 {
+			if pages, err := strconv.ParseUint(fields[1], 10, 64); err == nil {
+				return pages * uint64(os.Getpagesize()), residentSetSizeMetric
+			}
 		}
-		kilobytes, err := strconv.ParseUint(fields[1], 10, 64)
-		if err != nil {
-			return 0, false
-		}
-		return kilobytes * kilobytesToBytes, true
 	}
-	return 0, false
-}
-
-func (probe ProcessProbe) readResidentSetSize(pid string) (uint64, bool) {
-	raw, err := os.ReadFile(filepath.Join(probe.Root, pid, "statm"))
-	if err != nil {
-		return 0, false
-	}
-	fields := strings.Fields(string(raw))
-	if len(fields) <= residentSetSizeFieldInStatm {
-		return 0, false
-	}
-	pages, err := strconv.ParseUint(fields[residentSetSizeFieldInStatm], 10, 64)
-	if err != nil {
-		return 0, false
-	}
-	return pages * probe.PageSizeBytes, true
+	return 0, ""
 }

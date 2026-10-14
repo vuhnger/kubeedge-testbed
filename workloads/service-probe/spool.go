@@ -8,10 +8,6 @@ import (
 	"sync"
 )
 
-type Recorder interface {
-	Append(record any) error
-}
-
 type Spool struct {
 	file  *os.File
 	write sync.Mutex

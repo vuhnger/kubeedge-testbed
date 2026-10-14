@@ -8,14 +8,12 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"strconv"
-	"strings"
 	"time"
 )
 
 const (
-	echoRequestFieldCount = 3
-	maxEchoLineBytes      = 4096
+	maxEchoLineBytes = 4096
+	echoReplyTimeout = 2 * time.Second
 )
 
 type Identity struct {
@@ -25,35 +23,13 @@ type Identity struct {
 }
 
 type EchoRequest struct {
-	RunID    string    `json:"runId"`
-	Sequence int64     `json:"sequence"`
-	SentAt   time.Time `json:"sentAt"`
+	RunID    string `json:"runId"`
+	Sequence int64  `json:"sequence"`
 }
 
 type EchoReply struct {
 	Identity
-	ReceivedAt time.Time   `json:"receivedAt"`
-	Request    EchoRequest `json:"request"`
-}
-
-func FormatEchoRequestLine(runID string, sequence int64, sentAt time.Time) string {
-	return fmt.Sprintf("%s %d %s\n", runID, sequence, sentAt.UTC().Format(time.RFC3339Nano))
-}
-
-func ParseEchoRequestLine(line string) (EchoRequest, error) {
-	fields := strings.Fields(line)
-	if len(fields) != echoRequestFieldCount {
-		return EchoRequest{}, fmt.Errorf("%w: expected run id, sequence and sent-at, got %d fields", errMalformedResponse, len(fields))
-	}
-	sequence, err := strconv.ParseInt(fields[1], 10, 64)
-	if err != nil {
-		return EchoRequest{}, fmt.Errorf("%w: sequence %q: %w", errMalformedResponse, fields[1], err)
-	}
-	sentAt, err := time.Parse(time.RFC3339Nano, fields[2])
-	if err != nil {
-		return EchoRequest{}, fmt.Errorf("%w: sent-at %q: %w", errMalformedResponse, fields[2], err)
-	}
-	return EchoRequest{RunID: fields[0], Sequence: sequence, SentAt: sentAt}, nil
+	Request EchoRequest `json:"request"`
 }
 
 func readOneLine(conn net.Conn) ([]byte, error) {
@@ -66,9 +42,7 @@ func readOneLine(conn net.Conn) ([]byte, error) {
 
 type EchoServer struct {
 	Identity      Identity
-	Clock         Clock
 	MaxConcurrent int
-	ReplyDeadline time.Duration
 	Logger        *slog.Logger
 }
 
@@ -82,7 +56,7 @@ func (server EchoServer) Serve(ctx context.Context, listener net.Listener) error
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
-			return unlessStopped(ctx, fmt.Errorf("accepting: %w", err))
+			return stoppedOr(ctx, fmt.Errorf("accepting: %w", err))
 		}
 		select {
 		case inFlight <- struct{}{}:
@@ -97,7 +71,7 @@ func (server EchoServer) Serve(ctx context.Context, listener net.Listener) error
 	}
 }
 
-func unlessStopped(ctx context.Context, failure error) error {
+func stoppedOr(ctx context.Context, failure error) error {
 	select {
 	case <-ctx.Done():
 		return nil
@@ -109,7 +83,7 @@ func unlessStopped(ctx context.Context, failure error) error {
 func (server EchoServer) answer(conn net.Conn) {
 	defer func() { _ = conn.Close() }()
 
-	if err := conn.SetDeadline(time.Now().Add(server.ReplyDeadline)); err != nil {
+	if err := conn.SetDeadline(time.Now().Add(echoReplyTimeout)); err != nil {
 		server.Logger.Warn("cannot set deadline, closing", "error", err)
 		return
 	}
@@ -119,18 +93,13 @@ func (server EchoServer) answer(conn net.Conn) {
 		server.Logger.Warn("unreadable echo request", "error", err, "remote", conn.RemoteAddr().String())
 		return
 	}
-	request, err := ParseEchoRequestLine(string(line))
-	if err != nil {
+	var request EchoRequest
+	if err := json.Unmarshal(line, &request); err != nil {
 		server.Logger.Warn("rejecting echo request", "error", err, "remote", conn.RemoteAddr().String())
 		return
 	}
 
-	reply := EchoReply{
-		Identity:   server.Identity,
-		ReceivedAt: server.Clock.Now().UTC(),
-		Request:    request,
-	}
-	encoded, err := json.Marshal(reply)
+	encoded, err := json.Marshal(EchoReply{Identity: server.Identity, Request: request})
 	if err != nil {
 		server.Logger.Error("cannot encode reply", "error", err)
 		return

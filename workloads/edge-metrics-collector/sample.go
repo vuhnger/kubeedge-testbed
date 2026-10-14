@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -21,7 +22,6 @@ type InterfaceCounters struct {
 
 type Sample struct {
 	NodeName         string              `json:"nodeName"`
-	Environment      string              `json:"environment"`
 	ObservedAt       time.Time           `json:"observedAt"`
 	CPUBusyJiffies   uint64              `json:"cpuBusyJiffies"`
 	CPUTotalJiffies  uint64              `json:"cpuTotalJiffies"`
@@ -32,44 +32,47 @@ type Sample struct {
 	Interfaces       []InterfaceCounters `json:"interfaces"`
 }
 
-type ProcFilesystem struct {
-	Root string
-}
-
-func (filesystem ProcFilesystem) path(name string) string {
-	return filesystem.Root + "/" + name
-}
-
-func (filesystem ProcFilesystem) Sample(nodeName string, environment string, now time.Time) (Sample, error) {
-	busy, total, err := filesystem.readCPUJiffies()
+func takeSample(procRoot string, storagePath string, nodeName string, now time.Time) (Sample, error) {
+	busy, total, err := readCPUJiffies(procRoot)
 	if err != nil {
 		return Sample{}, fmt.Errorf("reading cpu jiffies: %w", err)
 	}
 
-	memoryTotal, memoryAvailable, err := filesystem.readMemoryBytes()
+	memoryTotal, memoryAvailable, err := readMemoryBytes(procRoot)
 	if err != nil {
 		return Sample{}, fmt.Errorf("reading memory: %w", err)
 	}
 
-	interfaces, err := filesystem.readInterfaceCounters()
+	interfaces, err := readInterfaceCounters(procRoot)
 	if err != nil {
 		return Sample{}, fmt.Errorf("reading interface counters: %w", err)
 	}
 
+	storage, err := storageUsage(storagePath)
+	if err != nil {
+		return Sample{}, fmt.Errorf("reading storage: %w", err)
+	}
+
+	processes, err := processMemory(procRoot)
+	if err != nil {
+		return Sample{}, fmt.Errorf("reading process memory: %w", err)
+	}
+
 	return Sample{
 		NodeName:         nodeName,
-		Environment:      environment,
 		ObservedAt:       now.UTC(),
 		CPUBusyJiffies:   busy,
 		CPUTotalJiffies:  total,
 		MemoryTotalBytes: memoryTotal,
 		MemoryAvailBytes: memoryAvailable,
+		Storage:          storage,
+		Processes:        processes,
 		Interfaces:       interfaces,
 	}, nil
 }
 
-func (filesystem ProcFilesystem) readCPUJiffies() (busy uint64, total uint64, err error) {
-	file, err := os.Open(filesystem.path("stat"))
+func readCPUJiffies(procRoot string) (busy uint64, total uint64, err error) {
+	file, err := os.Open(filepath.Join(procRoot, "stat"))
 	if err != nil {
 		return 0, 0, err
 	}
@@ -104,11 +107,11 @@ func (filesystem ProcFilesystem) readCPUJiffies() (busy uint64, total uint64, er
 	if err := scanner.Err(); err != nil {
 		return 0, 0, err
 	}
-	return 0, 0, fmt.Errorf("no aggregate cpu line in %s", filesystem.path("stat"))
+	return 0, 0, fmt.Errorf("no aggregate cpu line in %s", filepath.Join(procRoot, "stat"))
 }
 
-func (filesystem ProcFilesystem) readMemoryBytes() (total uint64, available uint64, err error) {
-	file, err := os.Open(filesystem.path("meminfo"))
+func readMemoryBytes(procRoot string) (total uint64, available uint64, err error) {
+	file, err := os.Open(filepath.Join(procRoot, "meminfo"))
 	if err != nil {
 		return 0, 0, err
 	}
@@ -138,14 +141,14 @@ func (filesystem ProcFilesystem) readMemoryBytes() (total uint64, available uint
 	}
 	for field := range wanted {
 		if !found[field] {
-			return 0, 0, fmt.Errorf("no %s in %s, so memory in use would silently read as the whole node", field, filesystem.path("meminfo"))
+			return 0, 0, fmt.Errorf("no %s in %s, so memory in use would silently read as the whole node", field, filepath.Join(procRoot, "meminfo"))
 		}
 	}
 	return total, available, nil
 }
 
-func (filesystem ProcFilesystem) readInterfaceCounters() ([]InterfaceCounters, error) {
-	file, err := os.Open(filesystem.path("net/dev"))
+func readInterfaceCounters(procRoot string) ([]InterfaceCounters, error) {
+	file, err := os.Open(filepath.Join(procRoot, "net/dev"))
 	if err != nil {
 		return nil, err
 	}

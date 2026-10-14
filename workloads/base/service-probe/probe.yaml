@@ -30,8 +30,6 @@ spec:
           command:
             - service-probe
             - probe
-          args:
-            - -spool-dir=/srv/testbed/probe
           env:
             - name: NODE_NAME
               valueFrom:

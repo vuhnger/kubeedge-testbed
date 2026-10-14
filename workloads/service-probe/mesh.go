@@ -11,9 +11,6 @@ import (
 )
 
 const (
-	tcpTableFile  = "net/tcp"
-	tcp6TableFile = "net/tcp6"
-
 	tcpStateEstablished = "01"
 
 	tcpColumnLocal      = 1
@@ -51,19 +48,13 @@ func (MeshLayer) Name() string {
 
 func (layer MeshLayer) Sample(context.Context) LayerSample {
 	peers := []MeshPeer{}
-
-	ipv4Peers, err := layer.tunnelSocketsIn(tcpTableFile)
-	if err != nil {
-		return LayerSample{Items: peers, Err: err}
+	for _, table := range []string{"net/tcp", "net/tcp6"} {
+		tablePeers, err := layer.tunnelSocketsIn(table)
+		if err != nil && (table == "net/tcp" || !errors.Is(err, errUnavailable)) {
+			return LayerSample{Items: peers, Err: err}
+		}
+		peers = append(peers, tablePeers...)
 	}
-	peers = append(peers, ipv4Peers...)
-
-	ipv6Peers, err := layer.tunnelSocketsIn(tcp6TableFile)
-	if err != nil && !errors.Is(err, errUnavailable) {
-		return LayerSample{Items: peers, Err: err}
-	}
-	peers = append(peers, ipv6Peers...)
-
 	return LayerSample{Items: peers}
 }
 

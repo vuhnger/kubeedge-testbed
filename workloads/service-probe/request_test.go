@@ -26,12 +26,7 @@ func TestARunIdThatIsAPathIsRefused(t *testing.T) {
 	}
 }
 
-func fileExists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
-}
-
-func TestAMalformedRequestWritesAnErrorFileAndKeepsWatching(t *testing.T) {
+func TestAMalformedRequestIsRemovedAndSkippedAndTheWatcherKeepsGoing(t *testing.T) {
 	directory := t.TempDir()
 	var handled sync.Mutex
 	var seen []RunRequest
@@ -51,33 +46,31 @@ func TestAMalformedRequestWritesAnErrorFileAndKeepsWatching(t *testing.T) {
 	go func() { watching <- WatchForRequests(ctx, directory, 5*time.Millisecond, quietLogger(), handle) }()
 
 	requestPath := filepath.Join(directory, requestFileName)
-	if err := os.WriteFile(requestPath, []byte("run-bad\nconstant\nnot-a-number\n"), 0o644); err != nil {
-		t.Fatal(err)
+	submit := func(content string) {
+		t.Helper()
+		if err := os.WriteFile(requestPath, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "the request to be picked up", func() bool {
+			_, err := os.Stat(requestPath)
+			return errors.Is(err, os.ErrNotExist)
+		})
 	}
-	waitFor(t, "the error file", func() bool { return fileExists(filepath.Join(directory, "run-bad.error")) })
-	if fileExists(requestPath) {
-		t.Fatal("the malformed request must be removed or it would be retried forever")
-	}
+	submit("run-bad\nconstant\nnot-a-number\n")
+	submit("run-good\nconstant\n30\n")
+	submit("run-fails\nconstant\n30\n")
+	submit("run-after\nconstant\n30\n")
 
-	if err := os.WriteFile(requestPath, []byte("run-good\nconstant\n30\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, "the completed file", func() bool { return fileExists(filepath.Join(directory, completedFileName)) })
-
-	if err := os.WriteFile(requestPath, []byte("run-fails\nconstant\n30\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, "the error file of the failed run", func() bool { return fileExists(filepath.Join(directory, "run-fails.error")) })
-
-	completed, _ := os.ReadFile(filepath.Join(directory, completedFileName))
-	if string(completed) != "run-good\n" {
-		t.Fatalf("completed names %q, so the orchestrator would wait for the wrong run or ingest a failed one as if it measured something", completed)
-	}
+	waitFor(t, "the last request to reach the handler", func() bool {
+		handled.Lock()
+		defer handled.Unlock()
+		return len(seen) == 3
+	})
 	handled.Lock()
-	defer handled.Unlock()
-	if len(seen) != 2 || seen[0].RunID != "run-good" || seen[1].RunID != "run-fails" {
-		t.Fatalf("the malformed request must not reach the handler and the others must, got %+v", seen)
+	if seen[0].RunID != "run-good" || seen[1].RunID != "run-fails" || seen[2].RunID != "run-after" {
+		t.Fatalf("the malformed request must not reach the handler and a failed run must not stop the watcher, got %+v", seen)
 	}
+	handled.Unlock()
 
 	cancel()
 	if err := <-watching; err != nil {
