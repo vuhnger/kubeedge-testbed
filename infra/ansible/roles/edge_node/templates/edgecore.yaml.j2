@@ -22,7 +22,7 @@ modules:
     hostnameOverride: {{ inventory_hostname }}
     tailoredKubeletConfig:
       cgroupDriver: cgroupfs
-      containerRuntimeEndpoint: {{ edge_container_runtime_endpoint }}
+      containerRuntimeEndpoint: unix:///run/containerd/containerd.sock
       clusterDomain: cluster.local
   edgeStream:
     enable: true
