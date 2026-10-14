@@ -27,5 +27,4 @@ module "testbed" {
   key_pair                = var.key_pair
   instances               = var.instances
   management_source_cidrs = var.management_source_cidrs
-  inventory_output_path   = "${path.root}/../../../ansible/inventory/${var.environment}.addresses.yaml"
 }

@@ -7,15 +7,7 @@ CLOUD="${OPENSTACK_CLOUD:-nrec}"
 
 eval "$(cd "${REPOSITORY_ROOT}" && uv run python -m testbed versions)"
 
-digest_of() {
-  if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "$1" | cut -d' ' -f1
-  else
-    shasum -a 256 "$1" | cut -d' ' -f1
-  fi
-}
-
-IMAGE_DIGEST="$(digest_of "${QCOW2_PATH}")"
+IMAGE_DIGEST="$(openssl dgst -sha256 -r "${QCOW2_PATH}" | cut -d" " -f1)"
 IMAGE_NAME="openwrt-${OPENWRT_RELEASE}-${OPENWRT_TARGET//\//-}-${IMAGE_DIGEST:0:12}"
 
 if openstack --os-cloud "${CLOUD}" image show "${IMAGE_NAME}" >/dev/null 2>&1; then
