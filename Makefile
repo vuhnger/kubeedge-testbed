@@ -1,4 +1,4 @@
-.PHONY: generate check diagram lint lint-python lint-shell lint-ansible lint-terraform lint-go fmt openwrt-publish provision schema ingest
+.PHONY: generate check lint lint-python lint-shell lint-ansible lint-terraform lint-go fmt openwrt-publish provision schema ingest
 
 GO_MODULES := workloads/service-probe
 
@@ -7,10 +7,6 @@ generate:
 
 check:
 	uv run testbed check
-
-diagram:
-	@test -n "$(INTO)" || (echo "usage: make diagram INTO=~/Downloads/thesis-figures [ENV=staging]" >&2; exit 1)
-	uv run testbed diagram $(if $(ENV),--environment $(ENV),) --into $(INTO)
 
 lint: lint-python lint-shell lint-ansible lint-terraform lint-go
 

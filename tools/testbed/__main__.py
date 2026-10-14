@@ -5,8 +5,6 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from .diagram import ENVIRONMENTS_NEEDED_FOR_A_PIPELINE, cluster_diagram, promotion_pipeline_diagram
-from .promotion import PromotionError, environment_facts, promoted_by_a_workflow
 from .renderers import leftover_paths, render_all
 from .topology import TopologyError, load_topology
 from .versions import VersionsError, load_versions
@@ -16,9 +14,8 @@ TOPOLOGY_DIRECTORY = Path("topology")
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="testbed")
-    parser.add_argument("command", choices=("generate", "check", "versions", "diagram"))
+    parser.add_argument("command", choices=("generate", "check", "versions"))
     parser.add_argument("--environment", action="append", dest="environments", default=None)
-    parser.add_argument("--into", type=Path, default=None)
     arguments = parser.parse_args(argv)
 
     repository_root = Path.cwd()
@@ -31,9 +28,6 @@ def main(argv: list[str] | None = None) -> int:
         print("no topology files found under topology/", file=sys.stderr)
         return 1
 
-    if arguments.command == "diagram":
-        return _write_diagrams(repository_root, sources, arguments.into)
-
     try:
         rendered = _render_every_topology(repository_root, sources)
     except TopologyError as error:
@@ -43,42 +37,6 @@ def main(argv: list[str] | None = None) -> int:
     if arguments.command == "generate":
         return _write_files(repository_root, rendered)
     return _report_drift(repository_root, rendered)
-
-
-def _write_diagrams(repository_root: Path, sources: list[Path], into: Path | None) -> int:
-    if into is None:
-        print("'diagram' needs --into <directory> to write the diagrams to", file=sys.stderr)
-        return 1
-
-    destination = into.expanduser()
-    destination.mkdir(parents=True, exist_ok=True)
-    try:
-        topologies = [load_topology(source) for source in sources]
-        facts = promoted_by_a_workflow(
-            [environment_facts(repository_root, topology) for topology in topologies]
-        )
-    except TopologyError as error:
-        print(f"invalid topology: {error}", file=sys.stderr)
-        return 1
-    except PromotionError as error:
-        print(f"cannot describe the promotion pipeline: {error}", file=sys.stderr)
-        return 1
-
-    diagrams = [cluster_diagram(topology) for topology in topologies]
-    if len(facts) >= ENVIRONMENTS_NEEDED_FOR_A_PIPELINE:
-        diagrams.append(promotion_pipeline_diagram(facts))
-    else:
-        print(
-            "fewer than two of the selected environments receive images from a workflow, so no "
-            "promotion pipeline was drawn; pass no --environment to get it",
-            file=sys.stderr,
-        )
-
-    from analysis.diagrams import write_diagram_png
-
-    for diagram in diagrams:
-        print(f"wrote {write_diagram_png(diagram, destination / f'{diagram.name}.png')}")
-    return 0
 
 
 def _print_versions(repository_root: Path) -> int:
