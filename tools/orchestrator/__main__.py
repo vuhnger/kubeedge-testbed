@@ -8,22 +8,17 @@ import time
 from dataclasses import asdict
 from pathlib import Path
 
-from analysis.installation import write_installation_report
 from analysis.metrics import analyse
 from analysis.queries import MixedProtocols, UnknownRun, read_run
 from analysis.report import as_markdown
-from testbed.installation import InventoryError
 
 from .cluster import ArmMismatch
 from .database import DatabaseError, cursor_for_the_testbed_database
 from .drivers import CommandFailed
-from .inventory import collect_inventory
 from .plan import PlanError, load_plan
 from .runner import utc_now
 from .store import StoreError, apply_schema, store_run
 from .wiring import WiringError, load_environment
-
-INVENTORY_TIMEOUT_SECONDS = 300
 
 EXPECTED_FAILURES = (
     PlanError,
@@ -35,7 +30,6 @@ EXPECTED_FAILURES = (
     StoreError,
     UnknownRun,
     MixedProtocols,
-    InventoryError,
 )
 
 
@@ -75,11 +69,6 @@ def _parser() -> argparse.ArgumentParser:
     figures.add_argument("--into", type=Path, required=True)
     figures.add_argument("--protocol", default=None)
     figures.set_defaults(handler=_figures)
-
-    inventory = commands.add_parser("inventory")
-    inventory.add_argument("--environment", required=True)
-    inventory.add_argument("--into", type=Path, required=True)
-    inventory.set_defaults(handler=_inventory)
 
     return parser
 
@@ -139,23 +128,6 @@ def _figures(arguments: argparse.Namespace) -> int:
 
     for written in write_figures(_analysis_of(arguments), arguments.into.expanduser()):
         sys.stdout.write(f"wrote {written}\n")
-    return 0
-
-
-def _inventory(arguments: argparse.Namespace) -> int:
-    environment = load_environment(Path.cwd(), arguments.environment)
-    shell = environment.remote_shell()
-    inventories = [
-        collect_inventory(
-            environment.name,
-            node,
-            lambda node, command: shell.read(node, command, timeout_seconds=INVENTORY_TIMEOUT_SECONDS),
-        )
-        for node in environment.edge_nodes
-    ]
-
-    for path in write_installation_report(inventories, arguments.into.expanduser()):
-        sys.stdout.write(f"wrote {path}\n")
     return 0
 
 
