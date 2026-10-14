@@ -7,7 +7,6 @@ all:
           testbed_role: cloud
           testbed_labels:
             testbed.thesis.uio.no/role: cloud
-          testbed_control_interface: ens3
           testbed_data_interface: null
     edge:
       hosts:
@@ -17,7 +16,6 @@ all:
           testbed_labels:
             testbed.thesis.uio.no/role: edge
             testbed.thesis.uio.no/traffic-role: sender
-          testbed_control_interface: eth0
           testbed_data_interface: eth0
         exp-edge-2:
           ansible_user: root
@@ -25,14 +23,12 @@ all:
           testbed_labels:
             testbed.thesis.uio.no/role: edge
             testbed.thesis.uio.no/traffic-role: receiver
-          testbed_control_interface: eth0
           testbed_data_interface: eth0
         exp-edge-3:
           ansible_user: root
           testbed_role: edge
           testbed_labels:
             testbed.thesis.uio.no/role: edge
-          testbed_control_interface: eth0
           testbed_data_interface: eth0
       vars:
         ansible_ssh_common_args: -o ProxyJump=debian@{{ hostvars['exp-cloud-1'].ansible_host }} -o StrictHostKeyChecking=accept-new

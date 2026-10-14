@@ -33,11 +33,6 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: spec.nodeName
-            - name: TESTBED_ENVIRONMENT
-              valueFrom:
-                configMapKeyRef:
-                  name: testbed-topology
-                  key: environment
           resources:
             requests:
               cpu: 10m

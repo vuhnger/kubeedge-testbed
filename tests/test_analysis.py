@@ -305,10 +305,8 @@ def test_interface_counters_become_rates_and_a_backwards_counter_is_dropped() ->
             interface="eth0",
             observed_at=at(second),
             received_bytes=0,
-            received_packets=0,
             received_drops=0,
             sent_bytes=sent_bytes,
-            sent_packets=0,
             sent_drops=0,
         )
 

@@ -50,7 +50,7 @@ func TestAProbeRecordKeepsTheKeysTheIngestReads(t *testing.T) {
 }
 
 func TestEveryStateLayerKeepsTheKeysTheIngestReads(t *testing.T) {
-	const common = `.kind .layer .nodeName .environment .observedAt .monotonicMillis .latencyMillis .errorClass .error
+	const common = `.kind .layer .nodeName .observedAt .monotonicMillis .latencyMillis .errorClass .error
 		.service.namespace .service.name .service.port .version .truncated`
 	layers := []struct {
 		layer Layer
@@ -67,9 +67,8 @@ func TestEveryStateLayerKeepsTheKeysTheIngestReads(t *testing.T) {
 		},
 	}
 	settings := StateSettings{
-		NodeName:    "exp-edge-1",
-		Environment: "exp",
-		Service:     ServiceView{Namespace: "testbed-system", Name: "echo", Port: 5003},
+		NodeName: "exp-edge-1",
+		Service:  ServiceView{Namespace: "testbed-system", Name: "echo", Port: 5003},
 	}
 
 	for _, entry := range layers {
