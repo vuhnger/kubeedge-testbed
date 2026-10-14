@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
-from testbed.arms import shape_of
+from testbed.arms import ARM_SHAPES
 
 from .drivers import CommandFailed, KubectlOnCloudNode, RemoteShell
 
@@ -98,7 +98,7 @@ class KubectlClusterStateProbe:
 
 
 def require_cluster_to_match(plan_name: str, arm: str, state: ClusterState) -> None:
-    shape = shape_of(arm)
+    shape = ARM_SHAPES[arm]
     if shape.edgemesh_deployed:
         _require_every_agent_ready(plan_name, arm, state)
     else:

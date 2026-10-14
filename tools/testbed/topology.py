@@ -8,7 +8,7 @@ from typing import Any
 
 import yaml
 
-from .arms import DEFAULT_ARM, SUPPORTED_ARMS, ArmShape, shape_of
+from .arms import ARM_SHAPES, DEFAULT_ARM, SUPPORTED_ARMS, ArmShape
 
 CLOUD_ROLE = "cloud"
 EDGE_ROLE = "edge"
@@ -64,7 +64,7 @@ class Topology:
 
     @property
     def shape(self) -> ArmShape:
-        return shape_of(self.arm)
+        return ARM_SHAPES[self.arm]
 
     def nodes_with_role(self, role: str) -> Sequence[Node]:
         return [node for node in self.nodes if node.role == role]
