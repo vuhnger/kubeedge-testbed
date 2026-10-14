@@ -56,7 +56,6 @@ type StateRecord struct {
 func sampleLayer(ctx context.Context, node string, l layer) StateRecord {
 	ctx, cancel := context.WithTimeout(ctx, l.deadline)
 	defer cancel()
-
 	start := time.Now()
 	record := StateRecord{Kind: "state", Layer: l.name, NodeName: node, ObservedAt: start.UTC(), MonotonicMillis: time.Since(started).Milliseconds()}
 	record.Service.Namespace, record.Service.Name, record.Service.Port = namespace, service, port
@@ -79,7 +78,6 @@ func runState(ctx context.Context, logger *slog.Logger) error {
 		return err
 	}
 	defer spool.Close()
-
 	host := service + "." + namespace + ".svc.cluster.local"
 	layers := []layer{
 		{"dns", time.Second, func(ctx context.Context) layerResult { return dnsLayer(ctx, newResolver(dnsServer).LookupHost, host) }},
@@ -90,18 +88,12 @@ func runState(ctx context.Context, logger *slog.Logger) error {
 	var running sync.WaitGroup
 	for _, l := range layers {
 		running.Go(func() {
-			ticker := time.NewTicker(time.Second)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-ticker.C:
-					if err := spool.Append(sampleLayer(ctx, env[0], l)); err != nil {
-						logger.Error("writing state sample failed", "layer", l.name, "error", err)
-					}
+			_ = every(ctx, time.Second, func() error {
+				if err := spool.Append(sampleLayer(ctx, env[0], l)); err != nil {
+					logger.Error("writing state sample failed", "layer", l.name, "error", err)
 				}
-			}
+				return nil
+			})
 		})
 	}
 	running.Wait()
@@ -128,9 +120,7 @@ type endpoint struct {
 func endpointsLayer(ctx context.Context, baseURL string) layerResult {
 	items := []endpoint{}
 	fail := func(err error) layerResult { return layerResult{items: items, err: err} }
-
-	url := fmt.Sprintf("%s/api/v1/namespaces/%s/endpoints/%s", baseURL, namespace, service)
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, http.NoBody)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/api/v1/namespaces/%s/endpoints/%s", baseURL, namespace, service), http.NoBody)
 	if err != nil {
 		return fail(err)
 	}
@@ -139,13 +129,9 @@ func endpointsLayer(ctx context.Context, baseURL string) layerResult {
 		return fail(err)
 	}
 	defer func() { _ = response.Body.Close() }()
-	if response.StatusCode == http.StatusNotFound {
-		return fail(fmt.Errorf("%w: %s/%s has no endpoints object", errNotFound, namespace, service))
-	}
 	if response.StatusCode != http.StatusOK {
 		return fail(fmt.Errorf("metaserver answered status %d", response.StatusCode))
 	}
-
 	type address struct {
 		IP        string
 		NodeName  string
@@ -171,14 +157,10 @@ func endpointsLayer(ctx context.Context, baseURL string) layerResult {
 
 func scanLines(path string, consume func(line string) (more bool, err error)) error {
 	file, err := os.Open(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("%w: %s is missing", errUnavailable, path)
-	}
 	if err != nil {
 		return err
 	}
 	defer func() { _ = file.Close() }()
-
 	scanner := bufio.NewScanner(file)
 	for scanner.Scan() {
 		if more, err := consume(scanner.Text()); err != nil || !more {
@@ -207,7 +189,7 @@ func meshLayer(root string) layerResult {
 			}
 			return true, err
 		})
-		if err != nil && (table == "net/tcp" || !errors.Is(err, errUnavailable)) {
+		if err != nil && (table == "net/tcp" || !errors.Is(err, os.ErrNotExist)) {
 			return layerResult{items: peers, err: err}
 		}
 	}
@@ -224,38 +206,32 @@ func parseSocket(line string) (peer meshPeer, isTunnel bool, err error) {
 	if err != nil {
 		return peer, false, err
 	}
-	peer.Peer, peer.PeerPort, err = parseHexSocket(fields[2])
-	if err != nil {
+	if peer.Peer, peer.PeerPort, err = parseHexSocket(fields[2]); err != nil {
 		return peer, false, err
 	}
-	switch {
-	case localPort == tunnelPort:
+	switch tunnelPort {
+	case localPort:
 		peer.Direction = "inbound"
-	case peer.PeerPort == tunnelPort:
+	case peer.PeerPort:
 		peer.Direction = "outbound"
 	default:
 		return peer, false, nil
 	}
-	tx, rx, _ := strings.Cut(fields[4], ":")
-	for field, target := range map[string]*uint64{tx: &peer.TxQueueBytes, rx: &peer.RxQueueBytes, fields[6]: &peer.Retransmits} {
-		if *target, err = strconv.ParseUint(field, 16, 64); err != nil {
-			return peer, false, fmt.Errorf("socket line %q: %w", line, err)
-		}
-	}
-	return peer, true, nil
+	_, err = fmt.Sscanf(fields[4]+" "+fields[6], "%x:%x %x", &peer.TxQueueBytes, &peer.RxQueueBytes, &peer.Retransmits)
+	return peer, true, err
 }
 
-func parseHexSocket(field string) (address string, port int, err error) {
-	hexAddress, hexPort, _ := strings.Cut(field, ":")
-	parsedPort, err := strconv.ParseUint(hexPort, 16, 16)
-	raw, hexErr := hex.DecodeString(hexAddress)
-	if err != nil || hexErr != nil || (len(raw) != 4 && len(raw) != 16) {
-		return "", 0, fmt.Errorf("socket address %q is not a kernel hex address", field)
+func parseHexSocket(field string) (string, int, error) {
+	var address string
+	var port int
+	raw, err := hex.DecodeString(strings.Split(field, ":")[0])
+	if _, scanErr := fmt.Sscanf(field[strings.LastIndex(field, ":")+1:], "%x", &port); err != nil || scanErr != nil || (len(raw) != 4 && len(raw) != 16) {
+		return address, 0, fmt.Errorf("socket address %q is not a kernel hex address", field)
 	}
 	for word := 0; word < len(raw); word += 4 {
 		slices.Reverse(raw[word : word+4])
 	}
-	return net.IP(raw).String(), int(parsedPort), nil
+	return net.IP(raw).String(), port, nil
 }
 
 type conntrackTuple struct {
@@ -293,45 +269,32 @@ func conntrackLayer(root string, maxEntries int) layerResult {
 
 func parseConntrack(line string) (entry conntrackEntry, err error) {
 	fields := strings.Fields(line)
-	if len(fields) <= 5 {
+	if len(fields) < 6 {
 		return entry, fmt.Errorf("line %q has too few fields", line)
 	}
-	entry.Protocol = fields[2]
-	if entry.TimeoutSeconds, err = strconv.ParseInt(fields[4], 10, 64); err != nil {
-		return entry, err
-	}
-	var tuples []conntrackTuple
+	values := map[string][]string{}
 	for _, field := range fields[5:] {
-		key, value, isPair := strings.Cut(field, "=")
-		switch {
-		case field == "[UNREPLIED]":
-			entry.Unreplied = true
-		case field == "[ASSURED]":
-			entry.Assured = true
-		case !isPair && !strings.HasPrefix(field, "["):
-			if len(tuples) == 0 && entry.State == "" {
-				entry.State = field
-			}
-		case key == "src":
-			tuples = append(tuples, conntrackTuple{Source: value})
-		case len(tuples) == 0:
-		case key == "dst":
-			tuples[len(tuples)-1].Destination = value
-		case key == "sport" || key == "dport":
-			number, err := strconv.Atoi(value)
-			if err != nil {
-				return entry, err
-			}
-			if key == "sport" {
-				tuples[len(tuples)-1].SourcePort = number
-			} else {
-				tuples[len(tuples)-1].DestinationPort = number
-			}
+		if key, value, ok := strings.Cut(field, "="); ok {
+			values[key] = append(values[key], value)
 		}
 	}
-	if len(tuples) < 2 {
-		return entry, fmt.Errorf("line %q has no reply tuple", line)
+	for _, key := range []string{"src", "dst", "sport", "dport"} {
+		if len(values[key]) < 2 {
+			return entry, fmt.Errorf("line %q lacks the original or the reply %s", line, key)
+		}
 	}
-	entry.Original, entry.Reply = tuples[0], tuples[1]
-	return entry, nil
+	tuple := func(i int) (t conntrackTuple) {
+		t = conntrackTuple{Source: values["src"][i], Destination: values["dst"][i]}
+		t.SourcePort, _ = strconv.Atoi(values["sport"][i])
+		t.DestinationPort, _ = strconv.Atoi(values["dport"][i])
+		return t
+	}
+	entry.Original, entry.Reply = tuple(0), tuple(1)
+	entry.Protocol = fields[2]
+	entry.Unreplied, entry.Assured = slices.Contains(fields, "[UNREPLIED]"), slices.Contains(fields, "[ASSURED]")
+	if !strings.ContainsAny(fields[5], "=[") {
+		entry.State = fields[5]
+	}
+	entry.TimeoutSeconds, err = strconv.ParseInt(fields[4], 10, 64)
+	return entry, err
 }

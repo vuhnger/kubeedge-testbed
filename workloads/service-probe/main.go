@@ -14,22 +14,19 @@ import (
 )
 
 const (
-	namespace = "testbed-system"
-	service   = "echo"
-	port      = 5003
-	dnsServer = "169.254.96.16:53"
-	procRoot  = "/host/proc"
-	spoolDir  = "/srv/testbed"
-
+	namespace        = "testbed-system"
+	service          = "echo"
+	port             = 5003
+	dnsServer        = "169.254.96.16:53"
+	procRoot         = "/host/proc"
+	spoolDir         = "/srv/testbed"
 	stateSpoolPath   = "/srv/testbed/convergence.ndjson"
 	collectSpoolPath = "/srv/testbed/metrics.ndjson"
 )
 
 var (
-	errMalformed   = errors.New("malformed response")
-	errUnavailable = errors.New("unavailable")
-	errNotFound    = errors.New("not found")
-	started        = time.Now()
+	errMalformed = errors.New("malformed response")
+	started      = time.Now()
 )
 
 func main() {
@@ -64,6 +61,21 @@ func requireEnv(names ...string) ([]string, error) {
 	return values, nil
 }
 
+func every(ctx context.Context, interval time.Duration, fn func() error) error {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+			if err := fn(); err != nil {
+				return err
+			}
+		}
+	}
+}
+
 func runCollect(ctx context.Context, logger *slog.Logger) error {
 	env, err := requireEnv("NODE_NAME")
 	if err != nil {
@@ -74,23 +86,16 @@ func runCollect(ctx context.Context, logger *slog.Logger) error {
 		return err
 	}
 	defer spool.Close()
-
-	ticker := time.NewTicker(5 * time.Second)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		case now := <-ticker.C:
-			sample, err := takeSample(procRoot, spoolDir, env[0], now)
-			if err == nil {
-				err = spool.Append(sample)
-			}
-			if err != nil {
-				logger.Error("collecting a sample failed", "error", err)
-			}
+	return every(ctx, 5*time.Second, func() error {
+		sample, err := takeSample(procRoot, spoolDir, env[0], time.Now())
+		if err == nil {
+			err = spool.Append(sample)
 		}
-	}
+		if err != nil {
+			logger.Error("collecting a sample failed", "error", err)
+		}
+		return nil
+	})
 }
 
 func millis(duration time.Duration) float64 {
@@ -101,14 +106,9 @@ func classifyError(err error) string {
 	var dnsError *net.DNSError
 	var networkError net.Error
 	isDNSError := errors.As(err, &dnsError)
-
 	switch {
 	case errors.Is(err, errMalformed):
 		return "malformed-response"
-	case errors.Is(err, errUnavailable):
-		return "unavailable"
-	case errors.Is(err, errNotFound):
-		return "not-found"
 	case isDNSError && dnsError.IsNotFound:
 		return "nxdomain"
 	case errors.As(err, &networkError) && networkError.Timeout():
@@ -117,11 +117,7 @@ func classifyError(err error) string {
 		return "servfail"
 	case errors.Is(err, syscall.ECONNREFUSED):
 		return "refused"
-	case errors.Is(err, syscall.EHOSTUNREACH), errors.Is(err, syscall.ENETUNREACH), errors.Is(err, syscall.EHOSTDOWN):
-		return "unreachable"
-	case errors.Is(err, syscall.ECONNRESET), errors.Is(err, syscall.EPIPE):
-		return "reset"
-	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+	case errors.Is(err, io.EOF), errors.Is(err, syscall.ECONNRESET):
 		return "closed-early"
 	}
 	return "other"

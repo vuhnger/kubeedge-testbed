@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 )
@@ -77,7 +76,6 @@ func (p prober) newRecord(sequence int64) ProbeRecord {
 func (p prober) attempt(ctx context.Context, sequence int64) ProbeRecord {
 	ctx, cancel := context.WithTimeout(ctx, p.deadline)
 	defer cancel()
-
 	start := time.Now()
 	record := p.newRecord(sequence)
 	fail := func(phase string, result *phaseResult, err error) ProbeRecord {
@@ -86,7 +84,6 @@ func (p prober) attempt(ctx context.Context, sequence int64) ProbeRecord {
 		record.Outcome, record.FailedPhase, record.ErrorClass = "failure", phase, result.ErrorClass
 		return record
 	}
-
 	addresses, err := p.resolve(ctx, p.target.Name+".")
 	if err == nil && len(addresses) == 0 {
 		err = errors.New("the resolver answered with no addresses")
@@ -96,7 +93,6 @@ func (p prober) attempt(ctx context.Context, sequence int64) ProbeRecord {
 		return fail("dns", &record.DNS.phaseResult, err)
 	}
 	record.DNS.Addresses = addresses
-
 	phaseStart := time.Now()
 	record.Connect.Address = net.JoinHostPort(addresses[0], strconv.Itoa(p.target.Port))
 	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", record.Connect.Address)
@@ -105,7 +101,6 @@ func (p prober) attempt(ctx context.Context, sequence int64) ProbeRecord {
 		return fail("connect", &record.Connect.phaseResult, err)
 	}
 	defer func() { _ = conn.Close() }()
-
 	phaseStart = time.Now()
 	reply, err := p.exchange(ctx, conn, sequence)
 	record.Response.LatencyMillis = millis(time.Since(phaseStart))
@@ -123,11 +118,11 @@ func (p prober) exchange(ctx context.Context, conn net.Conn, sequence int64) (re
 	_ = conn.SetDeadline(deadline)
 	request, _ := json.Marshal(EchoRequest{RunID: p.runID, Sequence: sequence})
 	if _, err = conn.Write(append(request, '\n')); err != nil {
-		return reply, fmt.Errorf("sending the echo request: %w", err)
+		return reply, err
 	}
 	line, err := readOneLine(conn)
 	if err != nil {
-		return reply, fmt.Errorf("reading the echo reply: %w", err)
+		return reply, err
 	}
 	if err = json.Unmarshal(line, &reply); err != nil {
 		return reply, fmt.Errorf("%w: %w", errMalformed, err)
@@ -143,7 +138,6 @@ func (p prober) run(ctx context.Context, spool *Spool, duration time.Duration) e
 	defer stopScheduling()
 	ticker := time.NewTicker(p.interval)
 	defer ticker.Stop()
-
 	var writeError error
 	var failed sync.Once
 	record := func(record ProbeRecord) {
@@ -154,7 +148,6 @@ func (p prober) run(ctx context.Context, spool *Spool, duration time.Duration) e
 			})
 		}
 	}
-
 	inFlight := make(chan struct{}, p.maxInFlight)
 	var attempts sync.WaitGroup
 	var sequence int64
@@ -185,19 +178,11 @@ func (p prober) run(ctx context.Context, spool *Spool, duration time.Duration) e
 var safeRunID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
 func parseRequest(content string) (runID string, duration time.Duration, err error) {
-	lines := strings.Split(strings.TrimRight(content, "\n"), "\n")
-	if len(lines) != 3 {
-		return "", 0, fmt.Errorf("expected 3 lines (run id, profile, duration seconds), got %d", len(lines))
-	}
-	if runID = strings.TrimSpace(lines[0]); !safeRunID.MatchString(runID) {
-		return "", 0, fmt.Errorf("run id %q is not a plain file name", runID)
-	}
-	if profile := strings.TrimSpace(lines[1]); profile != "constant" {
-		return "", 0, fmt.Errorf("unknown profile %q, the only supported profile is constant", profile)
-	}
-	seconds, err := strconv.Atoi(strings.TrimSpace(lines[2]))
-	if err != nil || seconds <= 0 {
-		return "", 0, fmt.Errorf("duration %q is not a positive number of seconds", lines[2])
+	var profile string
+	var seconds int
+	_, err = fmt.Sscanf(content, "%s\n%s\n%d", &runID, &profile, &seconds)
+	if err != nil || profile != "constant" || seconds <= 0 || !safeRunID.MatchString(runID) {
+		return "", 0, fmt.Errorf("request must be a plain run id, the profile constant and a positive number of seconds: %w", err)
 	}
 	return runID, time.Duration(seconds) * time.Second, nil
 }
@@ -205,26 +190,21 @@ func parseRequest(content string) (runID string, duration time.Duration, err err
 func serveRequest(ctx context.Context, p prober, dir string, logger *slog.Logger) error {
 	path := filepath.Join(dir, "request")
 	content, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
+	if err != nil {
 		return nil
 	}
-	if removeErr := os.Remove(path); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
-		return removeErr
+	if err := os.Remove(path); err != nil {
+		return err
 	}
-	var runID string
-	var duration time.Duration
+	runID, duration, err := parseRequest(string(content))
 	if err == nil {
-		runID, duration, err = parseRequest(string(content))
-	}
-	var spool *Spool
-	if err == nil {
-		spool, err = OpenSpool(filepath.Join(dir, runID+".ndjson"))
-	}
-	if err == nil {
-		p.runID = runID
-		logger.Info("starting run", "run", runID, "duration", duration.String())
-		err = p.run(ctx, spool, duration)
-		spool.Close()
+		var spool *Spool
+		if spool, err = OpenSpool(filepath.Join(dir, runID+".ndjson")); err == nil {
+			defer spool.Close()
+			p.runID = runID
+			logger.Info("starting run", "run", runID, "duration", duration.String())
+			err = p.run(ctx, spool, duration)
+		}
 	}
 	if err != nil {
 		logger.Error("request failed", "error", err)
@@ -245,18 +225,7 @@ func runProbe(ctx context.Context, logger *slog.Logger) error {
 		interval:    100 * time.Millisecond,
 		maxInFlight: 32,
 	}
-	ticker := time.NewTicker(2 * time.Second)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-ticker.C:
-			if err := serveRequest(ctx, p, spoolDir+"/probe", logger); err != nil {
-				return err
-			}
-		}
-	}
+	return every(ctx, 2*time.Second, func() error { return serveRequest(ctx, p, spoolDir+"/probe", logger) })
 }
 
 func newResolver(server string) *net.Resolver {

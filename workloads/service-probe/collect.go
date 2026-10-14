@@ -51,43 +51,30 @@ func takeSample(root, storagePath, node string, now time.Time) (Sample, error) {
 	if err != nil {
 		return sample, err
 	}
-	cpu := strings.Fields(strings.SplitN(string(stat), "\n", 2)[0])
-	if len(cpu) < 9 || cpu[0] != "cpu" {
-		return sample, fmt.Errorf("%s/stat has no aggregate cpu line", root)
+	var j [8]uint64
+	line := strings.SplitN(string(stat), "\n", 2)[0]
+	if _, err := fmt.Sscanf(line, "cpu %d %d %d %d %d %d %d %d", &j[0], &j[1], &j[2], &j[3], &j[4], &j[5], &j[6], &j[7]); err != nil {
+		return sample, fmt.Errorf("%s/stat has no aggregate cpu line: %w", root, err)
 	}
-	var jiffies [8]uint64
-	for i := range jiffies {
-		if jiffies[i], err = strconv.ParseUint(cpu[i+1], 10, 64); err != nil {
-			return sample, err
-		}
-		sample.CPUTotalJiffies += jiffies[i]
+	for _, value := range j {
+		sample.CPUTotalJiffies += value
 	}
-	sample.CPUBusyJiffies = sample.CPUTotalJiffies - jiffies[3] - jiffies[4]
-
+	sample.CPUBusyJiffies = sample.CPUTotalJiffies - j[3] - j[4]
 	meminfo, err := os.ReadFile(filepath.Join(root, "meminfo"))
 	if err != nil {
 		return sample, err
 	}
 	for _, line := range strings.Split(string(meminfo), "\n") {
-		key, value, _ := strings.Cut(line, ":")
-		fields := strings.Fields(value)
-		if (key != "MemTotal" && key != "MemAvailable") || len(fields) == 0 {
-			continue
-		}
-		kilobytes, err := strconv.ParseUint(fields[0], 10, 64)
-		if err != nil {
-			return sample, err
-		}
-		if key == "MemTotal" {
+		var kilobytes uint64
+		if _, err := fmt.Sscanf(line, "MemTotal: %d", &kilobytes); err == nil {
 			sample.MemoryTotalBytes = kilobytes * 1024
-		} else {
+		} else if _, err := fmt.Sscanf(line, "MemAvailable: %d", &kilobytes); err == nil {
 			sample.MemoryAvailableBytes = kilobytes * 1024
 		}
 	}
 	if sample.MemoryTotalBytes == 0 || sample.MemoryAvailableBytes == 0 {
 		return sample, fmt.Errorf("%s/meminfo lacks MemTotal or MemAvailable", root)
 	}
-
 	var statfs syscall.Statfs_t
 	if err := syscall.Statfs(storagePath, &statfs); err != nil {
 		return sample, fmt.Errorf("statfs on %s: %w", storagePath, err)
@@ -95,7 +82,6 @@ func takeSample(root, storagePath, node string, now time.Time) (Sample, error) {
 	blockSize := uint64(statfs.Bsize)
 	sample.Storage.Path = storagePath
 	sample.Storage.TotalBytes, sample.Storage.FreeBytes = statfs.Blocks*blockSize, statfs.Bavail*blockSize
-
 	if sample.Interfaces, err = readInterfaces(filepath.Join(root, "net/dev")); err != nil {
 		return sample, err
 	}
@@ -126,21 +112,16 @@ func readInterfaces(path string) ([]iface, error) {
 }
 
 func processBytes(dir string) (uint64, string) {
-	if raw, err := os.ReadFile(filepath.Join(dir, "smaps_rollup")); err == nil {
-		for _, line := range strings.Split(string(raw), "\n") {
-			if fields := strings.Fields(line); len(fields) > 1 && fields[0] == "Pss:" {
-				if kilobytes, err := strconv.ParseUint(fields[1], 10, 64); err == nil {
-					return kilobytes * 1024, "pss"
-				}
-			}
+	raw, _ := os.ReadFile(filepath.Join(dir, "smaps_rollup"))
+	var kilobytes, pages uint64
+	if _, after, ok := strings.Cut(string(raw), "Pss:"); ok {
+		if _, err := fmt.Sscan(after, &kilobytes); err == nil {
+			return kilobytes * 1024, "pss"
 		}
 	}
-	if raw, err := os.ReadFile(filepath.Join(dir, "statm")); err == nil {
-		if fields := strings.Fields(string(raw)); len(fields) > 1 {
-			if pages, err := strconv.ParseUint(fields[1], 10, 64); err == nil {
-				return pages * uint64(os.Getpagesize()), "rss"
-			}
-		}
+	raw, _ = os.ReadFile(filepath.Join(dir, "statm"))
+	if _, err := fmt.Sscan(string(raw), &kilobytes, &pages); err == nil {
+		return pages * uint64(os.Getpagesize()), "rss"
 	}
 	return 0, ""
 }
@@ -168,7 +149,6 @@ func readProcesses(root string) ([]processMemory, error) {
 		byName[name].ProcessCount++
 		byName[name].MemoryBytes += bytes
 	}
-
 	processes := []processMemory{}
 	smaller := processMemory{Name: "everything smaller", Metric: "pss"}
 	for _, process := range byName {
