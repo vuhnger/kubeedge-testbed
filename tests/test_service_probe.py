@@ -32,7 +32,7 @@ def test_probe_attempts_are_read_from_the_go_modules_golden_spool() -> None:
     assert first.transport == "tcp"
     assert first.target_name == "echo.testbed-system.svc.cluster.local"
     assert first.target_port == 5003
-    assert first.dns_addresses == ("10.96.0.5",)
+    assert first.dns_addresses == ["10.96.0.5"]
     assert first.responder_node == "exp-edge-2"
     assert first.outcome == "success"
     assert first.failed_phase == ""
@@ -43,7 +43,7 @@ def test_probe_attempts_are_read_from_the_go_modules_golden_spool() -> None:
     assert refused.connect_error_class == "refused"
 
     dns_timeout = samples[2]
-    assert dns_timeout.dns_addresses == ()
+    assert dns_timeout.dns_addresses == []
     assert dns_timeout.dns_error_class == "timeout"
 
 

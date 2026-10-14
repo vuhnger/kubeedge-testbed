@@ -62,7 +62,6 @@ ignore = [
 "tests/*" = ["ARG", "PLC0415", "PLR2004"]
 "tools/orchestrator/__main__.py" = ["PLC0415"]
 "tools/testbed/__main__.py" = ["PLC0415"]
-"tools/orchestrator/database.py" = ["PLC0415"]
 "tools/analysis/style.py" = ["PLC0415"]
 "tools/analysis/diagrams.py" = ["PLC0415"]
 
