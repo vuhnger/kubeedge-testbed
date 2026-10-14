@@ -25,7 +25,10 @@ spec:
           effect: NoSchedule
       containers:
         - name: collector
-          image: ghcr.io/vuhnger/edge-metrics-collector
+          image: ghcr.io/vuhnger/service-probe
+          command:
+            - service-probe
+            - collect
           env:
             - name: NODE_NAME
               valueFrom:

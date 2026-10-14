@@ -15,7 +15,7 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 TOPOLOGY_FILES = sorted((REPOSITORY_ROOT / "topology").glob("*.yaml"))
 MOVING_IMAGE_TAGS = ("main", "latest", "")
 EDGE_METRICS_COLLECTOR_DAEMONSET = yaml.safe_load(
-    (REPOSITORY_ROOT / "workloads/base/edge-metrics-collector/daemonset.yaml").read_text()
+    (REPOSITORY_ROOT / "workloads/base/service-probe/collect.yaml").read_text()
 )
 SERVICE_STATE_DAEMONSET = yaml.safe_load(
     (REPOSITORY_ROOT / "workloads/base/service-probe/state.yaml").read_text()
@@ -249,7 +249,7 @@ def test_the_role_caps_every_spool_that_a_sampler_appends_to_for_the_life_of_the
         "opening the spool for writing would create the target of a dangling symlink as root"
     )
     for source, constant in (
-        ("workloads/edge-metrics-collector/main.go", "spoolPath"),
+        ("workloads/service-probe/main.go", "collectSpoolPath"),
         ("workloads/service-probe/main.go", "stateSpoolPath"),
     ):
         spool_path = go_spool_path(source, constant)

@@ -38,7 +38,7 @@ Nothing under `infra/terraform/envs/*/topology.auto.tfvars.json`,
 
 ## Deployment flow
 
-1. Push to `main`. CI builds `mgen` and `edge-metrics-collector` to GHCR and commits a bump of
+1. Push to `main`. CI builds `mgen` and `service-probe` to GHCR and commits a bump of
    the staging overlay to the new `sha-` tag.
 2. Flux reconciles the staging cluster and runs the service-connectivity smoke job.
 3. release-please keeps a release PR open. Merging it cuts a version.
