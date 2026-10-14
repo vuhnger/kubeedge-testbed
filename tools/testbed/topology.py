@@ -46,10 +46,6 @@ class Node:
     interfaces: Mapping[str, str]
     placement: Mapping[str, Any]
 
-    @property
-    def is_edge(self) -> bool:
-        return self.role == EDGE_ROLE
-
 
 @dataclass(frozen=True)
 class Topology:
@@ -119,10 +115,11 @@ def load_topology(path: Path) -> Topology:
 
 
 def _repository_relative(path: Path) -> Path:
-    for ancestor in (Path.cwd(), *Path(path).resolve().parents):
+    resolved = path.resolve()
+    for ancestor in (Path.cwd(), *resolved.parents):
         candidate = ancestor / TOPOLOGY_DIRECTORY_NAME
-        if candidate.is_dir() and Path(path).resolve().is_relative_to(candidate):
-            return Path(TOPOLOGY_DIRECTORY_NAME) / Path(path).resolve().relative_to(candidate)
+        if candidate.is_dir() and resolved.is_relative_to(candidate):
+            return Path(TOPOLOGY_DIRECTORY_NAME) / resolved.relative_to(candidate)
     return path
 
 

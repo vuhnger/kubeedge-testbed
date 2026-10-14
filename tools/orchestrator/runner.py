@@ -65,7 +65,7 @@ class SenderProgress:
     def require_the_traffic_to_reach_the_receiver(self) -> None:
         for _ in range(self.attempts_before_giving_up_on_the_receiver):
             self.sleep(self.seconds_between_receiver_checks)
-            if self._this_run_is_the_one_transmitting():
+            if self.packets_sent() > 0 and self.packets_received() > 0:
                 logger.info("this run's own traffic is reaching the receiver, the cycles can start")
                 return
         raise TrafficNeverArrived(
@@ -86,11 +86,6 @@ class SenderProgress:
             f"{before_what}. Every phase after this point would report a delivery ratio for "
             "traffic that was never sent, which reads as a clean run rather than a broken one"
         )
-
-    def _this_run_is_the_one_transmitting(self) -> bool:
-        if self.packets_sent() == 0:
-            return False
-        return self.packets_received() > 0
 
 
 class Disruptor(Protocol):
@@ -180,8 +175,6 @@ class ExperimentRunner:
             case NoTraffic():
                 logger.info("idle run: no traffic is started, only cost and cycles are measured")
                 return None, None
-            case _:
-                raise NotImplementedError(f"the runner cannot drive '{traffic.kind}' traffic yet")
 
     def _require_a_disruptor_for_every_cycle_kind(self, plan: ExperimentPlan) -> None:
         missing = sorted({cycle.kind for cycle in plan.cycles} - set(self.disruptor_by_cycle_kind))

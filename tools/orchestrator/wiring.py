@@ -100,11 +100,6 @@ class Environment:
                 )
             case NoTraffic():
                 return None
-            case _:
-                raise WiringError(
-                    f"the {self.name} environment has no driver for '{traffic.kind}' traffic; "
-                    "a plan of that kind cannot be run until one is wired in"
-                )
 
     def kubectl(self) -> KubectlOnCloudNode:
         return KubectlOnCloudNode(shell=self.remote_shell(), cloud_node=self.cloud_node)
