@@ -2,61 +2,21 @@
 set -eu
 
 : "${MGEN_TARGET_SERVICE:?MGEN_TARGET_SERVICE must be set}"
-: "${MGEN_SPOOL_DIRECTORY:=/srv/testbed/mgen}"
 : "${MGEN_INSTANCE:=sender}"
-: "${MGEN_POLL_SECONDS:=2}"
-
-REQUEST_FILE="${MGEN_SPOOL_DIRECTORY}/request"
-
-mkdir -p "${MGEN_SPOOL_DIRECTORY}"
-
-echo "mgen ${MGEN_INSTANCE} ready, target ${MGEN_TARGET_SERVICE}, watching ${REQUEST_FILE}"
-
-run_requested_experiment() {
-  run_id="$(sed -n '1p' "${REQUEST_FILE}")"
-  script_name="$(sed -n '2p' "${REQUEST_FILE}")"
-  duration_seconds="$(sed -n '3p' "${REQUEST_FILE}")"
-  rm -f "${REQUEST_FILE}"
-
-  if [ -z "${run_id}" ] || [ -z "${script_name}" ] || [ -z "${duration_seconds}" ]; then
-    echo "ignoring a request without a run id, a script and a duration" >&2
-    return
-  fi
-
-  script_path="/etc/mgen/${script_name}"
-  if [ ! -r "${script_path}" ]; then
-    echo "requested script ${script_name} is not mounted" >&2
-    printf 'missing script %s\n' "${script_name}" > "${MGEN_SPOOL_DIRECTORY}/${run_id}.error"
-    return
-  fi
-
-  log_file="${MGEN_SPOOL_DIRECTORY}/${run_id}.log"
-  resolved_script="/tmp/${run_id}.mgn"
-  sed -e "s|MGEN_TARGET|${MGEN_TARGET_SERVICE}|g" \
-      -e "s|MGEN_DURATION|${duration_seconds}.0|g" \
-      "${script_path}" > "${resolved_script}"
-
-  if grep -q "MGEN_TARGET\|MGEN_DURATION" "${resolved_script}"; then
-    echo "script ${script_name} still holds an unresolved placeholder" >&2
-    printf 'unresolved placeholder in %s\n' "${script_name}" > "${MGEN_SPOOL_DIRECTORY}/${run_id}.error"
-    return
-  fi
-
-  echo "starting run ${run_id} from ${script_name} for ${duration_seconds}s"
-
-  timeout "${duration_seconds}" mgen \
-    instance "${MGEN_INSTANCE}" \
-    input "${resolved_script}" \
-    output "${log_file}" \
-    flush txlog || echo "run ${run_id} ended after ${duration_seconds}s" >&2
-
-  printf '%s\n' "${run_id}" > "${MGEN_SPOOL_DIRECTORY}/completed"
-  echo "finished run ${run_id}, log at ${log_file}"
-}
+SPOOL=/srv/testbed/mgen
 
 while true; do
-  if [ -r "${REQUEST_FILE}" ]; then
-    run_requested_experiment
+  if [ -r "${SPOOL}/request" ]; then
+    { read -r run_id; read -r script; read -r seconds; } < "${SPOOL}/request" || true
+    rm -f "${SPOOL}/request"
+    if [ -n "${run_id}" ] && [ -n "${script}" ] && [ -n "${seconds}" ] && [ -r "/etc/mgen/${script}" ]; then
+      sed -e "s|MGEN_TARGET|${MGEN_TARGET_SERVICE}|g" -e "s|MGEN_DURATION|${seconds}.0|g" \
+        "/etc/mgen/${script}" > "/tmp/${run_id}.mgn"
+      timeout "${seconds}" mgen instance "${MGEN_INSTANCE}" input "/tmp/${run_id}.mgn" \
+        output "${SPOOL}/${run_id}.log" flush txlog || true
+    else
+      echo "ignoring a bad request for run '${run_id}' script '${script}'" >&2
+    fi
   fi
-  sleep "${MGEN_POLL_SECONDS}"
+  sleep 2
 done
