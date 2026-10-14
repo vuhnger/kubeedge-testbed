@@ -11,11 +11,6 @@ import (
 	"time"
 )
 
-const (
-	maxEchoLineBytes = 4096
-	echoReplyTimeout = 2 * time.Second
-)
-
 type Identity struct {
 	PodName  string `json:"podName"`
 	PodIP    string `json:"podIP"`
@@ -33,71 +28,68 @@ type EchoReply struct {
 }
 
 func readOneLine(conn net.Conn) ([]byte, error) {
-	line, err := bufio.NewReaderSize(conn, maxEchoLineBytes).ReadSlice('\n')
+	line, err := bufio.NewReaderSize(conn, 4096).ReadSlice('\n')
 	if errors.Is(err, bufio.ErrBufferFull) {
-		return nil, fmt.Errorf("%w: line longer than %d bytes", errMalformedResponse, maxEchoLineBytes)
+		return nil, fmt.Errorf("%w: line longer than 4096 bytes", errMalformed)
 	}
 	return line, err
 }
 
-type EchoServer struct {
-	Identity      Identity
-	MaxConcurrent int
-	Logger        *slog.Logger
+func runEcho(ctx context.Context, logger *slog.Logger) error {
+	env, err := requireEnv("POD_NAME", "POD_IP", "NODE_NAME")
+	if err != nil {
+		return err
+	}
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", fmt.Sprintf(":%d", port))
+	if err != nil {
+		return err
+	}
+	return serveEcho(ctx, listener, Identity{env[0], env[1], env[2]}, 256, logger)
 }
 
-func (server EchoServer) Serve(ctx context.Context, listener net.Listener) error {
+func serveEcho(ctx context.Context, listener net.Listener, identity Identity, maxConcurrent int, logger *slog.Logger) error {
 	go func() {
 		<-ctx.Done()
 		_ = listener.Close()
 	}()
 
-	inFlight := make(chan struct{}, server.MaxConcurrent)
-	for {
+	inFlight := make(chan struct{}, maxConcurrent)
+	for ctx.Err() == nil {
 		conn, err := listener.Accept()
 		if err != nil {
-			return stoppedOr(ctx, fmt.Errorf("accepting: %w", err))
+			if ctx.Err() == nil {
+				return err
+			}
+			continue
 		}
 		select {
 		case inFlight <- struct{}{}:
 			go func() {
 				defer func() { <-inFlight }()
-				server.answer(conn)
+				answer(conn, identity, logger)
 			}()
 		default:
-			server.Logger.Warn("echo server full, closing connection without answering", "remote", conn.RemoteAddr().String())
+			logger.Warn("echo server full, closing connection without answering", "remote", conn.RemoteAddr().String())
 			_ = conn.Close()
 		}
 	}
+	return nil
 }
 
-func stoppedOr(ctx context.Context, failure error) error {
-	select {
-	case <-ctx.Done():
-		return nil
-	default:
-		return failure
-	}
-}
-
-func (server EchoServer) answer(conn net.Conn) {
+func answer(conn net.Conn, identity Identity, logger *slog.Logger) {
 	defer func() { _ = conn.Close() }()
-
-	_ = conn.SetDeadline(time.Now().Add(echoReplyTimeout))
+	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
 
 	line, err := readOneLine(conn)
-	if err != nil {
-		server.Logger.Warn("unreadable echo request", "error", err, "remote", conn.RemoteAddr().String())
-		return
-	}
 	var request EchoRequest
-	if err := json.Unmarshal(line, &request); err != nil {
-		server.Logger.Warn("rejecting echo request", "error", err, "remote", conn.RemoteAddr().String())
-		return
+	if err == nil {
+		err = json.Unmarshal(line, &request)
 	}
-
-	encoded, _ := json.Marshal(EchoReply{Identity: server.Identity, Request: request})
-	if _, err := conn.Write(append(encoded, '\n')); err != nil {
-		server.Logger.Warn("reply not delivered", "error", err, "remote", conn.RemoteAddr().String())
+	if err == nil {
+		reply, _ := json.Marshal(EchoReply{Identity: identity, Request: request})
+		_, err = conn.Write(append(reply, '\n'))
+	}
+	if err != nil {
+		logger.Warn("echo exchange failed", "error", err, "remote", conn.RemoteAddr().String())
 	}
 }

@@ -2,239 +2,124 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
 	"time"
 )
 
 const (
-	serviceNamespace = "testbed-system"
-	serviceName      = "echo"
-	servicePort      = 5003
-	clusterDomain    = "svc.cluster.local"
-	dnsServer        = "169.254.96.16:53"
-
-	probeSpoolDirectory = "/srv/testbed/probe"
-	probeInterval       = 100 * time.Millisecond
-	probeDeadline       = time.Second
-	probeMaxInFlight    = 32
-	requestPoll         = 2 * time.Second
-	constantProfile     = "constant"
-
-	echoListenAddress = ":5003"
-	echoMaxConcurrent = 256
-
-	stateSpoolPath      = "/srv/testbed/convergence.ndjson"
-	procRoot            = "/host/proc"
-	collectInterval     = 5 * time.Second
-	collectSpoolPath    = "/srv/testbed/metrics.ndjson"
-	tunnelPort          = 20006
-	conntrackMaxEntries = 10000
-	layerInterval       = time.Second
-	dnsDeadline         = time.Second
-	endpointsDeadline   = 3 * time.Second
-	procDeadline        = time.Second
+	namespace = "testbed-system"
+	service   = "echo"
+	port      = 5003
+	dnsServer = "169.254.96.16:53"
+	procRoot  = "/host/proc"
+	spoolDir  = "/srv/testbed"
 )
 
-var conntrackPorts = []int{5001, 5002, 5003}
+var (
+	errMalformed   = errors.New("malformed response")
+	errUnavailable = errors.New("unavailable")
+	errNotFound    = errors.New("not found")
+	started        = time.Now()
+)
 
 func main() {
-	os.Exit(run(os.Args[1:]))
-}
-
-func run(arguments []string) int {
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	commands := map[string]func(context.Context, *slog.Logger) error{
-		"probe":   runProbeCommand,
-		"echo":    runEchoCommand,
-		"state":   runStateCommand,
-		"collect": runCollectCommand,
+		"probe": runProbe, "echo": runEcho, "state": runState, "collect": runCollect,
 	}
-	usage := "usage: service-probe probe|echo|state|collect"
-
-	if len(arguments) == 0 {
-		logger.Error(usage)
-		return 2
+	var command func(context.Context, *slog.Logger) error
+	if len(os.Args) > 1 {
+		command = commands[os.Args[1]]
 	}
-	selected, known := commands[arguments[0]]
-	if !known {
-		logger.Error(usage, "unknown", arguments[0])
-		return 2
+	if command == nil {
+		logger.Error("usage: service-probe probe|echo|state|collect")
+		os.Exit(2)
 	}
-
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-
-	if err := selected(ctx, logger); err != nil {
-		logger.Error(arguments[0]+" stopped", "error", err)
-		return 1
-	}
-	return 0
-}
-
-func runProbeCommand(ctx context.Context, logger *slog.Logger) error {
-	env := &requiredEnvironment{}
-	prober := Prober{
-		Resolve:  ResolverAt(dnsServer).LookupHost,
-		Target:   Target{Name: serviceHostName(), Port: servicePort, DNSServer: dnsServer},
-		Deadline: probeDeadline,
-		NodeName: env.value("NODE_NAME"),
-	}
-	if env.firstMissing != nil {
-		return env.firstMissing
-	}
-	if err := ensureWritableDirectory(probeSpoolDirectory); err != nil {
-		return err
-	}
-
-	logger.Info("probe ready", "node", prober.NodeName, "target", prober.Target, "spool", probeSpoolDirectory)
-
-	return WatchForRequests(ctx, probeSpoolDirectory, requestPoll, logger, func(ctx context.Context, request RunRequest) error {
-		if request.Profile != constantProfile {
-			return fmt.Errorf("unknown profile %q, the only supported profile is %q", request.Profile, constantProfile)
-		}
-		spool, err := OpenSpool(filepath.Join(probeSpoolDirectory, request.RunID+".ndjson"))
-		if err != nil {
-			return err
-		}
-		defer func() { _ = spool.Close() }()
-
-		runProber := prober
-		runProber.RunID = request.RunID
-		return RunProbe(ctx, runProber, spool, ProbeSchedule{Interval: probeInterval, MaxInFlight: probeMaxInFlight, Duration: request.Duration}, logger)
-	})
-}
-
-func runEchoCommand(ctx context.Context, logger *slog.Logger) error {
-	env := &requiredEnvironment{}
-	identity := Identity{
-		PodName:  env.value("POD_NAME"),
-		PodIP:    env.value("POD_IP"),
-		NodeName: env.value("NODE_NAME"),
-	}
-	if env.firstMissing != nil {
-		return env.firstMissing
-	}
-
-	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", echoListenAddress)
+	err := command(ctx, logger)
+	stop()
 	if err != nil {
-		return fmt.Errorf("listening on %s: %w", echoListenAddress, err)
+		logger.Error(os.Args[1]+" stopped", "error", err)
+		os.Exit(1)
 	}
-
-	logger.Info("echo ready", "identity", identity, "listen", listener.Addr().String())
-
-	server := EchoServer{Identity: identity, MaxConcurrent: echoMaxConcurrent, Logger: logger}
-	return server.Serve(ctx, listener)
 }
 
-func runStateCommand(ctx context.Context, logger *slog.Logger) error {
-	env := &requiredEnvironment{}
-	settings := StateSettings{
-		NodeName: env.value("NODE_NAME"),
-		Service:  ServiceView{Namespace: serviceNamespace, Name: serviceName, Port: servicePort},
-		Logger:   logger,
+func requireEnv(names ...string) ([]string, error) {
+	values := make([]string, len(names))
+	for i, name := range names {
+		if values[i] = os.Getenv(name); values[i] == "" {
+			return nil, fmt.Errorf("environment variable %s must be set", name)
+		}
 	}
-	if env.firstMissing != nil {
-		return env.firstMissing
-	}
+	return values, nil
+}
 
-	spool, err := OpenSpool(stateSpoolPath)
+func runCollect(ctx context.Context, logger *slog.Logger) error {
+	env, err := requireEnv("NODE_NAME")
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if closeErr := spool.Close(); closeErr != nil {
-			logger.Error("the spool did not close cleanly, samples may be missing", "error", closeErr)
-		}
-	}()
-
-	schedules := []LayerSchedule{
-		{Layer: DNSLayer{Resolve: ResolverAt(dnsServer).LookupHost, Host: serviceHostName()}, Deadline: dnsDeadline},
-		{Layer: EndpointsLayer{BaseURL: "http://127.0.0.1:10550"}, Deadline: endpointsDeadline},
-		{Layer: MeshLayer{ProcRoot: procRoot}, Deadline: procDeadline},
-		{Layer: ConntrackLayer{ProcRoot: procRoot, MaxEntries: conntrackMaxEntries}, Deadline: procDeadline},
-	}
-
-	logger.Info("state sampler started", "node", settings.NodeName, "service", settings.Service, "spool", stateSpoolPath)
-
-	RunState(ctx, schedules, settings, spool)
-	logger.Info("state sampler shutting down")
-	return nil
-}
-
-func runCollectCommand(ctx context.Context, logger *slog.Logger) error {
-	env := &requiredEnvironment{}
-	nodeName := env.value("NODE_NAME")
-	if env.firstMissing != nil {
-		return env.firstMissing
-	}
-
-	spool, err := OpenSpool(collectSpoolPath)
+	spool, err := OpenSpool(spoolDir + "/metrics.ndjson")
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if closeErr := spool.Close(); closeErr != nil {
-			logger.Error("the spool did not close cleanly, samples may be missing", "error", closeErr)
-		}
-	}()
+	defer spool.Close()
 
-	logger.Info("collector started", "node", nodeName, "interval", collectInterval.String(), "spool", collectSpoolPath)
-
-	collectUntilStopped(ctx, spool, nodeName, procRoot, filepath.Dir(collectSpoolPath), logger)
-	return nil
-}
-
-func collectUntilStopped(ctx context.Context, spool *Spool, nodeName string, procRoot string, storagePath string, logger *slog.Logger) {
-	ticker := time.NewTicker(collectInterval)
+	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
-
 	for {
 		select {
 		case <-ctx.Done():
-			logger.Info("collector shutting down")
-			return
+			return nil
 		case now := <-ticker.C:
-			sample, err := takeSample(procRoot, storagePath, nodeName, now)
-			if err != nil {
-				logger.Error("sampling failed", "error", err)
-				continue
+			sample, err := takeSample(procRoot, spoolDir, env[0], now)
+			if err == nil {
+				err = spool.Append(sample)
 			}
-			if err := spool.Append(sample); err != nil {
-				logger.Error("writing sample failed", "error", err)
+			if err != nil {
+				logger.Error("collecting a sample failed", "error", err)
 			}
 		}
 	}
 }
 
-func serviceHostName() string {
-	return fmt.Sprintf("%s.%s.%s", serviceName, serviceNamespace, clusterDomain)
+func millis(duration time.Duration) float64 {
+	return float64(duration.Nanoseconds()) / float64(time.Millisecond)
 }
 
-func ensureWritableDirectory(directory string) error {
-	if err := os.MkdirAll(directory, 0o755); err != nil {
-		return fmt.Errorf("creating %s: %w", directory, err)
-	}
-	checkPath := filepath.Join(directory, ".writable")
-	if err := os.WriteFile(checkPath, []byte{}, 0o644); err != nil {
-		return fmt.Errorf("%s is not writable: %w", directory, err)
-	}
-	return os.Remove(checkPath)
-}
+func classifyError(err error) string {
+	var dnsError *net.DNSError
+	var networkError net.Error
+	isDNSError := errors.As(err, &dnsError)
 
-type requiredEnvironment struct {
-	firstMissing error
-}
-
-func (env *requiredEnvironment) value(name string) string {
-	value := os.Getenv(name)
-	if value == "" && env.firstMissing == nil {
-		env.firstMissing = fmt.Errorf("environment variable %s must be set", name)
+	switch {
+	case errors.Is(err, errMalformed):
+		return "malformed-response"
+	case errors.Is(err, errUnavailable):
+		return "unavailable"
+	case errors.Is(err, errNotFound):
+		return "not-found"
+	case isDNSError && dnsError.IsNotFound:
+		return "nxdomain"
+	case errors.As(err, &networkError) && networkError.Timeout():
+		return "timeout"
+	case isDNSError:
+		return "servfail"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "refused"
+	case errors.Is(err, syscall.EHOSTUNREACH), errors.Is(err, syscall.ENETUNREACH), errors.Is(err, syscall.EHOSTDOWN):
+		return "unreachable"
+	case errors.Is(err, syscall.ECONNRESET), errors.Is(err, syscall.EPIPE):
+		return "reset"
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		return "closed-early"
 	}
-	return value
+	return "other"
 }
