@@ -1,21 +1,19 @@
 package main
 
 import (
-	"errors"
+	"encoding/json"
+	"os"
+	"slices"
 	"testing"
 	"time"
 )
 
-func testFilesystem() ProcFilesystem {
-	return ProcFilesystem{Root: "testdata/proc"}
-}
-
 func TestSampleReadsCpuMemoryAndInterfaces(t *testing.T) {
 	observedAt := time.Date(2026, time.August, 24, 12, 0, 0, 0, time.UTC)
 
-	sample, err := testFilesystem().Sample("exp-edge-1", "exp", observedAt)
+	sample, err := takeSample("testdata/proc", t.TempDir(), "exp-edge-1", observedAt)
 	if err != nil {
-		t.Fatalf("Sample returned an error: %v", err)
+		t.Fatalf("takeSample returned an error: %v", err)
 	}
 
 	const expectedTotalJiffies = 100 + 20 + 30 + 400 + 5 + 0 + 1 + 0
@@ -33,8 +31,11 @@ func TestSampleReadsCpuMemoryAndInterfaces(t *testing.T) {
 	if sample.MemoryAvailBytes != 3500000*1024 {
 		t.Errorf("MemoryAvailableBytes = %d, want %d", sample.MemoryAvailBytes, 3500000*1024)
 	}
-	if sample.NodeName != "exp-edge-1" || sample.Environment != "exp" {
-		t.Errorf("node identity = %q/%q, want exp-edge-1/exp", sample.NodeName, sample.Environment)
+	if sample.NodeName != "exp-edge-1" {
+		t.Errorf("NodeName = %q, want exp-edge-1", sample.NodeName)
+	}
+	if sample.Storage.TotalBytes == 0 {
+		t.Errorf("storage was not measured: %+v", sample.Storage)
 	}
 
 	var ethernet InterfaceCounters
@@ -54,72 +55,68 @@ func TestSampleReadsCpuMemoryAndInterfaces(t *testing.T) {
 	}
 }
 
-func TestSampleFailsLoudlyWhenProcfsIsMissing(t *testing.T) {
-	_, err := ProcFilesystem{Root: "testdata/does-not-exist"}.Sample("node", "exp", time.Now())
-	if err == nil {
-		t.Fatal("Sample should fail when procfs is not mounted")
-	}
-}
-
-type fixedStorageProbe struct {
-	usage StorageUsage
-	err   error
-}
-
-func (probe fixedStorageProbe) Usage(string) (StorageUsage, error) {
-	return probe.usage, probe.err
-}
-
-func TestTheSampleCarriesTheStorageTheNodeHasLeft(t *testing.T) {
-	probe := NodeProbe{
-		Proc:        ProcFilesystem{Root: "testdata/proc"},
-		Storage:     fixedStorageProbe{usage: StorageUsage{Path: "/srv/testbed", TotalBytes: 900, FreeBytes: 300}},
-		StoragePath: "/srv/testbed",
-		Processes:   testProcessProbe(),
-	}
-
-	sample, err := probe.Sample("edge-1", "staging", time.Unix(0, 0))
+func TestSampleKeepsTheKeysTheIngestReads(t *testing.T) {
+	sample, err := takeSample("testdata/proc", t.TempDir(), "exp-edge-1", time.Unix(0, 0))
 	if err != nil {
-		t.Fatalf("sampling failed: %v", err)
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(sample)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatal(err)
 	}
 
-	if sample.Storage.TotalBytes != 900 || sample.Storage.FreeBytes != 300 {
-		t.Fatalf("expected the probed usage, got %+v", sample.Storage)
+	got := sampleKeys(decoded, "")
+	slices.Sort(got)
+	got = slices.Compact(got)
+	want := []string{
+		".cpuBusyJiffies", ".cpuTotalJiffies", ".memoryAvailableBytes", ".memoryTotalBytes", ".nodeName", ".observedAt",
+		".storage.path", ".storage.totalBytes", ".storage.freeBytes",
+		".processes[].name", ".processes[].processCount", ".processes[].memoryBytes", ".processes[].metric",
+		".interfaces[].name", ".interfaces[].receivedBytes", ".interfaces[].receivedPackets", ".interfaces[].receivedDrops",
+		".interfaces[].sentBytes", ".interfaces[].sentPackets", ".interfaces[].sentDrops",
+	}
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("the ingest reads these keys from the spool, so a changed set breaks it.\ngot  %v\nwant %v", got, want)
+	}
+}
+
+func sampleKeys(value any, prefix string) []string {
+	switch typed := value.(type) {
+	case map[string]any:
+		paths := make([]string, 0, len(typed))
+		for key, child := range typed {
+			paths = append(paths, sampleKeys(child, prefix+"."+key)...)
+		}
+		return paths
+	case []any:
+		paths := make([]string, 0, len(typed))
+		for _, child := range typed {
+			paths = append(paths, sampleKeys(child, prefix+"[]")...)
+		}
+		return paths
+	}
+	return []string{prefix}
+}
+
+func TestSampleFailsLoudlyWhenProcfsIsMissing(t *testing.T) {
+	if _, err := takeSample("testdata/does-not-exist", t.TempDir(), "node", time.Now()); err == nil {
+		t.Fatal("takeSample should fail when procfs is not mounted")
 	}
 }
 
 func TestASampleIsRefusedRatherThanReportedWithoutStorage(t *testing.T) {
-	probe := NodeProbe{
-		Proc:        ProcFilesystem{Root: "testdata/proc"},
-		Storage:     fixedStorageProbe{err: errors.New("no such filesystem")},
-		StoragePath: "/srv/testbed",
-		Processes:   testProcessProbe(),
-	}
-
-	if _, err := probe.Sample("edge-1", "staging", time.Unix(0, 0)); err == nil {
+	if _, err := takeSample("testdata/proc", "testdata/does-not-exist", "edge-1", time.Unix(0, 0)); err == nil {
 		t.Fatal("a sample with a zero storage field would read as a full disk, so it must be an error")
 	}
 }
 
-func TestTheStoragePathFallsBackToTheDirectoryHoldingTheSpool(t *testing.T) {
-	if path := storagePathOrSpoolDirectory("", "/srv/testbed/metrics.ndjson"); path != "/srv/testbed" {
-		t.Fatalf("expected the spool directory, got %q", path)
-	}
-	if path := storagePathOrSpoolDirectory("/overlay", "/srv/testbed/metrics.ndjson"); path != "/overlay" {
-		t.Fatalf("an explicit path must win, got %q", path)
-	}
-}
-
-func testProcessProbe() ProcessProbe {
-	return ProcessProbe{
-		Root:                  "testdata/proc",
-		SmallestReportedBytes: 1024 * 1024,
-		PageSizeBytes:         4096,
-	}
-}
-
 func TestProcessMemoryIsGroupedFoldedAndOrderedByProgramName(t *testing.T) {
-	processes, err := testProcessProbe().Usage()
+	processes, err := processMemory("testdata/proc")
 	if err != nil {
 		t.Fatalf("reading process memory failed: %v", err)
 	}
@@ -142,8 +139,11 @@ func TestProcessMemoryIsGroupedFoldedAndOrderedByProgramName(t *testing.T) {
 	if !folded {
 		t.Fatal("the entry summing the small processes is missing, so the parts would not add up")
 	}
-	if smaller.MemoryBytes != 64*4096 {
+	if smaller.MemoryBytes != uint64(8*os.Getpagesize()) {
 		t.Fatalf("the small ones have to be counted, not dropped, got %+v", smaller)
+	}
+	if smaller.Metric != "rss" {
+		t.Fatalf("a folded process was measured with rss, so the bucket must say rss, got %q", smaller.Metric)
 	}
 
 	for index := 1; index < len(processes); index++ {
@@ -154,20 +154,7 @@ func TestProcessMemoryIsGroupedFoldedAndOrderedByProgramName(t *testing.T) {
 }
 
 func TestAMissingMemAvailableIsAnErrorNotAFullNode(t *testing.T) {
-	_, _, err := ProcFilesystem{Root: "testdata/nomemavailable"}.readMemoryBytes()
-	if err == nil {
+	if _, _, err := readMemoryBytes("testdata/nomemavailable"); err == nil {
 		t.Fatal("readMemoryBytes accepted a meminfo without MemAvailable")
-	}
-}
-
-func TestTheFoldedBucketIsLabelledPssOnlyWhenEveryMemberIsPss(t *testing.T) {
-	probe := ProcessProbe{SmallestReportedBytes: 1 << 20}
-	folded := probe.foldSmallOnesTogether(map[string]*ProcessMemory{
-		"tiny-pss": {Name: "tiny-pss", ProcessCount: 1, MemoryBytes: 100, Metric: "pss"},
-		"tiny-rss": {Name: "tiny-rss", ProcessCount: 1, MemoryBytes: 100, Metric: "rss"},
-	})
-
-	if len(folded) != 1 || folded[0].Metric != "rss" {
-		t.Errorf("folded bucket = %+v, want one entry labelled rss", folded)
 	}
 }

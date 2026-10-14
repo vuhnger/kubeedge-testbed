@@ -58,7 +58,6 @@ type ProbeRecord struct {
 	Kind               string        `json:"kind"`
 	RunID              string        `json:"runId"`
 	NodeName           string        `json:"nodeName"`
-	PodName            string        `json:"podName"`
 	Sequence           int64         `json:"sequence"`
 	SentAt             time.Time     `json:"sentAt"`
 	MonotonicMillis    int64         `json:"monotonicMillis"`
@@ -73,17 +72,22 @@ type ProbeRecord struct {
 	ErrorClass         string        `json:"errorClass"`
 }
 
-type DialFunc func(ctx context.Context, network string, address string) (net.Conn, error)
+var processStart = time.Now()
+
+func monotonicMillis() int64 {
+	return time.Since(processStart).Milliseconds()
+}
+
+func millisecondsOf(duration time.Duration) float64 {
+	return float64(duration.Nanoseconds()) / float64(time.Millisecond)
+}
 
 type Prober struct {
 	Resolve  ResolveFunc
-	Dial     DialFunc
-	Clock    Clock
 	Target   Target
 	Deadline time.Duration
 	RunID    string
 	NodeName string
-	PodName  string
 }
 
 func (prober Prober) newRecord(sequence int64, sentAt time.Time) ProbeRecord {
@@ -91,10 +95,9 @@ func (prober Prober) newRecord(sequence int64, sentAt time.Time) ProbeRecord {
 		Kind:            recordKindProbe,
 		RunID:           prober.RunID,
 		NodeName:        prober.NodeName,
-		PodName:         prober.PodName,
 		Sequence:        sequence,
 		SentAt:          sentAt.UTC(),
-		MonotonicMillis: prober.Clock.MonotonicMillis(),
+		MonotonicMillis: monotonicMillis(),
 		Transport:       transportTCP,
 		Target:          prober.Target,
 		DNS:             DNSPhase{Addresses: []string{}},
@@ -102,7 +105,7 @@ func (prober Prober) newRecord(sequence int64, sentAt time.Time) ProbeRecord {
 }
 
 func (prober Prober) Skipped(sequence int64) ProbeRecord {
-	record := prober.newRecord(sequence, prober.Clock.Now())
+	record := prober.newRecord(sequence, time.Now())
 	record.Outcome = outcomeSkipped
 	record.ErrorClass = errorClassOverloaded
 	return record
@@ -112,43 +115,43 @@ func (prober Prober) Attempt(ctx context.Context, sequence int64) ProbeRecord {
 	attemptCtx, cancel := context.WithTimeout(ctx, prober.Deadline)
 	defer cancel()
 
-	started := prober.Clock.Now()
+	started := time.Now()
 	record := prober.newRecord(sequence, started)
 
 	addresses, err := prober.resolveTarget(attemptCtx)
 	record.DNS.Addresses = addresses
-	record.DNS.LatencyMillis = millisecondsOf(prober.Clock.Since(started))
+	record.DNS.LatencyMillis = millisecondsOf(time.Since(started))
 	if err != nil {
 		record.DNS.ErrorClass, record.DNS.Error = ClassifyError(err), err.Error()
 		return prober.failed(record, started, phaseDNS, record.DNS.ErrorClass)
 	}
 
-	connectStarted := prober.Clock.Now()
+	connectStarted := time.Now()
 	record.Connect.Address = net.JoinHostPort(addresses[0], strconv.Itoa(prober.Target.Port))
-	conn, err := prober.Dial(attemptCtx, transportTCP, record.Connect.Address)
-	record.Connect.LatencyMillis = millisecondsOf(prober.Clock.Since(connectStarted))
+	conn, err := (&net.Dialer{}).DialContext(attemptCtx, transportTCP, record.Connect.Address)
+	record.Connect.LatencyMillis = millisecondsOf(time.Since(connectStarted))
 	if err != nil {
 		record.Connect.ErrorClass, record.Connect.Error = ClassifyError(err), err.Error()
 		return prober.failed(record, started, phaseConnect, record.Connect.ErrorClass)
 	}
 	defer func() { _ = conn.Close() }()
 
-	responseStarted := prober.Clock.Now()
-	reply, err := prober.exchange(attemptCtx, conn, sequence, started)
-	record.Response.LatencyMillis = millisecondsOf(prober.Clock.Since(responseStarted))
+	responseStarted := time.Now()
+	reply, err := prober.exchange(attemptCtx, conn, sequence)
+	record.Response.LatencyMillis = millisecondsOf(time.Since(responseStarted))
 	if err != nil {
 		record.Response.ErrorClass, record.Response.Error = ClassifyError(err), err.Error()
 		return prober.failed(record, started, phaseResponse, record.Response.ErrorClass)
 	}
 
 	record.Response.Responder = reply.Identity
-	record.TotalLatencyMillis = millisecondsOf(prober.Clock.Since(started))
+	record.TotalLatencyMillis = millisecondsOf(time.Since(started))
 	record.Outcome = outcomeSuccess
 	return record
 }
 
 func (prober Prober) failed(record ProbeRecord, started time.Time, phase string, errorClass string) ProbeRecord {
-	record.TotalLatencyMillis = millisecondsOf(prober.Clock.Since(started))
+	record.TotalLatencyMillis = millisecondsOf(time.Since(started))
 	record.Outcome = outcomeFailure
 	record.FailedPhase = phase
 	record.ErrorClass = errorClass
@@ -166,13 +169,17 @@ func (prober Prober) resolveTarget(ctx context.Context) ([]string, error) {
 	return addresses, nil
 }
 
-func (prober Prober) exchange(ctx context.Context, conn net.Conn, sequence int64, sentAt time.Time) (EchoReply, error) {
+func (prober Prober) exchange(ctx context.Context, conn net.Conn, sequence int64) (EchoReply, error) {
 	if deadline, hasDeadline := ctx.Deadline(); hasDeadline {
 		if err := conn.SetDeadline(deadline); err != nil {
 			return EchoReply{}, fmt.Errorf("setting the connection deadline: %w", err)
 		}
 	}
-	if _, err := conn.Write([]byte(FormatEchoRequestLine(prober.RunID, sequence, sentAt))); err != nil {
+	request, err := json.Marshal(EchoRequest{RunID: prober.RunID, Sequence: sequence})
+	if err != nil {
+		return EchoReply{}, fmt.Errorf("encoding the echo request: %w", err)
+	}
+	if _, err := conn.Write(append(request, '\n')); err != nil {
 		return EchoReply{}, fmt.Errorf("sending the echo request: %w", err)
 	}
 
@@ -198,14 +205,14 @@ type ProbeSchedule struct {
 }
 
 type probeRun struct {
-	recorder   Recorder
+	spool      *Spool
 	stop       context.CancelFunc
 	firstError error
 	failed     sync.Once
 }
 
 func (run *probeRun) record(record ProbeRecord) {
-	if err := run.recorder.Append(record); err != nil {
+	if err := run.spool.Append(record); err != nil {
 		run.failed.Do(func() {
 			run.firstError = fmt.Errorf("writing probe record %d: %w", record.Sequence, err)
 			run.stop()
@@ -215,11 +222,11 @@ func (run *probeRun) record(record ProbeRecord) {
 
 // Resolves the name through DNS, connect to the resolves addresses over TCP and exchanges an echo request
 // and check that reply matches the run id and seq
-func RunProbe(ctx context.Context, prober Prober, recorder Recorder, schedule ProbeSchedule, logger *slog.Logger) error {
+func RunProbe(ctx context.Context, prober Prober, spool *Spool, schedule ProbeSchedule, logger *slog.Logger) error {
 	scheduling, stopScheduling := context.WithTimeout(ctx, schedule.Duration)
 	defer stopScheduling()
 
-	run := &probeRun{recorder: recorder, stop: stopScheduling}
+	run := &probeRun{spool: spool, stop: stopScheduling}
 	ticker := time.NewTicker(schedule.Interval)
 	defer ticker.Stop()
 

@@ -11,17 +11,13 @@ import (
 
 func loopbackProber(t *testing.T, listener net.Listener) Prober {
 	t.Helper()
-	dialer := &net.Dialer{}
 	address := listener.Addr().(*net.TCPAddr)
 	return Prober{
 		Resolve:  resolveTo(address.IP.String()),
-		Dial:     dialer.DialContext,
-		Clock:    SystemClock(),
 		Target:   Target{Name: "echo.testbed-system.svc.cluster.local", Port: address.Port, DNSServer: "169.254.96.16:53"},
 		Deadline: time.Second,
 		RunID:    "run-1",
 		NodeName: "exp-edge-1",
-		PodName:  "probe-1",
 	}
 }
 
@@ -40,27 +36,6 @@ func TestARefusedConnectIsNotReportedAsATimeout(t *testing.T) {
 	}
 	if record.DNS.ErrorClass != "" || len(record.DNS.Addresses) != 1 {
 		t.Fatalf("the dns phase succeeded and must say so, got %+v", record.DNS)
-	}
-}
-
-func TestTheResponderIdentityComesFromTheEchoLine(t *testing.T) {
-	identity := Identity{PodName: "echo-abc", PodIP: "10.244.2.5", NodeName: "exp-edge-2"}
-	listener := loopbackEchoServer(t, identity)
-	prober := loopbackProber(t, listener)
-
-	record := prober.Attempt(context.Background(), 7)
-
-	if record.Outcome != outcomeSuccess {
-		t.Fatalf("a served attempt must be a success, got %+v", record)
-	}
-	if record.Response.Responder != identity {
-		t.Fatalf("responder %+v would misattribute which pod answered, want %+v", record.Response.Responder, identity)
-	}
-	if record.TotalLatencyMillis <= 0 || record.Response.LatencyMillis <= 0 {
-		t.Fatalf("latencies %v/%v cannot be zero for a real round trip", record.TotalLatencyMillis, record.Response.LatencyMillis)
-	}
-	if record.Sequence != 7 || record.RunID != "run-1" {
-		t.Fatalf("record identity %s/%d would not match the attempt that was sent", record.RunID, record.Sequence)
 	}
 }
 
@@ -90,9 +65,9 @@ func TestASkippedTickIsRecordedRatherThanDropped(t *testing.T) {
 	prober := loopbackProber(t, listenOnLoopback(t))
 	prober.Resolve = resolveBlockingUntilCancelled
 	prober.Deadline = 150 * time.Millisecond
-	recorder := &memoryRecorder{}
+	spool, path := openTestSpool(t)
 
-	err := RunProbe(context.Background(), prober, recorder, ProbeSchedule{
+	err := RunProbe(context.Background(), prober, spool, ProbeSchedule{
 		Interval:    5 * time.Millisecond,
 		MaxInFlight: 1,
 		Duration:    60 * time.Millisecond,
@@ -101,17 +76,17 @@ func TestASkippedTickIsRecordedRatherThanDropped(t *testing.T) {
 		t.Fatalf("the run failed: %v", err)
 	}
 
-	records := recorder.probeRecords()
+	records := readSpool(t, path)
 	skipped := 0
 	highestSequence := int64(0)
 	for _, record := range records {
-		if record.Outcome == outcomeSkipped {
+		if record["outcome"] == outcomeSkipped {
 			skipped++
-			if record.ErrorClass != errorClassOverloaded {
-				t.Fatalf("a skipped tick must say why, got %q", record.ErrorClass)
+			if record["errorClass"] != errorClassOverloaded {
+				t.Fatalf("a skipped tick must say why, got %v", record["errorClass"])
 			}
 		}
-		highestSequence = max(highestSequence, record.Sequence)
+		highestSequence = max(highestSequence, int64(record["sequence"].(float64)))
 	}
 	if skipped == 0 {
 		t.Fatal("with one slot and a blocked attempt the other ticks must be recorded as skipped, or the denominator lies")

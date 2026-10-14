@@ -26,10 +26,6 @@ spec:
       containers:
         - name: collector
           image: ghcr.io/vuhnger/edge-metrics-collector
-          args:
-            - -sample-interval=5s
-            - -proc-root=/host/proc
-            - -spool-path=/srv/testbed/metrics.ndjson
           env:
             - name: NODE_NAME
               valueFrom:

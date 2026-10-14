@@ -36,7 +36,6 @@ type Layer interface {
 
 type LayerSchedule struct {
 	Layer    Layer
-	Interval time.Duration
 	Deadline time.Duration
 }
 
@@ -44,7 +43,6 @@ type StateSettings struct {
 	NodeName    string
 	Environment string
 	Service     ServiceView
-	Clock       Clock
 	Logger      *slog.Logger
 }
 
@@ -68,20 +66,20 @@ func SampleLayer(ctx context.Context, schedule LayerSchedule, settings StateSett
 	sampleCtx, cancel := context.WithTimeout(ctx, schedule.Deadline)
 	defer cancel()
 
-	started := settings.Clock.Now()
+	started := time.Now()
 	record := StateRecord{
 		Kind:            recordKindState,
 		Layer:           schedule.Layer.Name(),
 		NodeName:        settings.NodeName,
 		Environment:     settings.Environment,
 		ObservedAt:      started.UTC(),
-		MonotonicMillis: settings.Clock.MonotonicMillis(),
+		MonotonicMillis: monotonicMillis(),
 		Service:         settings.Service,
 	}
 
 	sample := schedule.Layer.Sample(sampleCtx)
-	record.LatencyMillis = millisecondsOf(settings.Clock.Since(started))
-	record.Items = itemsOrEmptyList(sample.Items)
+	record.LatencyMillis = millisecondsOf(time.Since(started))
+	record.Items = sample.Items
 	record.Truncated = sample.Truncated
 	record.Version = sample.Version
 	if sample.Err != nil {
@@ -91,28 +89,21 @@ func SampleLayer(ctx context.Context, schedule LayerSchedule, settings StateSett
 	return record
 }
 
-func itemsOrEmptyList(items any) any {
-	if items == nil {
-		return []struct{}{}
-	}
-	return items
-}
-
 // Samples are written separately from the request attempts
-func RunState(ctx context.Context, schedules []LayerSchedule, settings StateSettings, recorder Recorder) {
+func RunState(ctx context.Context, schedules []LayerSchedule, settings StateSettings, spool *Spool) {
 	var layers sync.WaitGroup
 	for _, schedule := range schedules {
 		layers.Add(1)
 		go func() {
 			defer layers.Done()
-			sampleUntilStopped(ctx, schedule, settings, recorder)
+			sampleUntilStopped(ctx, schedule, settings, spool)
 		}()
 	}
 	layers.Wait()
 }
 
-func sampleUntilStopped(ctx context.Context, schedule LayerSchedule, settings StateSettings, recorder Recorder) {
-	ticker := time.NewTicker(schedule.Interval)
+func sampleUntilStopped(ctx context.Context, schedule LayerSchedule, settings StateSettings, spool *Spool) {
+	ticker := time.NewTicker(layerInterval)
 	defer ticker.Stop()
 
 	for {
@@ -121,7 +112,7 @@ func sampleUntilStopped(ctx context.Context, schedule LayerSchedule, settings St
 			return
 		case <-ticker.C:
 			record := SampleLayer(ctx, schedule, settings)
-			if err := recorder.Append(record); err != nil {
+			if err := spool.Append(record); err != nil {
 				settings.Logger.Error("writing state sample failed", "layer", record.Layer, "error", err)
 			}
 		}

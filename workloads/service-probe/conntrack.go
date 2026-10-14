@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -54,7 +55,7 @@ func (layer ConntrackLayer) Sample(context.Context) LayerSample {
 		if err != nil {
 			return false, err
 		}
-		if !layer.watchesPort(entry.Original.DestinationPort) {
+		if !slices.Contains(layer.ServicePorts, entry.Original.DestinationPort) {
 			return true, nil
 		}
 		if len(entries) >= layer.MaxEntries {
@@ -68,15 +69,6 @@ func (layer ConntrackLayer) Sample(context.Context) LayerSample {
 		return LayerSample{Items: entries, Err: err}
 	}
 	return LayerSample{Items: entries, Truncated: truncated}
-}
-
-func (layer ConntrackLayer) watchesPort(port int) bool {
-	for _, watched := range layer.ServicePorts {
-		if watched == port {
-			return true
-		}
-	}
-	return false
 }
 
 func parseConntrackLine(line string) (ConntrackEntry, error) {

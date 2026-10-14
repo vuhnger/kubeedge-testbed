@@ -25,39 +25,31 @@ const (
 
 var (
 	errMalformedResponse = errors.New("malformed response")
-	errOverloaded        = errors.New("overloaded")
 	errUnavailable       = errors.New("unavailable")
 	errNotFound          = errors.New("not found")
 )
-
-var sentinelErrorClasses = []struct {
-	err   error
-	class string
-}{
-	{errMalformedResponse, errorClassMalformedResponse},
-	{errOverloaded, errorClassOverloaded},
-	{errUnavailable, errorClassUnavailable},
-	{errNotFound, errorClassNotFound},
-}
 
 func ClassifyError(err error) string {
 	if err == nil {
 		return ""
 	}
-	for _, sentinel := range sentinelErrorClasses {
-		if errors.Is(err, sentinel.err) {
-			return sentinel.class
-		}
-	}
 
 	var dnsError *net.DNSError
-	if errors.As(err, &dnsError) {
-		return ClassifyDNSError(dnsError)
-	}
+	isDNSError := errors.As(err, &dnsError)
 
 	switch {
+	case errors.Is(err, errMalformedResponse):
+		return errorClassMalformedResponse
+	case errors.Is(err, errUnavailable):
+		return errorClassUnavailable
+	case errors.Is(err, errNotFound):
+		return errorClassNotFound
+	case isDNSError && dnsError.IsNotFound:
+		return errorClassNxdomain
 	case isTimeout(err):
 		return errorClassTimeout
+	case isDNSError:
+		return errorClassServfail
 	case errors.Is(err, syscall.ECONNREFUSED):
 		return errorClassRefused
 	case errors.Is(err, syscall.EHOSTUNREACH), errors.Is(err, syscall.ENETUNREACH), errors.Is(err, syscall.EHOSTDOWN):

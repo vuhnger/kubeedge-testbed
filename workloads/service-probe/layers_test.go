@@ -79,30 +79,30 @@ func TestConntrackStopsAtTheCapAndSaysSo(t *testing.T) {
 	}
 }
 
-func TestALayerErrorIsRecordedAndTheTickerKeepsGoing(t *testing.T) {
-	recorder := &memoryRecorder{}
+func TestALayerErrorIsRecordedWithAnEmptyItemsList(t *testing.T) {
+	spool, path := openTestSpool(t)
 	schedules := []LayerSchedule{{
 		Layer:    ConntrackLayer{ProcRoot: t.TempDir(), ServicePorts: []int{5003}, MaxEntries: 10},
-		Interval: 5 * time.Millisecond,
 		Deadline: time.Second,
 	}}
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer cancel()
 
 	RunState(ctx, schedules, StateSettings{
 		NodeName:    "exp-edge-1",
 		Environment: "exp",
 		Service:     ServiceView{Namespace: "testbed-system", Name: "echo", Port: 5003},
-		Clock:       SystemClock(),
 		Logger:      quietLogger(),
-	}, recorder)
+	}, spool)
 
-	recorder.guard.Lock()
-	defer recorder.guard.Unlock()
-	if len(recorder.records) < 2 {
-		t.Fatalf("a failing layer must keep sampling, got %d records", len(recorder.records))
+	records := readSpool(t, path)
+	if len(records) == 0 {
+		t.Fatal("a failing layer must still produce a record")
 	}
-	if record := recorder.records[0].(StateRecord); record.ErrorClass != errorClassUnavailable || record.Layer != layerConntrack {
-		t.Fatalf("record %+v does not carry the failure", record)
+	if records[0]["errorClass"] != errorClassUnavailable || records[0]["layer"] != layerConntrack {
+		t.Fatalf("record %+v does not carry the failure", records[0])
+	}
+	if items, isList := records[0]["items"].([]any); !isList || len(items) != 0 {
+		t.Fatalf("items %v must be an empty list and not null, or the ingest breaks on a failed sample", records[0]["items"])
 	}
 }

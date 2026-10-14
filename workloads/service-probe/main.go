@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
-	"flag"
 	"fmt"
 	"log/slog"
 	"net"
@@ -11,63 +9,52 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strconv"
-	"strings"
 	"syscall"
 	"time"
 )
 
 const (
-	commandProbe = "probe"
-	commandEcho  = "echo"
-	commandState = "state"
+	serviceNamespace = "testbed-system"
+	serviceName      = "echo"
+	servicePort      = 5003
+	clusterDomain    = "svc.cluster.local"
+	dnsServer        = "169.254.96.16:53"
 
-	defaultServiceNamespace = "testbed-system"
-	defaultServiceName      = "echo"
-	defaultServicePort      = 5003
-	defaultClusterDomain    = "svc.cluster.local"
-	defaultDNSServer        = "169.254.96.16:53"
+	probeSpoolDirectory = "/srv/testbed/probe"
+	probeInterval       = 100 * time.Millisecond
+	probeDeadline       = time.Second
+	probeMaxInFlight    = 32
+	requestPoll         = 2 * time.Second
+	constantProfile     = "constant"
 
-	defaultProbeSpoolDirectory = "/srv/testbed/probe"
-	defaultProbeInterval       = 100 * time.Millisecond
-	defaultProbeDeadline       = time.Second
-	defaultMaxInFlight         = 32
-	defaultRequestPoll         = 2 * time.Second
-	constantProfile            = "constant"
+	echoListenAddress = ":5003"
+	echoMaxConcurrent = 256
 
-	defaultEchoListenAddress = ":5003"
-	defaultEchoMaxConcurrent = 256
-	defaultEchoReplyDeadline = 2 * time.Second
-
-	defaultStateSpoolPath      = "/srv/testbed/convergence.ndjson"
-	defaultProcRoot            = "/host/proc"
-	defaultMetaServerURL       = "http://127.0.0.1:10550"
-	defaultTunnelPort          = 20006
-	defaultConntrackPorts      = "5001,5002,5003"
-	defaultConntrackMaxEntries = 10000
-	defaultLayerInterval       = time.Second
-	defaultDNSDeadline         = time.Second
-	defaultEndpointsDeadline   = 3 * time.Second
-	defaultProcDeadline        = time.Second
-
-	writabilityCheckFileName = ".writable"
+	stateSpoolPath      = "/srv/testbed/convergence.ndjson"
+	procRoot            = "/host/proc"
+	metaServerURL       = "http://127.0.0.1:10550"
+	tunnelPort          = 20006
+	conntrackMaxEntries = 10000
+	layerInterval       = time.Second
+	dnsDeadline         = time.Second
+	endpointsDeadline   = 3 * time.Second
+	procDeadline        = time.Second
 )
+
+var conntrackPorts = []int{5001, 5002, 5003}
 
 func main() {
 	os.Exit(run(os.Args[1:]))
 }
 
-type command func(ctx context.Context, arguments []string, logger *slog.Logger) error
-
-var commands = map[string]command{
-	commandProbe: runProbeCommand,
-	commandEcho:  runEchoCommand,
-	commandState: runStateCommand,
-}
-
 func run(arguments []string) int {
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	usage := fmt.Sprintf("usage: service-probe %s|%s|%s [flags]", commandProbe, commandEcho, commandState)
+	commands := map[string]func(context.Context, *slog.Logger) error{
+		"probe": runProbeCommand,
+		"echo":  runEchoCommand,
+		"state": runStateCommand,
+	}
+	usage := "usage: service-probe probe|echo|state"
 
 	if len(arguments) == 0 {
 		logger.Error(usage)
@@ -82,53 +69,36 @@ func run(arguments []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	if err := selected(ctx, arguments[1:], logger); err != nil {
+	if err := selected(ctx, logger); err != nil {
 		logger.Error(arguments[0]+" stopped", "error", err)
 		return 1
 	}
 	return 0
 }
 
-func runProbeCommand(ctx context.Context, arguments []string, logger *slog.Logger) error {
-	flags := flag.NewFlagSet(commandProbe, flag.ContinueOnError)
-	spoolDirectory := flags.String("spool-dir", defaultProbeSpoolDirectory, "directory requests arrive in and per-run spools are written to")
-	targetName := flags.String("target-name", defaultTargetName(), "service name to resolve, queried with a trailing dot")
-	targetPort := flags.Int("target-port", defaultServicePort, "port the echo service listens on")
-	dnsServer := flags.String("dns-server", defaultDNSServer, "dns server every lookup is sent to, ignoring resolv.conf")
-	interval := flags.Duration("interval", defaultProbeInterval, "time between attempts")
-	deadline := flags.Duration("deadline", defaultProbeDeadline, "deadline for one attempt across dns, connect and response")
-	maxInFlight := flags.Int("max-in-flight", defaultMaxInFlight, "attempts allowed in flight before a tick is recorded as skipped")
-	requestPoll := flags.Duration("request-poll", defaultRequestPoll, "time between looks for a request file")
-	if err := flags.Parse(arguments); err != nil {
-		return err
-	}
-
+func runProbeCommand(ctx context.Context, logger *slog.Logger) error {
 	env := &requiredEnvironment{}
-	dialer := &net.Dialer{}
 	prober := Prober{
-		Resolve:  ResolverAt(*dnsServer, dialer).LookupHost,
-		Dial:     dialer.DialContext,
-		Clock:    SystemClock(),
-		Target:   Target{Name: *targetName, Port: *targetPort, DNSServer: *dnsServer},
-		Deadline: *deadline,
+		Resolve:  ResolverAt(dnsServer).LookupHost,
+		Target:   Target{Name: serviceHostName(), Port: servicePort, DNSServer: dnsServer},
+		Deadline: probeDeadline,
 		NodeName: env.value("NODE_NAME"),
-		PodName:  env.value("POD_NAME"),
 	}
 	if env.firstMissing != nil {
 		return env.firstMissing
 	}
-	if err := ensureWritableDirectory(*spoolDirectory); err != nil {
+	if err := ensureWritableDirectory(probeSpoolDirectory); err != nil {
 		return err
 	}
-	schedule := ProbeSchedule{Interval: *interval, MaxInFlight: *maxInFlight}
+	schedule := ProbeSchedule{Interval: probeInterval, MaxInFlight: probeMaxInFlight}
 
-	logger.Info("probe ready", "node", prober.NodeName, "pod", prober.PodName, "target", prober.Target, "spool", *spoolDirectory)
+	logger.Info("probe ready", "node", prober.NodeName, "target", prober.Target, "spool", probeSpoolDirectory)
 
-	return WatchForRequests(ctx, *spoolDirectory, *requestPoll, logger, func(ctx context.Context, request RunRequest) error {
+	return WatchForRequests(ctx, probeSpoolDirectory, requestPoll, logger, func(ctx context.Context, request RunRequest) error {
 		if request.Profile != constantProfile {
 			return fmt.Errorf("unknown profile %q, the only supported profile is %q", request.Profile, constantProfile)
 		}
-		spool, err := OpenSpool(filepath.Join(*spoolDirectory, request.RunID+".ndjson"))
+		spool, err := OpenSpool(filepath.Join(probeSpoolDirectory, request.RunID+".ndjson"))
 		if err != nil {
 			return err
 		}
@@ -142,76 +112,41 @@ func runProbeCommand(ctx context.Context, arguments []string, logger *slog.Logge
 	})
 }
 
-func runEchoCommand(ctx context.Context, arguments []string, logger *slog.Logger) error {
-	flags := flag.NewFlagSet(commandEcho, flag.ContinueOnError)
-	listenAddress := flags.String("listen", defaultEchoListenAddress, "address to accept echo requests on")
-	maxConcurrent := flags.Int("max-concurrent", defaultEchoMaxConcurrent, "connections answered at once, the rest are accepted and closed")
-	replyDeadline := flags.Duration("reply-deadline", defaultEchoReplyDeadline, "time one connection may take to send its request and take the reply")
-	if err := flags.Parse(arguments); err != nil {
-		return err
+func runEchoCommand(ctx context.Context, logger *slog.Logger) error {
+	env := &requiredEnvironment{}
+	identity := Identity{
+		PodName:  env.value("POD_NAME"),
+		PodIP:    env.value("POD_IP"),
+		NodeName: env.value("NODE_NAME"),
+	}
+	if env.firstMissing != nil {
+		return env.firstMissing
 	}
 
-	identity, err := identityFromEnvironment()
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", echoListenAddress)
 	if err != nil {
-		return err
-	}
-
-	listener, err := (&net.ListenConfig{}).Listen(ctx, transportTCP, *listenAddress)
-	if err != nil {
-		return fmt.Errorf("listening on %s: %w", *listenAddress, err)
+		return fmt.Errorf("listening on %s: %w", echoListenAddress, err)
 	}
 
 	logger.Info("echo ready", "identity", identity, "listen", listener.Addr().String())
 
-	server := EchoServer{
-		Identity:      identity,
-		Clock:         SystemClock(),
-		MaxConcurrent: *maxConcurrent,
-		ReplyDeadline: *replyDeadline,
-		Logger:        logger,
-	}
+	server := EchoServer{Identity: identity, MaxConcurrent: echoMaxConcurrent, Logger: logger}
 	return server.Serve(ctx, listener)
 }
 
-func runStateCommand(ctx context.Context, arguments []string, logger *slog.Logger) error {
-	flags := flag.NewFlagSet(commandState, flag.ContinueOnError)
-	spoolPath := flags.String("spool-path", defaultStateSpoolPath, "append-only file state samples are written to")
-	procRoot := flags.String("proc-root", defaultProcRoot, "path the host procfs is mounted at")
-	dnsServer := flags.String("dns-server", defaultDNSServer, "dns server every lookup is sent to, ignoring resolv.conf")
-	metaServerURL := flags.String("metaserver-url", defaultMetaServerURL, "base url of the edgecore metaserver")
-	serviceNamespace := flags.String("service-namespace", defaultServiceNamespace, "namespace of the service under observation")
-	serviceName := flags.String("service-name", defaultServiceName, "name of the service under observation")
-	servicePort := flags.Int("service-port", defaultServicePort, "port of the service under observation")
-	tunnelPort := flags.Int("tunnel-port", defaultTunnelPort, "edgemesh tunnel port sockets are kept for")
-	conntrackPorts := flags.String("conntrack-ports", defaultConntrackPorts, "comma separated destination ports conntrack entries are kept for")
-	conntrackMaxEntries := flags.Int("conntrack-max-entries", defaultConntrackMaxEntries, "conntrack entries kept per sample before the sample is marked truncated")
-	dnsInterval := flags.Duration("dns-interval", defaultLayerInterval, "time between dns samples")
-	endpointsInterval := flags.Duration("endpoints-interval", defaultLayerInterval, "time between endpoints samples")
-	meshInterval := flags.Duration("mesh-interval", defaultLayerInterval, "time between mesh samples")
-	conntrackInterval := flags.Duration("conntrack-interval", defaultLayerInterval, "time between conntrack samples")
-	dnsDeadline := flags.Duration("dns-deadline", defaultDNSDeadline, "deadline for one dns sample")
-	endpointsDeadline := flags.Duration("endpoints-deadline", defaultEndpointsDeadline, "deadline for one metaserver request")
-	if err := flags.Parse(arguments); err != nil {
-		return err
-	}
-
+func runStateCommand(ctx context.Context, logger *slog.Logger) error {
 	env := &requiredEnvironment{}
 	settings := StateSettings{
 		NodeName:    env.value("NODE_NAME"),
 		Environment: env.value("TESTBED_ENVIRONMENT"),
-		Service:     ServiceView{Namespace: *serviceNamespace, Name: *serviceName, Port: *servicePort},
-		Clock:       SystemClock(),
+		Service:     ServiceView{Namespace: serviceNamespace, Name: serviceName, Port: servicePort},
 		Logger:      logger,
 	}
 	if env.firstMissing != nil {
 		return env.firstMissing
 	}
-	watchedPorts, err := parsePortList(*conntrackPorts)
-	if err != nil {
-		return err
-	}
 
-	spool, err := OpenSpool(*spoolPath)
+	spool, err := OpenSpool(stateSpoolPath)
 	if err != nil {
 		return err
 	}
@@ -221,85 +156,37 @@ func runStateCommand(ctx context.Context, arguments []string, logger *slog.Logge
 		}
 	}()
 
-	service := settings.Service
-	dialer := &net.Dialer{}
 	schedules := []LayerSchedule{
-		{
-			Layer:    DNSLayer{Resolve: ResolverAt(*dnsServer, dialer).LookupHost, Host: serviceHostName(service)},
-			Interval: *dnsInterval,
-			Deadline: *dnsDeadline,
-		},
+		{Layer: DNSLayer{Resolve: ResolverAt(dnsServer).LookupHost, Host: serviceHostName()}, Deadline: dnsDeadline},
 		{
 			Layer: EndpointsLayer{
-				Client:    &http.Client{Timeout: *endpointsDeadline},
-				BaseURL:   *metaServerURL,
-				Namespace: service.Namespace,
-				Service:   service.Name,
+				Client:    &http.Client{Timeout: endpointsDeadline},
+				BaseURL:   metaServerURL,
+				Namespace: serviceNamespace,
+				Service:   serviceName,
 			},
-			Interval: *endpointsInterval,
-			Deadline: *endpointsDeadline,
+			Deadline: endpointsDeadline,
 		},
-		{
-			Layer:    MeshLayer{ProcRoot: *procRoot, TunnelPort: *tunnelPort},
-			Interval: *meshInterval,
-			Deadline: defaultProcDeadline,
-		},
-		{
-			Layer:    ConntrackLayer{ProcRoot: *procRoot, ServicePorts: watchedPorts, MaxEntries: *conntrackMaxEntries},
-			Interval: *conntrackInterval,
-			Deadline: defaultProcDeadline,
-		},
+		{Layer: MeshLayer{ProcRoot: procRoot, TunnelPort: tunnelPort}, Deadline: procDeadline},
+		{Layer: ConntrackLayer{ProcRoot: procRoot, ServicePorts: conntrackPorts, MaxEntries: conntrackMaxEntries}, Deadline: procDeadline},
 	}
 
-	logger.Info("state sampler started", "node", settings.NodeName, "environment", settings.Environment, "service", service, "spool", *spoolPath)
+	logger.Info("state sampler started", "node", settings.NodeName, "environment", settings.Environment, "service", settings.Service, "spool", stateSpoolPath)
 
 	RunState(ctx, schedules, settings, spool)
 	logger.Info("state sampler shutting down")
 	return nil
 }
 
-func defaultTargetName() string {
-	return serviceHostName(ServiceView{Namespace: defaultServiceNamespace, Name: defaultServiceName})
-}
-
-func serviceHostName(service ServiceView) string {
-	return fmt.Sprintf("%s.%s.%s", service.Name, service.Namespace, defaultClusterDomain)
-}
-
-func identityFromEnvironment() (Identity, error) {
-	env := &requiredEnvironment{}
-	identity := Identity{
-		PodName:  env.value("POD_NAME"),
-		PodIP:    env.value("POD_IP"),
-		NodeName: env.value("NODE_NAME"),
-	}
-	if env.firstMissing != nil {
-		return Identity{}, env.firstMissing
-	}
-	return identity, nil
-}
-
-func parsePortList(list string) ([]int, error) {
-	if strings.TrimSpace(list) == "" {
-		return nil, errors.New("the port list is empty, so every conntrack entry would be dropped")
-	}
-	fields := strings.Split(list, ",")
-	ports := make([]int, 0, len(fields))
-	for _, field := range fields {
-		port, err := strconv.Atoi(strings.TrimSpace(field))
-		if err != nil {
-			return nil, fmt.Errorf("port %q: %w", field, err)
-		}
-		ports = append(ports, port)
-	}
-	return ports, nil
+func serviceHostName() string {
+	return fmt.Sprintf("%s.%s.%s", serviceName, serviceNamespace, clusterDomain)
 }
 
 func ensureWritableDirectory(directory string) error {
 	if err := os.MkdirAll(directory, 0o755); err != nil {
 		return fmt.Errorf("creating %s: %w", directory, err)
 	}
-	checkPath := filepath.Join(directory, writabilityCheckFileName)
+	checkPath := filepath.Join(directory, ".writable")
 	if err := os.WriteFile(checkPath, []byte{}, 0o644); err != nil {
 		return fmt.Errorf("%s is not writable: %w", directory, err)
 	}

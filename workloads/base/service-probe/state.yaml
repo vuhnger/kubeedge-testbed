@@ -28,9 +28,6 @@ spec:
           command:
             - service-probe
             - state
-          args:
-            - -spool-path=/srv/testbed/convergence.ndjson
-            - -proc-root=/host/proc
           env:
             - name: NODE_NAME
               valueFrom:
