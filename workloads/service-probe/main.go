@@ -89,6 +89,7 @@ func run(arguments []string) int {
 	return 0
 }
 
+// 
 func runProbeCommand(ctx context.Context, arguments []string, logger *slog.Logger) error {
 	flags := flag.NewFlagSet(commandProbe, flag.ContinueOnError)
 	spoolDirectory := flags.String("spool-dir", defaultProbeSpoolDirectory, "directory requests arrive in and per-run spools are written to")

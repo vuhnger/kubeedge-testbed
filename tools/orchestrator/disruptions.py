@@ -57,6 +57,7 @@ class ObservedPod:
     ready: bool
 
 
+# Disruptor
 @dataclass(frozen=True)
 class PodChurnDisruptor:
     kubectl: KubectlOnCloudNode
