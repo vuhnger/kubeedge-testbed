@@ -1,6 +1,6 @@
 .PHONY: generate check diagram lint lint-python lint-shell lint-ansible lint-terraform lint-go fmt openwrt-publish provision schema ingest
 
-GO_MODULES := workloads/edge-metrics-collector workloads/service-probe
+GO_MODULES := workloads/service-probe
 
 generate:
 	uv run testbed generate
