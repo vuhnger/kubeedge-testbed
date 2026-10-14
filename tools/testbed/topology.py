@@ -1,212 +1,224 @@
 from __future__ import annotations
 
-from collections import Counter
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+import json
 from pathlib import Path
-from typing import Any
 
 import yaml
 
-from .arms import ARM_SHAPES, DEFAULT_ARM, SUPPORTED_ARMS, ArmShape
+from .arms import ARM_SHAPES, DEFAULT_ARM
 
 CLOUD_ROLE = "cloud"
 EDGE_ROLE = "edge"
-SUPPORTED_ROLES = (CLOUD_ROLE, EDGE_ROLE)
-SUPPORTED_PROVIDERS = ("openstack", "physical")
-SUPPORTED_OPERATING_SYSTEMS = ("openwrt", "debian")
-TOPOLOGY_DIRECTORY_NAME = "topology"
-SUPPORTED_IMAGE_VARIANTS = ("nrec-vm", "router")
 TRAFFIC_ROLE_LABEL = "testbed.thesis.uio.no/traffic-role"
-TRAFFIC_ROLES_THAT_MUST_APPEAR_TOGETHER = ("sender", "receiver")
-
-REQUIRED_PLACEMENT_KEY_PER_PROVIDER = {
-    "openstack": "flavor",
-    "physical": "address",
-}
-
-
-class TopologyError(ValueError):
-    pass
+PLACEMENT_KEY = {"openstack": "flavor", "physical": "address"}
+ARM_DEPENDENT_PATHS = (
+    "platform/overlays/{}/edgemesh-values.yaml",
+    "workloads/overlays/{}/generated/traffic-network.yaml",
+)
+KUSTOMIZATION = {"apiVersion": "kustomize.config.k8s.io/v1beta1", "kind": "Kustomization"}
 
 
-@dataclass(frozen=True)
-class NodeResources:
-    cpu_millicores: int
-    memory_mb: int
-
-
-@dataclass(frozen=True)
-class Node:
-    name: str
-    role: str
-    operating_system: str
-    labels: Mapping[str, str]
-    resources: NodeResources
-    interfaces: Mapping[str, str]
-    placement: Mapping[str, Any]
-
-
-@dataclass(frozen=True)
-class Topology:
-    environment: str
-    provider: str
-    source_path: Path
-    ssh_key_pair: str
-    ssh_user_by_os: Mapping[str, str]
-    provider_settings: Mapping[str, Any]
-    cluster: Mapping[str, Any]
-    nodes: Sequence[Node]
-
-    @property
-    def arm(self) -> str:
-        return str(self.cluster.get("arm", DEFAULT_ARM))
-
-    @property
-    def shape(self) -> ArmShape:
-        return ARM_SHAPES[self.arm]
-
-    def nodes_with_role(self, role: str) -> Sequence[Node]:
-        return [node for node in self.nodes if node.role == role]
-
-    def ssh_user_for(self, node: Node) -> str:
-        try:
-            return self.ssh_user_by_os[node.operating_system]
-        except KeyError:
-            raise TopologyError(
-                f"{self.source_path}: no ssh user configured for os "
-                f"'{node.operating_system}' used by node '{node.name}'"
-            ) from None
-
-
-def load_topology(path: Path) -> Topology:
-    document = yaml.safe_load(path.read_text())
-    path = _repository_relative(path)
-    if not isinstance(document, dict):
-        raise TopologyError(f"{path}: expected a mapping at the top level")
-
-    provider = required_string(document, "provider", path)
-    if provider not in SUPPORTED_PROVIDERS:
-        raise TopologyError(f"{path}: provider '{provider}' is not one of {SUPPORTED_PROVIDERS}")
-
-    ssh_settings = document.get("ssh") or {}
-    topology = Topology(
-        environment=required_string(document, "environment", path),
-        provider=provider,
-        source_path=path,
-        ssh_key_pair=str(ssh_settings.get("key_pair", "")),
-        ssh_user_by_os=dict(ssh_settings.get("user_by_os") or {}),
-        provider_settings=dict(document.get(provider) or {}),
-        cluster=dict(document.get("cluster") or {}),
-        nodes=tuple(_parse_node(entry, provider, path) for entry in document.get("nodes") or []),
-    )
-
-    for name, count in Counter(node.name for node in topology.nodes).items():
-        if count > 1:
-            raise TopologyError(f"{path}: node name '{name}' appears twice")
-    _require_a_supported_arm(topology)
-    _require_exactly_one_cloud_node(topology)
-    _require_at_least_one_edge_node(topology)
-    _require_every_traffic_role_to_have_its_counterpart(topology)
-    for node in topology.nodes:
-        topology.ssh_user_for(node)
-
-    return topology
-
-
-def _repository_relative(path: Path) -> Path:
-    resolved = path.resolve()
-    for ancestor in (Path.cwd(), *resolved.parents):
-        candidate = ancestor / TOPOLOGY_DIRECTORY_NAME
-        if candidate.is_dir() and resolved.is_relative_to(candidate):
-            return Path(TOPOLOGY_DIRECTORY_NAME) / resolved.relative_to(candidate)
-    return path
-
-
-def _parse_node(entry: Any, provider: str, path: Path) -> Node:
-    if not isinstance(entry, dict):
-        raise TopologyError(f"{path}: every entry under 'nodes' must be a mapping")
-
-    name = required_string(entry, "name", path)
-    role = required_string(entry, "role", path)
-    if role not in SUPPORTED_ROLES:
-        raise TopologyError(f"{path}: node '{name}' has role '{role}', expected one of {SUPPORTED_ROLES}")
-
-    operating_system = required_string(entry, "os", path)
-    if operating_system not in SUPPORTED_OPERATING_SYSTEMS:
-        raise TopologyError(
-            f"{path}: node '{name}' has os '{operating_system}', "
-            f"expected one of {SUPPORTED_OPERATING_SYSTEMS}"
-        )
-
-    placement = dict(entry.get("placement") or {})
-    required_placement_key = REQUIRED_PLACEMENT_KEY_PER_PROVIDER[provider]
-    if required_placement_key not in placement:
-        raise TopologyError(
-            f"{path}: node '{name}' is missing placement.{required_placement_key}, "
-            f"which provider '{provider}' requires"
-        )
-
-    image_variant = placement.get("image_variant")
-    if image_variant is not None and image_variant not in SUPPORTED_IMAGE_VARIANTS:
-        raise TopologyError(
-            f"{path}: node '{name}' has placement.image_variant '{image_variant}', "
-            f"expected one of {SUPPORTED_IMAGE_VARIANTS}"
-        )
-
-    resources = entry.get("resources") or {}
-    return Node(
-        name=name,
-        role=role,
-        operating_system=operating_system,
-        labels=dict(entry.get("labels") or {}),
-        resources=NodeResources(
-            cpu_millicores=int(resources.get("cpu_millicores", 0)),
-            memory_mb=int(resources.get("memory_mb", 0)),
-        ),
-        interfaces=dict(entry.get("interfaces") or {}),
-        placement=placement,
-    )
-
-
-def required_string(
-    document: Mapping[str, Any], key: str, path: Path, error: type[Exception] = TopologyError
-) -> str:
+def required_string(document, key, path, error=ValueError):
     value = document.get(key)
     if not isinstance(value, str) or not value:
         raise error(f"{path}: '{key}' is required and must be a non-empty string")
     return value
 
 
-def _require_a_supported_arm(topology: Topology) -> None:
-    if topology.arm not in SUPPORTED_ARMS:
-        raise TopologyError(
-            f"{topology.source_path}: cluster.arm '{topology.arm}' is not one of {SUPPORTED_ARMS}"
+class _Dumper(yaml.SafeDumper):
+    pass
+
+
+_Dumper.add_representer(
+    str,
+    lambda dumper, value: dumper.represent_scalar(
+        "tag:yaml.org,2002:str", value, style="|" if "\n" in value else None
+    ),
+)
+
+
+def _dump(document) -> str:
+    return yaml.dump(document, Dumper=_Dumper, sort_keys=False, default_flow_style=False, width=120)
+
+
+def _helm_patch(name: str, values: dict) -> str:
+    return _dump(
+        {
+            "apiVersion": "helm.toolkit.fluxcd.io/v2",
+            "kind": "HelmRelease",
+            "metadata": {"name": name, "namespace": "kubeedge"},
+            "spec": {"values": values},
+        }
+    )
+
+
+def _flux_patch(name: str) -> dict:
+    return {"path": f"{name}-values.yaml", "target": {"kind": "HelmRelease", "name": name}}
+
+
+def _validate(source: Path, topology: dict) -> None:
+    provider, nodes = topology.get("provider"), topology.get("nodes") or []
+    users = (topology.get("ssh") or {}).get("user_by_os") or {}
+    if provider not in PLACEMENT_KEY:
+        raise ValueError(f"{source}: provider '{provider}' is not one of {tuple(PLACEMENT_KEY)}")
+    names, roles = [node["name"] for node in nodes], [node["role"] for node in nodes]
+    for name in names:
+        if names.count(name) > 1:
+            raise ValueError(f"{source}: node name '{name}' appears twice")
+    arm = (topology.get("cluster") or {}).get("arm", DEFAULT_ARM)
+    if arm not in ARM_SHAPES:
+        raise ValueError(f"{source}: cluster.arm '{arm}' is not one of {tuple(ARM_SHAPES)}")
+    if roles.count(CLOUD_ROLE) != 1:
+        raise ValueError(f"{source}: expected exactly one node with role '{CLOUD_ROLE}'")
+    if EDGE_ROLE not in roles:
+        raise ValueError(f"{source}: expected at least one node with role '{EDGE_ROLE}'")
+    for node in nodes:
+        if PLACEMENT_KEY[provider] not in (node.get("placement") or {}):
+            raise ValueError(
+                f"{source}: node '{node['name']}' is missing placement.{PLACEMENT_KEY[provider]}"
+            )
+        if node["os"] not in users:
+            raise ValueError(f"{source}: no ssh user configured for os '{node['os']}'")
+    traffic = {(node.get("labels") or {}).get(TRAFFIC_ROLE_LABEL) for node in nodes}
+    if ("sender" in traffic) != ("receiver" in traffic):
+        raise ValueError(f"{source}: '{TRAFFIC_ROLE_LABEL}' has a sender or receiver without a counterpart")
+
+
+def render(source: Path) -> tuple[dict[str, str], list[str]]:
+    topology = yaml.safe_load(source.read_text())
+    _validate(source, topology)
+    environment, provider, nodes = topology["environment"], topology["provider"], topology["nodes"]
+    ssh, cluster = topology.get("ssh") or {}, topology.get("cluster") or {}
+    settings = topology.get(provider) or {}
+    cloud = next(node for node in nodes if node["role"] == CLOUD_ROLE)
+    shape = ARM_SHAPES[cluster.get("arm", DEFAULT_ARM)]
+    generated_by = f"tools/testbed from {source}; do not edit by hand"
+    marker = f"# generated by tools/testbed from {source}; do not edit by hand\n"
+
+    def hosts(role: str) -> dict:
+        return {
+            node["name"]: {
+                "ansible_user": ssh["user_by_os"][node["os"]],
+                "testbed_role": role,
+                "testbed_labels": node.get("labels") or {},
+                "testbed_data_interface": (node.get("interfaces") or {}).get("data"),
+                **(
+                    {"ansible_host": node["placement"]["address"]} if node["placement"].get("address") else {}
+                ),
+            }
+            for node in nodes
+            if node["role"] == role
+        }
+
+    jump = f"{ssh['user_by_os'][cloud['os']]}@{{{{ hostvars['{cloud['name']}'].ansible_host }}}}"
+    edge_vars = {"ansible_ssh_common_args": f"-o ProxyJump={jump} -o StrictHostKeyChecking=accept-new"}
+    files = {
+        f"infra/ansible/inventory/{environment}.static.yaml": _dump(
+            {
+                "all": {
+                    "children": {
+                        CLOUD_ROLE: {"hosts": hosts(CLOUD_ROLE)},
+                        EDGE_ROLE: {"hosts": hosts(EDGE_ROLE), "vars": edge_vars},
+                    },
+                    "vars": {"testbed_generated_by": generated_by, "testbed_environment": environment},
+                }
+            }
         )
-
-
-def _require_exactly_one_cloud_node(topology: Topology) -> None:
-    cloud_nodes = topology.nodes_with_role(CLOUD_ROLE)
-    if len(cloud_nodes) != 1:
-        raise TopologyError(
-            f"{topology.source_path}: expected exactly one node with role '{CLOUD_ROLE}', "
-            f"found {len(cloud_nodes)}"
+    }
+    if provider == "openstack":
+        variables = {
+            "environment": environment,
+            "topology_source": str(source),
+            "availability_zone": settings.get("availability_zone"),
+            "network_name": settings.get("network"),
+            "key_pair": str(ssh.get("key_pair", "")),
+            "instances": [
+                {
+                    "name": node["name"],
+                    "role": node["role"],
+                    "operating_system": node["os"],
+                    "flavor": node["placement"]["flavor"],
+                    "image": settings.get("cloud_image" if node["role"] == CLOUD_ROLE else "edge_image"),
+                    "root_disk": str(node["placement"].get("root_disk") or "volume"),
+                }
+                for node in nodes
+            ],
+        }
+        files[f"infra/terraform/envs/{environment}/topology.auto.tfvars.json"] = (
+            json.dumps(variables, indent=2, sort_keys=True) + "\n"
         )
-
-
-def _require_at_least_one_edge_node(topology: Topology) -> None:
-    if not topology.nodes_with_role(EDGE_ROLE):
-        raise TopologyError(f"{topology.source_path}: expected at least one node with role '{EDGE_ROLE}'")
-
-
-def _require_every_traffic_role_to_have_its_counterpart(topology: Topology) -> None:
-    declared = {node.labels.get(TRAFFIC_ROLE_LABEL) for node in topology.nodes}
-    missing = [role for role in TRAFFIC_ROLES_THAT_MUST_APPEAR_TOGETHER if role not in declared]
-    if len(missing) == len(TRAFFIC_ROLES_THAT_MUST_APPEAR_TOGETHER):
-        return
-    if missing:
-        raise TopologyError(
-            f"{topology.source_path}: '{TRAFFIC_ROLE_LABEL}' declares "
-            f"{sorted(role for role in declared if role)} but never {missing}; "
-            "traffic cannot flow between pods that have no counterpart to schedule against"
+    if cluster:
+        advertise = cluster.get("advertise_address")
+        cloud_hub = {"nodeLimit": cluster.get("edge_node_limit", 10)}
+        if advertise:
+            cloud_hub["advertiseAddress"] = [advertise]
+        platform = {
+            **KUSTOMIZATION,
+            "resources": ["../../base/kubeedge"],
+            "patches": [_flux_patch("cloudcore")],
+        }
+        workloads = dict(KUSTOMIZATION)
+        if shape.edgemesh_deployed:
+            if not advertise:
+                raise ValueError(
+                    f"{environment} has no cluster.advertise_address for the EdgeMesh relay node"
+                )
+            platform["resources"].append("../../base/edgemesh")
+            platform["patches"].append(_flux_patch("edgemesh"))
+            workloads["components"] = ["../../../components/edge-dns"]
+            relay = {"nodeName": cloud["name"], "advertiseAddress": [advertise]}
+            files[ARM_DEPENDENT_PATHS[0].format(environment)] = _helm_patch(
+                "edgemesh", {"agent": {"relayNodes": [relay]}}
+            )
+        workloads["resources"] = ["../../../base", "testbed-topology.yaml"]
+        if shape.traffic_on_host_network:
+            selector = "testbed.thesis.uio.no/traffic-endpoint=mgen"
+            workloads["patches"] = [{"path": "traffic-network.yaml", "target": {"labelSelector": selector}}]
+            files[ARM_DEPENDENT_PATHS[1].format(environment)] = marker + _dump(
+                [
+                    {"op": "add", "path": "/spec/template/spec/hostNetwork", "value": True},
+                    {"op": "add", "path": "/spec/template/spec/dnsPolicy", "value": "Default"},
+                ]
+            )
+        topology_json = {
+            "environment": environment,
+            "provider": provider,
+            "nodes": [
+                {
+                    "name": node["name"],
+                    "role": node["role"],
+                    "operatingSystem": node["os"],
+                    "labels": node.get("labels") or {},
+                    "interfaces": node.get("interfaces") or {},
+                    "resources": {
+                        "cpuMillicores": int((node.get("resources") or {}).get("cpu_millicores", 0)),
+                        "memoryMb": int((node.get("resources") or {}).get("memory_mb", 0)),
+                    },
+                }
+                for node in nodes
+            ],
+        }
+        files[f"workloads/overlays/{environment}/generated/testbed-topology.yaml"] = _dump(
+            {
+                "apiVersion": "v1",
+                "kind": "ConfigMap",
+                "metadata": {
+                    "name": "testbed-topology",
+                    "namespace": "testbed-system",
+                    "annotations": {"testbed.thesis.uio.no/generated-by": generated_by},
+                },
+                "data": {
+                    "environment": environment,
+                    "topology.json": json.dumps(topology_json, indent=2, sort_keys=True) + "\n",
+                },
+            }
         )
+        files[f"workloads/overlays/{environment}/generated/kustomization.yaml"] = marker + _dump(workloads)
+        files[f"platform/overlays/{environment}/kustomization.yaml"] = marker + _dump(platform)
+        files[f"platform/overlays/{environment}/cloudcore-values.yaml"] = _helm_patch(
+            "cloudcore", {"cloudCore": {"modules": {"cloudHub": cloud_hub}}}
+        )
+    leftovers = [
+        path.format(environment) for path in ARM_DEPENDENT_PATHS if path.format(environment) not in files
+    ]
+    return files, leftovers
