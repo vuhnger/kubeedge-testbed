@@ -1,12 +1,8 @@
 - name: Prepare the cloud node
   hosts: cloud
   become: true
-  gather_facts: true
   roles:
-    - bastion_hardening
-    - k3s_server
-    - workload_secrets
-    - flux_bootstrap
+    - cloud_node
 
 - name: Join the edge nodes
   hosts: edge
@@ -17,11 +13,34 @@
 - name: Label every node from the topology
   hosts: all
   gather_facts: false
-  roles:
-    - node_labels
+  tasks:
+    - name: Apply the labels the topology declares for this node
+      ansible.builtin.command:
+        cmd: >
+          k3s kubectl label node {{ inventory_hostname }}
+          {% for key, value in testbed_labels.items() %}{{ key }}={{ value }} {% endfor %}--overwrite
+      delegate_to: "{{ groups['cloud'] | first }}"
+      become: true
+      changed_when: false
+      when: testbed_labels | length > 0
 
 - name: Prove the stream tunnel carries pod logs
   hosts: edge
   gather_facts: false
-  roles:
-    - stream_tunnel
+  tasks:
+    - name: Read a log line from a pod on this node through the stream tunnel
+      ansible.builtin.shell:
+        cmd: >
+          set -o pipefail;
+          k3s kubectl logs --namespace kubeedge --tail 1
+          $(k3s kubectl get pod --namespace kubeedge
+          --field-selector spec.nodeName={{ inventory_hostname }}
+          --selector k8s-app=eclipse-mosquitto --output name | head -1)
+        executable: /bin/bash
+      delegate_to: "{{ groups['cloud'] | first }}"
+      become: true
+      changed_when: false
+      retries: 6
+      delay: 20
+      register: edge_logs
+      until: edge_logs.rc == 0

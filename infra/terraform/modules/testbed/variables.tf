@@ -45,14 +45,3 @@ variable "instances" {
   }))
   description = "Instances to create, generated from the topology file by tools/testbed."
 }
-
-variable "root_volume_gb_per_os" {
-  type        = map(number)
-  default     = { debian = 20, openwrt = 8 }
-  description = "Size of the root volume created for each instance, keyed by operating system."
-}
-
-variable "inventory_output_path" {
-  type        = string
-  description = "Path the Ansible address inventory is written to after apply."
-}

@@ -1,6 +1,8 @@
 locals {
   instances_by_name = { for instance in var.instances : instance.name => instance }
 
+  root_volume_gb = { debian = 20, openwrt = 8 }
+
   cluster_ports = {
     kubernetes_api  = 6443
     cloudhub_quic   = 10001
@@ -96,7 +98,7 @@ resource "openstack_compute_instance_v2" "node" {
       uuid                  = data.openstack_images_image_v2.instance_image[each.key].id
       source_type           = "image"
       destination_type      = "volume"
-      volume_size           = var.root_volume_gb_per_os[each.value.operating_system]
+      volume_size           = local.root_volume_gb[each.value.operating_system]
       boot_index            = 0
       delete_on_termination = true
     }
@@ -114,7 +116,7 @@ resource "openstack_compute_instance_v2" "node" {
 }
 
 resource "local_file" "ansible_addresses" {
-  filename        = var.inventory_output_path
+  filename        = "${path.root}/../../../ansible/inventory/${var.environment}.addresses.yaml"
   file_permission = "0644"
 
   content = yamlencode({

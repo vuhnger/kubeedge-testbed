@@ -1,0 +1,150 @@
+- name: Require key based authentication on the internet facing node
+  ansible.builtin.copy:
+    dest: /etc/ssh/sshd_config.d/10-testbed-bastion.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitRootLogin prohibit-password
+      MaxAuthTries 3
+      LoginGraceTime 20
+  register: sshd_config
+
+- name: Reload sshd
+  ansible.builtin.systemd_service:
+    name: ssh
+    state: reloaded
+  when: sshd_config is changed
+
+- name: Read the effective authentication policy
+  ansible.builtin.command: sshd -T
+  register: sshd_policy
+  changed_when: false
+  failed_when: "'passwordauthentication no' not in sshd_policy.stdout or 'kbdinteractiveauthentication no' not in sshd_policy.stdout"
+
+- name: Check whether k3s is already installed at the pinned version
+  ansible.builtin.command: k3s --version
+  register: installed_k3s
+  changed_when: false
+  failed_when: false
+
+- name: Install k3s
+  ansible.builtin.shell:
+    cmd: >
+      set -o pipefail;
+      curl --fail --silent --show-error --location --retry 5 --retry-delay 5 --max-time 300
+      https://get.k3s.io
+      | INSTALL_K3S_VERSION={{ kubernetes_version }}+k3s1
+      INSTALL_K3S_EXEC="server --disable traefik --disable servicelb --write-kubeconfig-mode 0640 --node-label testbed.thesis.uio.no/role=cloud"
+      sh -
+  args:
+    executable: /bin/bash
+  when: kubernetes_version not in (installed_k3s.stdout | default(''))
+  changed_when: true
+
+- name: Let the API server dial KubeEdge stream ports directly
+  ansible.builtin.copy:
+    dest: /etc/rancher/k3s/config.yaml
+    content: |
+      egress-selector-mode: disabled
+      kube-apiserver-arg:
+        - kubelet-certificate-authority=
+    owner: root
+    group: root
+    mode: "0600"
+  register: k3s_config
+
+- name: Restart k3s to apply its configuration
+  ansible.builtin.systemd_service:
+    name: k3s
+    state: restarted
+  when: k3s_config is changed
+
+- name: Wait for the node to report Ready
+  ansible.builtin.command: k3s kubectl wait --for=condition=Ready node/{{ inventory_hostname }} --timeout=120s
+  register: node_ready
+  changed_when: false
+  retries: 3
+  delay: 20
+  until: node_ready.rc == 0
+
+- name: Ensure the workload namespace exists
+  ansible.builtin.shell:
+    cmd: >
+      set -o pipefail;
+      k3s kubectl create namespace testbed-system --dry-run=client --output=yaml
+      | k3s kubectl apply --filename -
+  args:
+    executable: /bin/bash
+  register: namespace_applied
+  changed_when: "'created' in namespace_applied.stdout"
+
+- name: Read which credential secrets already exist
+  ansible.builtin.command:
+    cmd: k3s kubectl get secret --namespace testbed-system --output jsonpath={.items[*].metadata.name}
+  register: existing_secrets
+  changed_when: false
+
+- name: Create the missing credential secrets
+  ansible.builtin.shell:
+    cmd: >
+      k3s kubectl create secret generic {{ item.name }}
+      --namespace testbed-system
+      {% for key, literal in item.literals.items() -%}
+      --from-literal={{ key }}={{ literal or lookup('password', '/dev/null', length=32, chars=['ascii_letters', 'digits']) }}
+      {% endfor %}
+  args:
+    executable: /bin/bash
+  loop: "{{ credentials | rejectattr('name', 'in', existing_secrets.stdout.split()) | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+  vars:
+    credentials:
+      - name: postgres-credentials
+        literals: {username: testbed, password: ''}
+      - name: grafana-credentials
+        literals: {admin-password: ''}
+  no_log: true
+  changed_when: true
+
+- name: Require a GitHub token for the Flux bootstrap
+  ansible.builtin.assert:
+    that: lookup('env', 'GITHUB_TOKEN') | length > 0
+    fail_msg: Export GITHUB_TOKEN before running this playbook, for example GITHUB_TOKEN=$(gh auth token).
+
+- name: Install the Flux CLI at the pinned version
+  ansible.builtin.shell:
+    cmd: >
+      set -o pipefail;
+      curl --fail --silent --show-error --location --retry 5 --max-time 300 https://fluxcd.io/install.sh
+      | FLUX_VERSION={{ flux_version | regex_replace('^v', '') }} bash -
+  args:
+    executable: /bin/bash
+    creates: /usr/local/bin/flux
+
+- name: Check whether Flux is already reconciling this repository
+  ansible.builtin.command:
+    cmd: k3s kubectl wait gitrepository/flux-system --namespace flux-system --for=condition=Ready --timeout=5s
+  register: flux_source_ready
+  changed_when: false
+  failed_when: false
+
+- name: Bootstrap Flux against the environment directory
+  when: flux_source_ready.rc != 0
+  ansible.builtin.command:
+    cmd: >
+      flux bootstrap github
+      --owner={{ flux_github_owner }}
+      --repository={{ flux_github_repository }}
+      --branch=main
+      --path=clusters/{{ testbed_environment }}
+      --personal
+      --timeout=10m
+  environment:
+    GITHUB_TOKEN: "{{ lookup('env', 'GITHUB_TOKEN') }}"
+    KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+  register: bootstrap
+  changed_when: "'components are up to date' not in bootstrap.stdout"
+  no_log: true
