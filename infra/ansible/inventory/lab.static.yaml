@@ -7,11 +7,8 @@ all:
           testbed_role: cloud
           testbed_labels:
             testbed.thesis.uio.no/role: cloud
-          testbed_os: debian
           testbed_control_interface: eno1
           testbed_data_interface: null
-          testbed_cpu_millicores: 2000
-          testbed_memory_mb: 4096
           ansible_host: 10.10.0.10
     edge:
       hosts:
@@ -21,11 +18,8 @@ all:
           testbed_labels:
             testbed.thesis.uio.no/role: edge
             testbed.thesis.uio.no/traffic-role: sender
-          testbed_os: openwrt
           testbed_control_interface: eth0
           testbed_data_interface: br-lan
-          testbed_cpu_millicores: 1000
-          testbed_memory_mb: 4096
           ansible_host: 10.10.0.11
         lab-edge-2:
           ansible_user: root
@@ -33,15 +27,11 @@ all:
           testbed_labels:
             testbed.thesis.uio.no/role: edge
             testbed.thesis.uio.no/traffic-role: receiver
-          testbed_os: openwrt
           testbed_control_interface: eth0
           testbed_data_interface: br-lan
-          testbed_cpu_millicores: 1000
-          testbed_memory_mb: 4096
           ansible_host: 10.10.0.12
       vars:
         ansible_ssh_common_args: -o ProxyJump=debian@{{ hostvars['lab-cloud-1'].ansible_host }} -o StrictHostKeyChecking=accept-new
   vars:
     testbed_generated_by: tools/testbed from topology/lab.yaml; do not edit by hand
     testbed_environment: lab
-    testbed_provider: physical
