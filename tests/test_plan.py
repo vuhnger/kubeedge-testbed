@@ -4,162 +4,83 @@ from pathlib import Path
 
 import pytest
 import yaml
-from conftest import MINIMAL_PLAN, write_plan
-from orchestrator.plan import (
-    MgenTraffic,
-    NoTraffic,
-    PartitionCycle,
-    PlanError,
-    PodChurnCycle,
-    ProbeTraffic,
-    load_plan,
-)
-from testbed.arms import DEFAULT_ARM
+from orchestrator.plan import PlanError, load_plan
 
-REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
-EXPERIMENT_FILES = sorted((REPOSITORY_ROOT / "experiments").glob("*.yaml"))
+ROOT = Path(__file__).resolve().parents[1]
+EXPERIMENT_FILES = sorted((ROOT / "experiments").glob("*.yaml"))
+MGEN_DIRECTORY = ROOT / "workloads" / "base" / "mgen"
 
-IDLE_PLAN = {
-    "name": "idle",
+CYCLE = {"target_node": "staging-edge-2", "hold_seconds": 5, "recover_seconds": 5}
+PLAN = {
+    "name": "unit",
     "environment": "staging",
-    "traffic": {"kind": "none"},
-    "baseline_seconds": 120,
+    "traffic": {"script": "constant-udp.mgn", "protocol": "UDP", "duration_seconds": 60},
+    "cycles": [{**CYCLE, "impairment": {"loss_percent": 100}}],
 }
-
-PROBE_TRAFFIC = {"kind": "probe", "protocol": "TCP", "duration_seconds": 60}
-FIRST_CYCLE = MINIMAL_PLAN["cycles"][0]
-
-REJECTED_PLANS = [
-    pytest.param({**MINIMAL_PLAN, "arm": "meshless"}, "arm 'meshless' is not one of", id="unknown arm"),
-    pytest.param(
-        {**MINIMAL_PLAN, "arms": "direct"},
-        "unknown top-level keys \\['arms'\\]",
-        id="misspelled top-level key",
-    ),
-    pytest.param(
-        {**MINIMAL_PLAN, "cycles": []}, "at least one entry under 'cycles'", id="traffic without cycles"
-    ),
-    pytest.param({**IDLE_PLAN, "baseline_seconds": 0}, "measures nothing", id="idle without a baseline"),
-    pytest.param(
-        {**IDLE_PLAN, "traffic": {"kind": "none", "script": "constant-udp.mgn"}},
-        "names \\['script'\\]",
-        id="idle naming a script",
-    ),
-    pytest.param(
-        {**MINIMAL_PLAN, "traffic": {"kind": "iperf"}},
-        "traffic kind 'iperf' is not one of",
-        id="unknown traffic kind",
-    ),
-    pytest.param(
-        {**MINIMAL_PLAN, "arm": "direct", "traffic": PROBE_TRAFFIC},
-        "runs only under the 'edgemesh' arm",
-        id="probe under the direct arm",
-    ),
-    pytest.param(
-        {**MINIMAL_PLAN, "traffic": {**PROBE_TRAFFIC, "script": "x.mgn"}},
-        "takes no 'script'",
-        id="probe with a script",
-    ),
-    pytest.param(
-        {**MINIMAL_PLAN, "cycles": [{**FIRST_CYCLE, "kind": "node-reboot"}]},
-        "cycle kind 'node-reboot' is not one of",
-        id="unknown cycle kind",
-    ),
-    pytest.param(
-        {**MINIMAL_PLAN, "traffic": {**MINIMAL_PLAN["traffic"], "protocol": "SCTP"}},
-        "protocol 'SCTP'",
-        id="unsupported protocol",
-    ),
-    pytest.param(
-        {**MINIMAL_PLAN, "cycles": [{**FIRST_CYCLE, "impairment": {"loss_percent": 120}}]},
-        "between 0 and 100",
-        id="loss above one hundred percent",
-    ),
-]
+IDLE = {"name": "idle", "environment": "staging", "traffic": {"kind": "none"}, "baseline_seconds": 120}
+PROBE = {"kind": "probe", "protocol": "TCP", "duration_seconds": 60}
+CHURN = {"kind": "pod-churn", "target_node": "staging-edge-2", "recover_seconds": 30}
 
 
-@pytest.mark.parametrize(("document", "message"), REJECTED_PLANS)
+def load(tmp_path: Path, document: dict) -> dict:
+    path = tmp_path / "unit.yaml"
+    path.write_text(yaml.safe_dump(document))
+    return load_plan(path)
+
+
+@pytest.mark.parametrize(
+    ("document", "message"),
+    [
+        ({**PLAN, "arm": "meshless"}, "arm 'meshless' is not one of"),
+        ({**PLAN, "arms": "direct"}, "unknown top-level keys \\['arms'\\]"),
+        ({**PLAN, "cycles": []}, "at least one entry under 'cycles'"),
+        ({**IDLE, "baseline_seconds": 0}, "measures nothing"),
+        ({**IDLE, "traffic": {"kind": "none", "script": "x.mgn"}}, "names \\['script'\\]"),
+        ({**PLAN, "traffic": {"kind": "iperf"}}, "traffic kind 'iperf' is not one of"),
+        ({**PLAN, "arm": "direct", "traffic": PROBE}, "runs only under the 'edgemesh' arm"),
+        ({**PLAN, "traffic": {**PROBE, "script": "x.mgn"}}, "takes no 'script'"),
+        ({**PLAN, "cycles": [{**CYCLE, "kind": "node-reboot"}]}, "cycle kind 'node-reboot' is not one of"),
+        ({**PLAN, "traffic": {**PLAN["traffic"], "protocol": "SCTP"}}, "protocol 'SCTP'"),
+        ({**PLAN, "cycles": [{**CYCLE, "impairment": {"loss_percent": 120}}]}, "between 0 and 100"),
+        ({**PLAN, "cycles": [CHURN]}, "ready_timeout_seconds"),
+    ],
+)
 def test_an_invalid_plan_is_rejected_with_a_message_that_names_the_fault(
     tmp_path: Path, document: dict, message: str
 ) -> None:
     with pytest.raises(PlanError, match=message):
-        load_plan(write_plan(tmp_path, document))
+        load(tmp_path, document)
 
 
-def test_a_plan_without_an_arm_is_the_edgemesh_arm(tmp_path: Path) -> None:
-    plan = load_plan(write_plan(tmp_path, MINIMAL_PLAN))
-    assert plan.arm == DEFAULT_ARM == "edgemesh", (
-        "every run before arms existed went through EdgeMesh, so an unlabelled plan must keep that label"
-    )
+def test_a_plan_without_an_arm_is_the_edgemesh_arm_and_a_cycle_without_a_kind_a_partition(
+    tmp_path: Path,
+) -> None:
+    plan = load(tmp_path, PLAN)
+
+    assert plan["arm"] == "edgemesh"
+    assert plan["cycles"][0]["kind"] == "partition"
 
 
-def test_an_idle_plan_may_have_no_cycles(tmp_path: Path) -> None:
-    plan = load_plan(write_plan(tmp_path, IDLE_PLAN))
-    assert plan.is_idle
-    assert isinstance(plan.traffic, NoTraffic)
-    assert plan.cycles == ()
-
-
-def test_probe_traffic_is_accepted_under_the_edgemesh_arm(tmp_path: Path) -> None:
-    plan = load_plan(write_plan(tmp_path, {**MINIMAL_PLAN, "traffic": PROBE_TRAFFIC}))
-    assert isinstance(plan.traffic, ProbeTraffic)
-
-
-def test_a_cycle_without_a_kind_is_a_partition(tmp_path: Path) -> None:
-    plan = load_plan(write_plan(tmp_path, MINIMAL_PLAN))
-    assert isinstance(plan.cycles[0], PartitionCycle)
-    assert plan.cycles[0].kind == "partition"
-
-
-def test_a_pod_churn_cycle_needs_a_ready_timeout(tmp_path: Path) -> None:
-    churn = {"kind": "pod-churn", "target_node": "staging-edge-2", "recover_seconds": 30}
-    with pytest.raises(PlanError, match="ready_timeout_seconds"):
-        load_plan(write_plan(tmp_path, {**MINIMAL_PLAN, "cycles": [churn]}))
-
-    plan = load_plan(
-        write_plan(tmp_path, {**MINIMAL_PLAN, "cycles": [{**churn, "ready_timeout_seconds": 90}]})
-    )
-    cycle = plan.cycles[0]
-    assert isinstance(cycle, PodChurnCycle)
+def test_idle_probe_and_pod_churn_plans_are_accepted(tmp_path: Path) -> None:
+    assert load(tmp_path, IDLE)["cycles"] == []
+    assert load(tmp_path, {**PLAN, "traffic": PROBE})["traffic"]["kind"] == "probe"
+    churn = {**CHURN, "ready_timeout_seconds": 90}
+    assert load(tmp_path, {**PLAN, "cycles": [churn]})["cycles"][0]["ready_timeout_seconds"] == 90
 
 
 @pytest.mark.parametrize("path", EXPERIMENT_FILES, ids=lambda path: path.stem)
-def test_every_committed_experiment_plan_loads(path: Path) -> None:
+def test_a_committed_plan_loads_and_uses_a_script_of_its_own_protocol(path: Path) -> None:
     plan = load_plan(path)
-    assert plan.cycles or plan.is_idle, (
-        "a committed plan with traffic and no cycles would run traffic and measure no disruption"
-    )
+    traffic = plan["traffic"]
+    assert plan["cycles"] or traffic["kind"] == "none"
+    if traffic["kind"] != "mgen":
+        return
 
-
-MGEN_SCRIPT_DIRECTORY = REPOSITORY_ROOT / "workloads" / "base" / "mgen" / "scripts"
-MGEN_KUSTOMIZATION = REPOSITORY_ROOT / "workloads" / "base" / "mgen" / "kustomization.yaml"
-
-
-def protocol_declared_by(script: Path) -> str:
-    for line in script.read_text().splitlines():
-        words = line.split()
-        if len(words) > 3 and words[1] == "ON":
-            return words[3]
-    raise AssertionError(f"{script.name} never turns a flow on")
-
-
-def scripts_shipped_in_the_config_map() -> set[str]:
-    document = yaml.safe_load(MGEN_KUSTOMIZATION.read_text())
-    generator = next(entry for entry in document["configMapGenerator"] if entry["name"] == "mgen-scripts")
-    return {Path(file).name for file in generator["files"]}
-
-
-@pytest.mark.parametrize("path", EXPERIMENT_FILES, ids=lambda path: path.stem)
-def test_a_committed_plan_uses_a_script_of_its_own_protocol(path: Path) -> None:
-    plan = load_plan(path)
-    if not isinstance(plan.traffic, MgenTraffic):
-        pytest.skip("only mgen traffic runs a script")
-
-    assert plan.traffic.script in scripts_shipped_in_the_config_map(), (
-        f"{plan.traffic.script} is not in the mgen-scripts ConfigMap, so the sender would "
-        "wait for a script that never arrives"
-    )
-    assert protocol_declared_by(MGEN_SCRIPT_DIRECTORY / plan.traffic.script) == plan.traffic.protocol, (
-        "the plan's protocol labels the run and filters the sender count; a script of another "
-        "protocol would make the run refuse its own traffic or file it under the wrong label"
-    )
+    generators = yaml.safe_load((MGEN_DIRECTORY / "kustomization.yaml").read_text())["configMapGenerator"]
+    shipped = {
+        Path(file).name for entry in generators if entry["name"] == "mgen-scripts" for file in entry["files"]
+    }
+    assert traffic["script"] in shipped
+    lines = (MGEN_DIRECTORY / "scripts" / traffic["script"]).read_text().splitlines()
+    declared = next(words[3] for words in map(str.split, lines) if len(words) > 3 and words[1] == "ON")
+    assert declared == traffic["protocol"]
