@@ -193,7 +193,6 @@ def _inventory_host(topology: Topology, node: Node) -> dict[str, Any]:
         "ansible_user": topology.ssh_user_for(node),
         "testbed_role": node.role,
         "testbed_labels": dict(node.labels),
-        "testbed_control_interface": node.interfaces.get("control"),
         "testbed_data_interface": node.interfaces.get("data"),
     }
     address = node.placement.get("address")

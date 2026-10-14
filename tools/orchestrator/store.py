@@ -207,9 +207,9 @@ def _store_state_samples(cursor: Any, run_id: str, path: Path, window: RunWindow
         stored += 1
         cursor.execute(
             "INSERT INTO state_sample (run_id, node, layer, observed_at, monotonic_millis, "
-            "latency_millis, error_class, environment, service_namespace, service_name, "
+            "latency_millis, error_class, service_namespace, service_name, "
             "service_port, version, item_count, truncated) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
             "ON CONFLICT DO NOTHING",
             (run_id, *astuple(sample)[:-1]),
         )

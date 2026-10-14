@@ -77,10 +77,9 @@ func TestALayerErrorIsRecordedWithAnEmptyItemsList(t *testing.T) {
 	defer cancel()
 
 	RunState(ctx, schedules, StateSettings{
-		NodeName:    "exp-edge-1",
-		Environment: "exp",
-		Service:     ServiceView{Namespace: "testbed-system", Name: "echo", Port: 5003},
-		Logger:      quietLogger(),
+		NodeName: "exp-edge-1",
+		Service:  ServiceView{Namespace: "testbed-system", Name: "echo", Port: 5003},
+		Logger:   quietLogger(),
 	}, spool)
 
 	records := readSpool(t, path)

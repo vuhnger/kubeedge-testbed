@@ -193,7 +193,6 @@ class StateSample:
     monotonic_millis: int
     latency_millis: float | None
     error_class: str
-    environment: str
     service_namespace: str
     service_name: str
     service_port: int | None
@@ -248,7 +247,6 @@ def read_state_samples(path: Path) -> Iterator[StateSample]:
             monotonic_millis=document["monotonicMillis"],
             latency_millis=document.get("latencyMillis"),
             error_class=document.get("errorClass", ""),
-            environment=document.get("environment", ""),
             service_namespace=service.get("namespace", ""),
             service_name=service.get("name", ""),
             service_port=service.get("port"),

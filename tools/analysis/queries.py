@@ -88,8 +88,8 @@ ORDER BY node, process, observed_at
 
 
 INTERFACES = """
-SELECT node, interface, observed_at, received_bytes, received_packets, received_drops,
-       sent_bytes, sent_packets, sent_drops
+SELECT node, interface, observed_at, received_bytes, received_drops,
+       sent_bytes, sent_drops
 FROM interface_sample
 WHERE run_id = %s
 ORDER BY node, interface, observed_at

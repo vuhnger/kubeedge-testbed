@@ -116,7 +116,6 @@ CREATE TABLE IF NOT EXISTS state_sample (
     monotonic_millis   BIGINT NOT NULL,
     latency_millis     DOUBLE PRECISION,
     error_class        TEXT,
-    environment        TEXT,
     service_namespace  TEXT,
     service_name       TEXT,
     service_port       INTEGER,
