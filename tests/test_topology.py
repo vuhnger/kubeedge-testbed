@@ -7,7 +7,9 @@ from pathlib import Path
 import pytest
 import yaml
 from jinja2 import Environment
-from testbed import TopologyError, load_topology, load_versions, render_all
+from testbed.renderers import render_all
+from testbed.topology import TopologyError, load_topology
+from testbed.versions import load_versions
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 TOPOLOGY_FILES = sorted((REPOSITORY_ROOT / "topology").glob("*.yaml"))
@@ -113,7 +115,7 @@ def test_a_topology_that_declares_a_cluster_has_every_overlay(path: Path) -> Non
 
 
 def test_the_image_builder_knows_every_supported_variant() -> None:
-    from testbed import SUPPORTED_IMAGE_VARIANTS
+    from testbed.topology import SUPPORTED_IMAGE_VARIANTS
 
     build_script = (REPOSITORY_ROOT / "images" / "openwrt" / "build.sh").read_text()
     for variant in SUPPORTED_IMAGE_VARIANTS:
@@ -154,11 +156,11 @@ def test_openstack_topologies_name_an_edge_image_built_from_the_pinned_release(p
     if topology.provider != "openstack":
         return
     versions = load_versions(REPOSITORY_ROOT)
-    expected_prefix = f"openwrt-{versions.openwrt_release()}-{versions.openwrt_target().replace('/', '-')}-"
+    expected_prefix = f"openwrt-{versions['OPENWRT_RELEASE']}-{versions['OPENWRT_TARGET'].replace('/', '-')}-"
     edge_image = topology.provider_settings.get("edge_image", "")
     assert edge_image.startswith(expected_prefix), (
         f"{path.name} names edge image '{edge_image}', which was not built from "
-        f"OpenWrt {versions.openwrt_release()}; publish a new image with "
+        f"OpenWrt {versions['OPENWRT_RELEASE']}; publish a new image with "
         "scripts/publish-openwrt-image.sh and update the topology"
     )
 

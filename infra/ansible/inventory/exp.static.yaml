@@ -7,11 +7,8 @@ all:
           testbed_role: cloud
           testbed_labels:
             testbed.thesis.uio.no/role: cloud
-          testbed_os: debian
           testbed_control_interface: ens3
           testbed_data_interface: null
-          testbed_cpu_millicores: 2000
-          testbed_memory_mb: 4096
     edge:
       hosts:
         exp-edge-1:
@@ -20,35 +17,25 @@ all:
           testbed_labels:
             testbed.thesis.uio.no/role: edge
             testbed.thesis.uio.no/traffic-role: sender
-          testbed_os: openwrt
           testbed_control_interface: eth0
           testbed_data_interface: eth0
-          testbed_cpu_millicores: 1000
-          testbed_memory_mb: 2048
         exp-edge-2:
           ansible_user: root
           testbed_role: edge
           testbed_labels:
             testbed.thesis.uio.no/role: edge
             testbed.thesis.uio.no/traffic-role: receiver
-          testbed_os: openwrt
           testbed_control_interface: eth0
           testbed_data_interface: eth0
-          testbed_cpu_millicores: 1000
-          testbed_memory_mb: 2048
         exp-edge-3:
           ansible_user: root
           testbed_role: edge
           testbed_labels:
             testbed.thesis.uio.no/role: edge
-          testbed_os: openwrt
           testbed_control_interface: eth0
           testbed_data_interface: eth0
-          testbed_cpu_millicores: 1000
-          testbed_memory_mb: 2048
       vars:
         ansible_ssh_common_args: -o ProxyJump=debian@{{ hostvars['exp-cloud-1'].ansible_host }} -o StrictHostKeyChecking=accept-new
   vars:
     testbed_generated_by: tools/testbed from topology/exp.yaml; do not edit by hand
     testbed_environment: exp
-    testbed_provider: openstack
