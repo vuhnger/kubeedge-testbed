@@ -9,3 +9,6 @@ images:
     newTag: "0.11.1"
   - name: ghcr.io/vuhnger/service-probe
     newTag: "0.11.1"
+
+patches:
+  - path: collect-image.yaml
