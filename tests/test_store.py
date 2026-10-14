@@ -104,6 +104,7 @@ def test_a_manifest_with_an_arm_and_window_is_stored(tmp_path: Path) -> None:
         cycles=[{**CYCLE, "kind": "pod-churn", "recovery_observed": True}],
     )
 
+    assert cursor.rows[0][0].startswith("DELETE FROM experiment_run")
     assert rows(cursor, "experiment_run")[0][5:8] == ("direct", "mgen", "TCP")
     assert rows(cursor, "run_window")[0][5:] == ("pod-churn", True)
 
