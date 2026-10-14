@@ -6,8 +6,8 @@ resources:
 
 images:
   - name: ghcr.io/vuhnger/mgen
-    newTag: "sha-c2f2c24"
+    newTag: "sha-2e693c6"
   - name: ghcr.io/vuhnger/edge-metrics-collector
-    newTag: "sha-c2f2c24"
+    newTag: "sha-2e693c6"
   - name: ghcr.io/vuhnger/service-probe
-    newTag: "sha-c2f2c24"
+    newTag: "sha-2e693c6"
