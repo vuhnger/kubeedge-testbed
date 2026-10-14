@@ -55,7 +55,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [edge-metrics-collector, service-probe]
+        module: [service-probe]
     defaults:
       run:
         working-directory: workloads/${{ matrix.module }}

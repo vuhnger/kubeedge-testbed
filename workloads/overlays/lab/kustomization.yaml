@@ -7,5 +7,3 @@ resources:
 images:
   - name: ghcr.io/vuhnger/mgen
     newTag: "0.1.0"
-  - name: ghcr.io/vuhnger/edge-metrics-collector
-    newTag: "0.1.0"

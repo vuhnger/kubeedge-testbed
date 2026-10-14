@@ -31,6 +31,8 @@ const (
 
 	stateSpoolPath      = "/srv/testbed/convergence.ndjson"
 	procRoot            = "/host/proc"
+	collectInterval     = 5 * time.Second
+	collectSpoolPath    = "/srv/testbed/metrics.ndjson"
 	tunnelPort          = 20006
 	conntrackMaxEntries = 10000
 	layerInterval       = time.Second
@@ -48,11 +50,12 @@ func main() {
 func run(arguments []string) int {
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	commands := map[string]func(context.Context, *slog.Logger) error{
-		"probe": runProbeCommand,
-		"echo":  runEchoCommand,
-		"state": runStateCommand,
+		"probe":   runProbeCommand,
+		"echo":    runEchoCommand,
+		"state":   runStateCommand,
+		"collect": runCollectCommand,
 	}
-	usage := "usage: service-probe probe|echo|state"
+	usage := "usage: service-probe probe|echo|state|collect"
 
 	if len(arguments) == 0 {
 		logger.Error(usage)
@@ -162,6 +165,51 @@ func runStateCommand(ctx context.Context, logger *slog.Logger) error {
 	RunState(ctx, schedules, settings, spool)
 	logger.Info("state sampler shutting down")
 	return nil
+}
+
+func runCollectCommand(ctx context.Context, logger *slog.Logger) error {
+	env := &requiredEnvironment{}
+	nodeName := env.value("NODE_NAME")
+	if env.firstMissing != nil {
+		return env.firstMissing
+	}
+
+	spool, err := OpenSpool(collectSpoolPath)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if closeErr := spool.Close(); closeErr != nil {
+			logger.Error("the spool did not close cleanly, samples may be missing", "error", closeErr)
+		}
+	}()
+
+	logger.Info("collector started", "node", nodeName, "interval", collectInterval.String(), "spool", collectSpoolPath)
+
+	collectUntilStopped(ctx, spool, nodeName, procRoot, filepath.Dir(collectSpoolPath), logger)
+	return nil
+}
+
+func collectUntilStopped(ctx context.Context, spool *Spool, nodeName string, procRoot string, storagePath string, logger *slog.Logger) {
+	ticker := time.NewTicker(collectInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			logger.Info("collector shutting down")
+			return
+		case now := <-ticker.C:
+			sample, err := takeSample(procRoot, storagePath, nodeName, now)
+			if err != nil {
+				logger.Error("sampling failed", "error", err)
+				continue
+			}
+			if err := spool.Append(sample); err != nil {
+				logger.Error("writing sample failed", "error", err)
+			}
+		}
+	}
 }
 
 func serviceHostName() string {
