@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import textwrap
-from dataclasses import dataclass
 from pathlib import Path
 
 from testbed.diagram import Accent, Box, Connection, Diagram, Relation
@@ -70,50 +69,32 @@ RELATION_LEGEND = {
 }
 
 
-@dataclass(frozen=True)
-class Rectangle:
-    left: float
-    bottom: float
-    width: float
-    height: float
-
-    @property
-    def centre(self) -> tuple[float, float]:
-        return (self.left + self.width / 2, self.bottom + self.height / 2)
+def _centre(box: Box) -> tuple[float, float]:
+    return (box.column + BOX_WIDTH / 2, box.row + BOX_HEIGHT / 2)
 
 
 def write_diagram_png(diagram: Diagram, destination: Path) -> Path:
     pyplot = publication_style()
     figure, axes = pyplot.subplots(
-        figsize=_figure_size(diagram),
+        figsize=(
+            (diagram.columns - 1 + BOX_WIDTH + 2 * SIDE_MARGIN) * COLUMN_PITCH_INCHES,
+            (diagram.rows - 1 + BOX_HEIGHT + SPACE_ABOVE_FOR_THE_HEADING + SPACE_BELOW_FOR_THE_LEGEND)
+            * ROW_PITCH_INCHES,
+        ),
         dpi=DOTS_PER_INCH,
     )
     _prepare_canvas(axes, diagram)
 
-    rectangles = {box.identifier: _rectangle_for(box) for box in diagram.boxes}
+    boxes = {box.identifier: box for box in diagram.boxes}
     for connection in diagram.connections:
-        _draw_connection(axes, connection, rectangles[connection.origin], rectangles[connection.target])
+        _draw_connection(axes, connection, boxes[connection.origin], boxes[connection.target])
     for box in diagram.boxes:
-        _draw_box(axes, box, rectangles[box.identifier])
+        _draw_box(axes, box)
 
     _draw_heading(axes, diagram)
     _draw_relation_legend(axes, diagram)
     figure.patch.set_facecolor(PAPER)
     return save(figure, destination)
-
-
-def _figure_size(diagram: Diagram) -> tuple[float, float]:
-    width = (_canvas_width(diagram)) * COLUMN_PITCH_INCHES
-    height = (_canvas_height(diagram)) * ROW_PITCH_INCHES
-    return (width, height)
-
-
-def _canvas_width(diagram: Diagram) -> float:
-    return diagram.columns - 1 + BOX_WIDTH + 2 * SIDE_MARGIN
-
-
-def _canvas_height(diagram: Diagram) -> float:
-    return diagram.rows - 1 + BOX_HEIGHT + SPACE_ABOVE_FOR_THE_HEADING + SPACE_BELOW_FOR_THE_LEGEND
 
 
 def _prepare_canvas(axes, diagram: Diagram) -> None:
@@ -127,18 +108,14 @@ def _prepare_canvas(axes, diagram: Diagram) -> None:
     axes.invert_yaxis()
 
 
-def _rectangle_for(box: Box) -> Rectangle:
-    return Rectangle(left=box.column, bottom=box.row, width=BOX_WIDTH, height=BOX_HEIGHT)
-
-
-def _draw_box(axes, box: Box, rectangle: Rectangle) -> None:
+def _draw_box(axes, box: Box) -> None:
     from matplotlib.patches import FancyBboxPatch
 
     axes.add_patch(
         FancyBboxPatch(
-            (rectangle.left, rectangle.bottom),
-            rectangle.width,
-            rectangle.height,
+            (box.column, box.row),
+            BOX_WIDTH,
+            BOX_HEIGHT,
             boxstyle="round,pad=0,rounding_size=0.05",
             facecolor=FILL_BY_ACCENT[box.accent],
             edgecolor=STROKE_BY_ACCENT[box.accent],
@@ -147,7 +124,7 @@ def _draw_box(axes, box: Box, rectangle: Rectangle) -> None:
         )
     )
 
-    centre_x, centre_y = rectangle.centre
+    centre_x, centre_y = _centre(box)
     title = textwrap.fill(box.title, width=BOX_TITLE_CHARACTERS_PER_LINE)
     detail = "\n".join(
         textwrap.fill(line, width=BOX_DETAIL_CHARACTERS_PER_LINE) for line in box.detail.split("\n")
@@ -175,11 +152,11 @@ def _draw_box(axes, box: Box, rectangle: Rectangle) -> None:
     )
 
 
-def _draw_connection(axes, connection: Connection, origin: Rectangle, target: Rectangle) -> None:
+def _draw_connection(axes, connection: Connection, origin: Box, target: Box) -> None:
     from matplotlib.patches import FancyArrowPatch
 
-    start = _border_point(origin, target.centre)
-    end = _border_point(target, origin.centre)
+    start = _border_point(origin, _centre(target))
+    end = _border_point(target, _centre(origin))
     colour = STROKE_BY_RELATION[connection.relation]
 
     axes.add_patch(
@@ -195,13 +172,15 @@ def _draw_connection(axes, connection: Connection, origin: Rectangle, target: Re
             zorder=2,
         )
     )
-    label_x, label_y = _label_position(start, end)
+    sideways = abs(end[0] - start[0]) > abs(end[1] - start[1])
+    middle_x = (start[0] + end[0]) / 2
+    middle_y = (start[1] + end[1]) / 2
     axes.text(
-        label_x,
-        label_y,
+        middle_x,
+        middle_y + LABEL_OFFSET_BELOW_A_SIDEWAYS_ARROW if sideways else middle_y,
         textwrap.fill(
             connection.label.replace("\n", " "),
-            width=_label_width(start, end),
+            width=SIDEWAYS_LABEL_CHARACTERS_PER_LINE if sideways else CONNECTION_LABEL_CHARACTERS_PER_LINE,
         ),
         fontsize=CONNECTION_LABEL_FONT_SIZE,
         color=colour,
@@ -212,37 +191,17 @@ def _draw_connection(axes, connection: Connection, origin: Rectangle, target: Re
     )
 
 
-def _label_width(start: tuple[float, float], end: tuple[float, float]) -> int:
-    if _runs_sideways(start, end):
-        return SIDEWAYS_LABEL_CHARACTERS_PER_LINE
-    return CONNECTION_LABEL_CHARACTERS_PER_LINE
-
-
-def _label_position(start: tuple[float, float], end: tuple[float, float]) -> tuple[float, float]:
-    middle = ((start[0] + end[0]) / 2, (start[1] + end[1]) / 2)
-    if not _runs_sideways(start, end):
-        return middle
-    return (middle[0], middle[1] + LABEL_OFFSET_BELOW_A_SIDEWAYS_ARROW)
-
-
-def _runs_sideways(start: tuple[float, float], end: tuple[float, float]) -> bool:
-    return abs(end[0] - start[0]) > abs(end[1] - start[1])
-
-
-def _border_point(rectangle: Rectangle, towards: tuple[float, float]) -> tuple[float, float]:
-    centre_x, centre_y = rectangle.centre
+def _border_point(box: Box, towards: tuple[float, float]) -> tuple[float, float]:
+    centre_x, centre_y = _centre(box)
     horizontal = towards[0] - centre_x
     vertical = towards[1] - centre_y
     if horizontal == 0 and vertical == 0:
         return (centre_x, centre_y)
 
-    half_width = rectangle.width / 2
-    half_height = rectangle.height / 2
-    scales = [
-        half_width / abs(horizontal) if horizontal else float("inf"),
-        half_height / abs(vertical) if vertical else float("inf"),
-    ]
-    scale = min(scales)
+    scale = min(
+        BOX_WIDTH / 2 / abs(horizontal) if horizontal else float("inf"),
+        BOX_HEIGHT / 2 / abs(vertical) if vertical else float("inf"),
+    )
     return (centre_x + horizontal * scale, centre_y + vertical * scale)
 
 

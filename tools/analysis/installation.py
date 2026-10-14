@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -14,13 +14,8 @@ from testbed.installation import (
 
 from .destination import emptied_for_figures
 from .formatting import BYTES_IN_A_MEBIBYTE, table
-from .style import BarGroup, blank_axes, caption, grouped_bars, rows_by_largest_value, save
+from .style import blank_axes, caption, grouped_bars, rows_by_largest_value, save
 from .units import MEBIBYTES
-
-FIGURE_HEIGHT_PER_ROW_INCHES = 0.46
-FIGURE_HEIGHT_PER_BAR_INCHES = 0.17
-FIGURE_BASE_HEIGHT_INCHES = 1.7
-HELD_IN_MEMORY_SUFFIX = " (in RAM)"
 
 WHAT_A_MEMORY_BACKED_PATH_MEANS = (
     "Paths marked as held in RAM live under a tmpfs mount, because OpenWrt links /var to /tmp. "
@@ -113,16 +108,21 @@ def _grouped_figure(
     explanation: str,
 ):
     rows = rows_by_largest_value(pair for inventory in inventories for pair in labelled_bytes_of(inventory))
-    figure, axes = blank_axes(height_inches=_height_for(rows, inventories))
-    groups = [
-        BarGroup(
-            label=inventory.node,
-            values=[_mebibytes_in_row(labelled_bytes_of(inventory), row) for row in rows],
-        )
-        for inventory in inventories
-    ]
-    grouped_bars(axes, rows, groups, MEBIBYTES)
-    _legend(axes, inventories)
+    per_row = max(0.46, 0.17 * len(inventories))
+    figure, axes = blank_axes(height_inches=1.7 + per_row * len(rows))
+    bytes_by_row = [dict(labelled_bytes_of(inventory)) for inventory in inventories]
+    grouped_bars(
+        axes,
+        rows,
+        [[_mebibytes(on_this_node.get(row, 0)) for row in rows] for on_this_node in bytes_by_row],
+        MEBIBYTES,
+    )
+    axes.legend(
+        [inventory.node for inventory in inventories],
+        loc="lower right",
+        frameon=False,
+        fontsize=8.5,
+    )
     axes.set_title(f"{title} in {_environment_of(inventories)}")
     caption(figure, explanation)
     return figure
@@ -133,41 +133,19 @@ def _environment_of(inventories: Sequence[NodeInventory]) -> str:
     return ", ".join(named)
 
 
-def _height_for(rows: Sequence[str], inventories: Sequence[NodeInventory]) -> float:
-    per_row = max(FIGURE_HEIGHT_PER_ROW_INCHES, FIGURE_HEIGHT_PER_BAR_INCHES * len(inventories))
-    return FIGURE_BASE_HEIGHT_INCHES + per_row * len(rows)
+def _labelled_components_of(inventory: NodeInventory) -> list[tuple[str, int]]:
+    return [
+        (
+            f"{component.label} (in RAM)" if component.costs_memory_rather_than_disk else component.label,
+            component.size_bytes or 0,
+        )
+        for component in inventory.components
+        if component.is_installed
+    ]
 
 
-def _legend(axes, inventories: Sequence[NodeInventory]) -> None:
-    axes.legend(
-        [inventory.node for inventory in inventories],
-        loc="lower right",
-        frameon=False,
-        fontsize=8.5,
-    )
-
-
-def _labelled_components_of(inventory: NodeInventory) -> Iterator[tuple[str, int]]:
-    for component in inventory.components:
-        if component.is_installed:
-            row = _component_row(component.label, component.costs_memory_rather_than_disk)
-            yield row, component.size_bytes or 0
-
-
-def _component_row(label: str, held_in_memory: bool) -> str:
-    return f"{label}{HELD_IN_MEMORY_SUFFIX}" if held_in_memory else label
-
-
-def _labelled_repositories_of(inventory: NodeInventory) -> Iterator[tuple[str, int]]:
-    for repository in repositories_on(inventory):
-        yield repository.name, repository.unique_bytes
-
-
-def _mebibytes_in_row(labelled_bytes: Iterable[tuple[str, int]], row: str) -> float:
-    for label, byte_count in labelled_bytes:
-        if label == row:
-            return _mebibytes(byte_count)
-    return 0.0
+def _labelled_repositories_of(inventory: NodeInventory) -> list[tuple[str, int]]:
+    return [(repository.name, repository.unique_bytes) for repository in repositories_on(inventory)]
 
 
 def _filesystem_clause(inventories: Sequence[NodeInventory]) -> str:
@@ -192,61 +170,81 @@ def _retention_clause(inventories: Sequence[NodeInventory]) -> str:
 
 
 def as_markdown(inventories: Sequence[NodeInventory]) -> str:
-    if not inventories:
-        raise InventoryError("no node inventory was collected, so there is nothing to report")
-    heading = f"# Installation footprint in {_environment_of(inventories)}"
-    sections = [heading, "", "## Filesystems", "", _filesystem_table(inventories)]
-    sections += ["", "## Components", "", _component_table(inventories)]
-    sections += ["", WHAT_A_MEMORY_BACKED_PATH_MEANS, "", "## Container images", ""]
-    sections += [_repository_table(inventories), "", WHY_THE_IMAGE_STORE_GROWS, ""]
-    sections += [_store_reconciliation(inventories), "", WHY_THE_STORE_EXCEEDS_THE_IMAGES, ""]
-    return "\n".join(sections)
-
-
-def _filesystem_table(inventories: Sequence[NodeInventory]) -> str:
-    rows = [
-        f"| {inventory.node} | {filesystem.mount_point} | {filesystem.kind} | "
-        f"{_mebibytes(filesystem.used_bytes):.1f} | {_mebibytes(filesystem.total_bytes):.1f} |"
+    filesystems = [
+        (
+            inventory.node,
+            filesystem.mount_point,
+            filesystem.kind,
+            f"{_mebibytes(filesystem.used_bytes):.1f}",
+            f"{_mebibytes(filesystem.total_bytes):.1f}",
+        )
         for inventory in inventories
         for filesystem in inventory.filesystems
     ]
-    return table(("node", "mount point", "kind", "used MiB", "total MiB"), rows)
-
-
-def _component_table(inventories: Sequence[NodeInventory]) -> str:
-    rows = [
-        f"| {inventory.node} | {component.label} | {component.declared_path} | "
-        f"{_size(component.size_bytes)} | {_backing(component)} |"
+    components = [
+        (
+            inventory.node,
+            component.label,
+            component.declared_path,
+            _size(component.size_bytes),
+            _backing(component),
+        )
         for inventory in inventories
         for component in inventory.components
     ]
-    return table(("node", "component", "path", "MiB", "backed by"), rows)
-
-
-def _repository_table(inventories: Sequence[NodeInventory]) -> str:
-    rows = [
-        f"| {inventory.node} | {repository.name} | {repository.tag_count} | "
-        f"{_mebibytes(repository.bytes_per_tag):.1f} | {_mebibytes(repository.unique_bytes):.1f} |"
+    repositories = [
+        (
+            inventory.node,
+            repository.name,
+            repository.tag_count,
+            f"{_mebibytes(repository.bytes_per_tag):.1f}",
+            f"{_mebibytes(repository.unique_bytes):.1f}",
+        )
         for inventory in inventories
         for repository in repositories_on(inventory)
     ]
-    return table(("node", "repository", "tags retained", "MiB per tag", "MiB retained"), rows)
+    stores = [
+        (
+            inventory.node,
+            f"{_mebibytes(inventory.unique_image_bytes):.1f}",
+            _store_size(inventory),
+        )
+        for inventory in inventories
+    ]
+    return "\n".join(
+        [
+            f"# Installation footprint in {_environment_of(inventories)}",
+            "",
+            "## Filesystems",
+            "",
+            table(("node", "mount point", "kind", "used MiB", "total MiB"), filesystems),
+            "",
+            "## Components",
+            "",
+            table(("node", "component", "path", "MiB", "backed by"), components),
+            "",
+            WHAT_A_MEMORY_BACKED_PATH_MEANS,
+            "",
+            "## Container images",
+            "",
+            table(("node", "repository", "tags retained", "MiB per tag", "MiB retained"), repositories),
+            "",
+            WHY_THE_IMAGE_STORE_GROWS,
+            "",
+            table(("node", "MiB downloaded", "MiB the store occupies"), stores),
+            "",
+            WHY_THE_STORE_EXCEEDS_THE_IMAGES,
+            "",
+        ]
+    )
 
 
-def _store_reconciliation(inventories: Sequence[NodeInventory]) -> str:
-    rows = []
-    for inventory in inventories:
-        store = _image_store_of(inventory)
-        occupied = "not measured" if store is None else f"{_mebibytes(store):.1f}"
-        rows.append(f"| {inventory.node} | {_mebibytes(inventory.unique_image_bytes):.1f} | {occupied} |")
-    return table(("node", "MiB downloaded", "MiB the store occupies"), rows)
-
-
-def _image_store_of(inventory: NodeInventory) -> int | None:
-    for component in inventory.components:
-        if component.label == IMAGE_STORE_LABEL:
-            return component.size_bytes
-    return None
+def _store_size(inventory: NodeInventory) -> str:
+    store = next(
+        (component.size_bytes for component in inventory.components if component.label == IMAGE_STORE_LABEL),
+        None,
+    )
+    return "not measured" if store is None else f"{_mebibytes(store):.1f}"
 
 
 def _size(size_bytes: int | None) -> str:

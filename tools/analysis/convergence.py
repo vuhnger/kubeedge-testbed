@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -130,12 +130,12 @@ class EndpointView:
 
 
 def responder_status_of(attempt: ProbeAttempt, endpoint_view: EndpointView) -> str:
-    if not attempt.responder.ip:
+    if not attempt.responder_ip:
         return UNKNOWN
     ready_now = endpoint_view.ready_ips_visible_to_the_sender_at(attempt.sent_at)
-    if ready_now is not None and attempt.responder.ip in ready_now:
+    if ready_now is not None and attempt.responder_ip in ready_now:
         return LISTED
-    if not endpoint_view.has_ever_listed(attempt.responder.pod):
+    if not endpoint_view.has_ever_listed(attempt.responder_pod):
         return NEVER_AN_ENDPOINT
     if ready_now is not None:
         return UNLISTED_AT_THE_TIME
@@ -156,7 +156,9 @@ def derive_convergence(observations: RunObservations) -> ConvergenceSummary | No
         observations=observations,
         sender_node=sender_node,
         endpoint_view=EndpointView(sender_node, observations.states),
-        probe_clock_stepped=_probe_clock_stepped(observations),
+        probe_clock_stepped=_offsets_stepped(
+            [_offset_seconds(attempt.sent_at, attempt.monotonic_millis) for attempt in observations.attempts]
+        ),
         state_stepped_nodes=_state_nodes_whose_clock_stepped(observations),
     )
 
@@ -167,15 +169,9 @@ def derive_convergence(observations: RunObservations) -> ConvergenceSummary | No
 
     return ConvergenceSummary(
         ladders=ladders,
-        median_first_success_seconds=median_of(
-            [ladder.t_first_success for ladder in ladders if ladder.t_first_success is not None]
-        ),
-        median_first_correct_seconds=median_of(
-            [ladder.t_first_correct for ladder in ladders if ladder.t_first_correct is not None]
-        ),
-        median_stable_seconds=median_of(
-            [ladder.t_stable for ladder in ladders if ladder.t_stable is not None]
-        ),
+        median_first_success_seconds=median_of(ladder.t_first_success for ladder in ladders),
+        median_first_correct_seconds=median_of(ladder.t_first_correct for ladder in ladders),
+        median_stable_seconds=median_of(ladder.t_stable for ladder in ladders),
         layer_medians=tuple(_layer_median(layer, ladders) for layer in SETTLING_LAYERS),
     )
 
@@ -190,14 +186,11 @@ def _span_for(windows: Sequence[PartitionWindow], position: int, observations: R
     if position + 1 < len(windows):
         closes_at = windows[position + 1].impaired_at
     else:
-        closes_at = _last_moment_of(observations)
+        closes_at = max(
+            [attempt.sent_at for attempt in observations.attempts]
+            + [sample.observed_at for sample in observations.states]
+        )
     return _Span(recovered_at=windows[position].recovered_at, closes_at=closes_at)
-
-
-def _last_moment_of(observations: RunObservations) -> datetime:
-    moments = [attempt.sent_at for attempt in observations.attempts]
-    moments += [sample.observed_at for sample in observations.states]
-    return max(moments)
 
 
 def _ladder_for(derivation: _Derivation, window: PartitionWindow, span: _Span) -> AttributionLadder:
@@ -263,7 +256,8 @@ def _t_stable(attempts: Sequence[ProbeAttempt], span: _Span, endpoint_view: Endp
     if not judged_any:
         return None
 
-    first_good = _first_attempt_after(attempts, span.recovered_at, last_bad_edge)
+    threshold = last_bad_edge or span.recovered_at
+    first_good = next((attempt for attempt in attempts if attempt.sent_at > threshold), None)
     if first_good is None:
         return None
 
@@ -271,16 +265,6 @@ def _t_stable(attempts: Sequence[ProbeAttempt], span: _Span, endpoint_view: Endp
     if (following[-1].sent_at - first_good.sent_at).total_seconds() < STABLE_WINDOW_SECONDS:
         return None
     return (first_good.sent_at - span.recovered_at).total_seconds()
-
-
-def _first_attempt_after(
-    attempts: Sequence[ProbeAttempt], recovered_at: datetime, edge: datetime | None
-) -> ProbeAttempt | None:
-    threshold = recovered_at if edge is None else edge
-    for attempt in attempts:
-        if attempt.sent_at > threshold:
-            return attempt
-    return None
 
 
 def _window_is_bad(window: Sequence[ProbeAttempt], endpoint_view: EndpointView) -> bool:
@@ -293,15 +277,14 @@ def _window_is_bad(window: Sequence[ProbeAttempt], endpoint_view: EndpointView) 
 def success_ratio_per_second(
     attempts: Sequence[ProbeAttempt], recovered_at: datetime, span_end: datetime
 ) -> tuple[tuple[int, float | None], ...]:
-    outcomes_by_second: dict[int, list[bool]] = {}
+    outcomes_by_second: defaultdict[int, list[bool]] = defaultdict(list)
     for attempt in attempts:
         if attempt.sent_at > span_end:
             continue
         second = math.floor((attempt.sent_at - recovered_at).total_seconds())
-        outcomes_by_second.setdefault(second, []).append(attempt.outcome == SUCCESS)
+        outcomes_by_second[second].append(attempt.outcome == SUCCESS)
     return tuple(
-        (second, (sum(outcomes) / len(outcomes)) if outcomes else None)
-        for second, outcomes in sorted(outcomes_by_second.items())
+        (second, sum(outcomes) / len(outcomes)) for second, outcomes in sorted(outcomes_by_second.items())
     )
 
 
@@ -391,43 +374,30 @@ _KEY_OF_LAYER: dict[str, Callable[[StateSample], LayerKey]] = {
 
 
 def _layer_median(layer: str, ladders: Sequence[AttributionLadder]) -> LayerMedian:
-    settlings = [ladder.layer(layer) for ladder in ladders]
-    present = [settling for settling in settlings if settling is not None]
-    reasons = {settling.sender_blanked_reason for settling in present if settling.sender_blanked_reason} | {
-        settling.target_blanked_reason for settling in present if settling.target_blanked_reason
+    present = [settling for ladder in ladders if (settling := ladder.layer(layer))]
+    reasons = {
+        reason
+        for settling in present
+        for reason in (settling.sender_blanked_reason, settling.target_blanked_reason)
+        if reason
     }
     return LayerMedian(
         layer=layer,
-        sender_seconds=median_of(
-            [settling.sender_seconds for settling in present if settling.sender_seconds is not None]
-        ),
-        target_seconds=median_of(
-            [settling.target_seconds for settling in present if settling.target_seconds is not None]
-        ),
+        sender_seconds=median_of(settling.sender_seconds for settling in present),
+        target_seconds=median_of(settling.target_seconds for settling in present),
         reason=next(iter(reasons)) if reasons else None,
     )
 
 
-def _probe_clock_stepped(observations: RunObservations) -> bool:
-    offsets = [
-        _offset_seconds(attempt.sent_at, attempt.monotonic_millis) for attempt in observations.attempts
-    ]
-    return _offsets_stepped(offsets)
-
-
 def _state_nodes_whose_clock_stepped(observations: RunObservations) -> frozenset[str]:
-    offsets_by_node: dict[str, list[float]] = {}
+    offsets_by_node: defaultdict[str, list[float]] = defaultdict(list)
     for sample in observations.states:
-        offsets_by_node.setdefault(sample.node, []).append(
-            _offset_seconds(sample.observed_at, sample.monotonic_millis)
-        )
+        offsets_by_node[sample.node].append(_offset_seconds(sample.observed_at, sample.monotonic_millis))
     return frozenset(node for node, offsets in offsets_by_node.items() if _offsets_stepped(offsets))
 
 
 def _offsets_stepped(offsets: Sequence[float]) -> bool:
-    if not offsets:
-        return False
-    return max(offsets) - min(offsets) > LARGEST_CREDIBLE_CLOCK_DRIFT_SECONDS
+    return max(offsets, default=0.0) - min(offsets, default=0.0) > LARGEST_CREDIBLE_CLOCK_DRIFT_SECONDS
 
 
 def _offset_seconds(moment: datetime, monotonic_millis: int) -> float:
