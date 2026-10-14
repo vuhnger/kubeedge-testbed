@@ -1,11 +1,6 @@
 name: build-kubeedge-musl
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - versions.yaml
-      - .github/workflows/build-kubeedge-musl.yaml
   workflow_dispatch:
   workflow_call:
 
