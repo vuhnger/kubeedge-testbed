@@ -1,26 +1,10 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"io"
 	"net"
 	"syscall"
-)
-
-const (
-	errorClassTimeout           = "timeout"
-	errorClassRefused           = "refused"
-	errorClassUnreachable       = "unreachable"
-	errorClassReset             = "reset"
-	errorClassClosedEarly       = "closed-early"
-	errorClassMalformedResponse = "malformed-response"
-	errorClassNxdomain          = "nxdomain"
-	errorClassServfail          = "servfail"
-	errorClassOverloaded        = "overloaded"
-	errorClassUnavailable       = "unavailable"
-	errorClassNotFound          = "not-found"
-	errorClassOther             = "other"
 )
 
 var (
@@ -36,36 +20,29 @@ func ClassifyError(err error) string {
 
 	var dnsError *net.DNSError
 	isDNSError := errors.As(err, &dnsError)
+	var networkError net.Error
 
 	switch {
 	case errors.Is(err, errMalformedResponse):
-		return errorClassMalformedResponse
+		return "malformed-response"
 	case errors.Is(err, errUnavailable):
-		return errorClassUnavailable
+		return "unavailable"
 	case errors.Is(err, errNotFound):
-		return errorClassNotFound
+		return "not-found"
 	case isDNSError && dnsError.IsNotFound:
-		return errorClassNxdomain
-	case isTimeout(err):
-		return errorClassTimeout
+		return "nxdomain"
+	case errors.As(err, &networkError) && networkError.Timeout():
+		return "timeout"
 	case isDNSError:
-		return errorClassServfail
+		return "servfail"
 	case errors.Is(err, syscall.ECONNREFUSED):
-		return errorClassRefused
+		return "refused"
 	case errors.Is(err, syscall.EHOSTUNREACH), errors.Is(err, syscall.ENETUNREACH), errors.Is(err, syscall.EHOSTDOWN):
-		return errorClassUnreachable
+		return "unreachable"
 	case errors.Is(err, syscall.ECONNRESET), errors.Is(err, syscall.EPIPE):
-		return errorClassReset
+		return "reset"
 	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
-		return errorClassClosedEarly
+		return "closed-early"
 	}
-	return errorClassOther
-}
-
-func isTimeout(err error) bool {
-	if errors.Is(err, context.DeadlineExceeded) {
-		return true
-	}
-	var networkError net.Error
-	return errors.As(err, &networkError) && networkError.Timeout()
+	return "other"
 }

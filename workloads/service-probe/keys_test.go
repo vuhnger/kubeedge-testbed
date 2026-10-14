@@ -26,9 +26,9 @@ func assertKeys(t *testing.T, record map[string]any, want string) {
 
 func TestAProbeRecordKeepsTheKeysTheIngestReads(t *testing.T) {
 	identity := Identity{PodName: "echo-abc", PodIP: "10.244.2.5", NodeName: "exp-edge-2"}
-	prober := loopbackProber(t, loopbackEchoServer(t, identity))
+	prober := loopbackProber(t, loopbackEchoServer(t, identity, 4))
 	record := prober.Attempt(context.Background(), 7)
-	if record.Outcome != outcomeSuccess || record.Response.Responder != identity {
+	if record.Outcome != "success" || record.Response.Responder != identity {
 		t.Fatalf("a served attempt must be a success naming the responder, got %+v", record)
 	}
 	if record.TotalLatencyMillis <= 0 || record.Sequence != 7 || record.RunID != "run-1" {
@@ -57,10 +57,10 @@ func TestEveryStateLayerKeepsTheKeysTheIngestReads(t *testing.T) {
 		items string
 	}{
 		{DNSLayer{Resolve: resolveTo("10.96.0.5"), Host: "echo.testbed-system.svc.cluster.local"}, ".items[].address"},
-		{endpointsLayerFor(metaServerWithFixture(t), "echo", time.Second), ".items[].address .items[].pod .items[].endpointNode .items[].ready"},
-		{MeshLayer{ProcRoot: testProcRoot, TunnelPort: 20006}, ".items[].peer .items[].peerPort .items[].direction .items[].txQueueBytes .items[].rxQueueBytes .items[].retransmits"},
+		{EndpointsLayer{BaseURL: metaServerWithFixture(t).URL}, ".items[].address .items[].pod .items[].endpointNode .items[].ready"},
+		{MeshLayer{ProcRoot: testProcRoot}, ".items[].peer .items[].peerPort .items[].direction .items[].txQueueBytes .items[].rxQueueBytes .items[].retransmits"},
 		{
-			ConntrackLayer{ProcRoot: testProcRoot, ServicePorts: []int{5001, 5002, 5003}, MaxEntries: 100},
+			ConntrackLayer{ProcRoot: testProcRoot, MaxEntries: 100},
 			`.items[].protocol .items[].state .items[].timeoutSeconds .items[].unreplied .items[].assured
 			.items[].original.source .items[].original.sourcePort .items[].original.destination .items[].original.destinationPort
 			.items[].reply.source .items[].reply.sourcePort .items[].reply.destination .items[].reply.destinationPort`,
@@ -88,14 +88,14 @@ func TestEveryStateLayerKeepsTheKeysTheIngestReads(t *testing.T) {
 }
 
 func TestMeshKeepsTunnelSocketsFromBothTables(t *testing.T) {
-	sample := MeshLayer{ProcRoot: testProcRoot, TunnelPort: 20006}.Sample(context.Background())
+	sample := MeshLayer{ProcRoot: testProcRoot}.Sample(context.Background())
 	if sample.Err != nil {
 		t.Fatal(sample.Err)
 	}
 	want := []MeshPeer{
-		{Peer: "10.0.0.3", PeerPort: 45000, Direction: directionInbound},
-		{Peer: "10.0.0.4", PeerPort: 20006, Direction: directionOutbound, TxQueueBytes: 16, Retransmits: 3},
-		{Peer: "fd00::3", PeerPort: 20006, Direction: directionOutbound, Retransmits: 1},
+		{Peer: "10.0.0.3", PeerPort: 45000, Direction: "inbound"},
+		{Peer: "10.0.0.4", PeerPort: 20006, Direction: "outbound", TxQueueBytes: 16, Retransmits: 3},
+		{Peer: "fd00::3", PeerPort: 20006, Direction: "outbound", Retransmits: 1},
 	}
 	if got := sample.Items.([]MeshPeer); !slices.Equal(got, want) {
 		t.Fatalf("got %+v, want %+v", got, want)
@@ -103,7 +103,7 @@ func TestMeshKeepsTunnelSocketsFromBothTables(t *testing.T) {
 }
 
 func TestConntrackKeepsEntriesForTheWatchedPorts(t *testing.T) {
-	sample := ConntrackLayer{ProcRoot: testProcRoot, ServicePorts: []int{5001, 5002, 5003}, MaxEntries: 100}.Sample(context.Background())
+	sample := ConntrackLayer{ProcRoot: testProcRoot, MaxEntries: 100}.Sample(context.Background())
 	if sample.Err != nil {
 		t.Fatal(sample.Err)
 	}

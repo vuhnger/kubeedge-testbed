@@ -45,7 +45,7 @@ func TestAMalformedRequestIsRemovedAndSkippedAndTheWatcherKeepsGoing(t *testing.
 	watching := make(chan error, 1)
 	go func() { watching <- WatchForRequests(ctx, directory, 5*time.Millisecond, quietLogger(), handle) }()
 
-	requestPath := filepath.Join(directory, requestFileName)
+	requestPath := filepath.Join(directory, "request")
 	submit := func(content string) {
 		t.Helper()
 		if err := os.WriteFile(requestPath, []byte(content), 0o644); err != nil {

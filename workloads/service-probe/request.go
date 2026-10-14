@@ -13,14 +13,6 @@ import (
 	"time"
 )
 
-const (
-	requestFileName        = "request"
-	requestLineCount       = 3
-	requestLineRunID       = 0
-	requestLineProfile     = 1
-	requestLineDurationSec = 2
-)
-
 var safeRunID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
 type RunRequest struct {
@@ -31,20 +23,17 @@ type RunRequest struct {
 
 func ParseRequest(content string) (RunRequest, error) {
 	lines := strings.Split(strings.TrimRight(content, "\n"), "\n")
-	if len(lines) != requestLineCount {
-		return RunRequest{}, fmt.Errorf("expected %d lines (run id, profile, duration seconds), got %d", requestLineCount, len(lines))
+	if len(lines) != 3 {
+		return RunRequest{}, fmt.Errorf("expected 3 lines (run id, profile, duration seconds), got %d", len(lines))
 	}
-	runID := strings.TrimSpace(lines[requestLineRunID])
+	runID := strings.TrimSpace(lines[0])
 	if !safeRunID.MatchString(runID) {
 		return RunRequest{}, fmt.Errorf("run id %q is not a plain file name", runID)
 	}
-	profile := strings.TrimSpace(lines[requestLineProfile])
-	if profile == "" {
-		return RunRequest{}, errors.New("profile is empty")
-	}
-	seconds, err := strconv.Atoi(strings.TrimSpace(lines[requestLineDurationSec]))
+	profile := strings.TrimSpace(lines[1])
+	seconds, err := strconv.Atoi(strings.TrimSpace(lines[2]))
 	if err != nil || seconds <= 0 {
-		return RunRequest{}, fmt.Errorf("duration %q is not a positive number of seconds", lines[requestLineDurationSec])
+		return RunRequest{}, fmt.Errorf("duration %q is not a positive number of seconds", lines[2])
 	}
 	return RunRequest{RunID: runID, Profile: profile, Duration: time.Duration(seconds) * time.Second}, nil
 }
@@ -73,7 +62,7 @@ func WatchForRequests(
 }
 
 func serveOneRequestIfPresent(ctx context.Context, directory string, logger *slog.Logger, handle func(context.Context, RunRequest) error) error {
-	requestPath := filepath.Join(directory, requestFileName)
+	requestPath := filepath.Join(directory, "request")
 	content, err := os.ReadFile(requestPath)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil

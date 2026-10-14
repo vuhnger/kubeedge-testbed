@@ -9,16 +9,9 @@ import (
 )
 
 func TestAFullEchoServerClosesInsteadOfQueueing(t *testing.T) {
-	listener := listenOnLoopback(t)
-	server := EchoServer{
-		Identity:      Identity{PodName: "echo", PodIP: "10.0.0.1", NodeName: "edge"},
-		MaxConcurrent: 1,
-		Logger:        quietLogger(),
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go func() { _ = server.Serve(ctx, listener) }()
+	listener := loopbackEchoServer(t, Identity{}, 1)
 
+	ctx := context.Background()
 	dialer := &net.Dialer{}
 	occupying, err := dialer.DialContext(ctx, "tcp", listener.Addr().String())
 	if err != nil {
@@ -34,13 +27,13 @@ func TestAFullEchoServerClosesInsteadOfQueueing(t *testing.T) {
 		defer func() { _ = conn.Close() }()
 		_ = conn.SetDeadline(time.Now().Add(200 * time.Millisecond))
 		_, err = readOneLine(conn)
-		return err != nil && ClassifyError(err) == errorClassClosedEarly
+		return err != nil && ClassifyError(err) == "closed-early"
 	})
 }
 
 func TestTheReplyCarriesTheRequestItAnswers(t *testing.T) {
 	identity := Identity{PodName: "echo-abc", PodIP: "10.244.2.5", NodeName: "exp-edge-2"}
-	listener := loopbackEchoServer(t, identity)
+	listener := loopbackEchoServer(t, identity, 4)
 
 	conn, err := (&net.Dialer{}).DialContext(context.Background(), "tcp", listener.Addr().String())
 	if err != nil {
@@ -72,7 +65,7 @@ func TestTheReplyCarriesTheRequestItAnswers(t *testing.T) {
 }
 
 func TestARequestThatIsNotJSONGetsNoReply(t *testing.T) {
-	listener := loopbackEchoServer(t, Identity{})
+	listener := loopbackEchoServer(t, Identity{}, 4)
 
 	conn, err := (&net.Dialer{}).DialContext(context.Background(), "tcp", listener.Addr().String())
 	if err != nil {

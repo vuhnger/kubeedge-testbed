@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 )
 
 type Spool struct {
-	file *os.File
+	file  *os.File
+	write sync.Mutex
 }
 
 func OpenSpool(path string) (*Spool, error) {
@@ -23,14 +25,17 @@ func OpenSpool(path string) (*Spool, error) {
 	return &Spool{file: file}, nil
 }
 
-func (spool *Spool) Append(sample Sample) error {
-	line, err := json.Marshal(sample)
+func (spool *Spool) Append(record any) error {
+	line, err := json.Marshal(record)
 	if err != nil {
-		return fmt.Errorf("encoding sample: %w", err)
+		return fmt.Errorf("encoding record: %w", err)
 	}
 
+	spool.write.Lock()
+	defer spool.write.Unlock()
+
 	if _, err := spool.file.Write(append(line, '\n')); err != nil {
-		return fmt.Errorf("writing sample: %w", err)
+		return fmt.Errorf("writing record: %w", err)
 	}
 	return spool.file.Sync()
 }
