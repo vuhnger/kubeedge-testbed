@@ -3,7 +3,7 @@ NAMESPACE="${TESTBED_NAMESPACE:-testbed-system}"
 
 cloud_address="$(cd "${REPOSITORY_ROOT}" && uv run python -c "
 from pathlib import Path
-from orchestrator.wiring import load_environment
+from orchestrator.remote import load_environment
 environment = load_environment(Path.cwd(), '${ENVIRONMENT:?}')
 print(environment.address_by_node[environment.cloud_node])
 ")"
