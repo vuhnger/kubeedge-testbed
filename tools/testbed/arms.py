@@ -17,9 +17,3 @@ ARM_SHAPES: dict[str, ArmShape] = {
 
 SUPPORTED_ARMS = tuple(ARM_SHAPES)
 DEFAULT_ARM = "edgemesh"
-
-
-def shape_of(arm: str) -> ArmShape:
-    if arm not in ARM_SHAPES:
-        raise KeyError(f"arm '{arm}' is not one of {SUPPORTED_ARMS}")
-    return ARM_SHAPES[arm]

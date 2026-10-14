@@ -154,7 +154,8 @@ def read_run(cursor: Any, run_id: str, protocol: str | None = None) -> RunObserv
     plan, environment, started_at, arm = described[0]
 
     protocol = protocol or _the_only_protocol_of(cursor, run_id)
-    sent, received = _packets_of(cursor, run_id, protocol)
+    sent = _read(cursor, SENT, (run_id, protocol), SentPacket) if protocol else ()
+    received = _read(cursor, RECEIVED, (run_id, protocol), ReceivedPacket) if protocol else ()
 
     return RunObservations(
         run_id=run_id,
@@ -187,16 +188,6 @@ def _the_only_protocol_of(cursor: Any, run_id: str) -> str | None:
     if len(protocols) > 1:
         raise MixedProtocols(run_id, protocols)
     return protocols[0] if protocols else None
-
-
-def _packets_of(
-    cursor: Any, run_id: str, protocol: str | None
-) -> tuple[tuple[SentPacket, ...], tuple[ReceivedPacket, ...]]:
-    if protocol is None:
-        return (), ()
-    sent = _read(cursor, SENT, (run_id, protocol), SentPacket)
-    received = _read(cursor, RECEIVED, (run_id, protocol), ReceivedPacket)
-    return sent, received
 
 
 StateKey = tuple[str, datetime]
