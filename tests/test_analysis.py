@@ -40,19 +40,17 @@ from analysis.observations import (
     InterfaceSample,
     ProbeAttempt,
     ProcessSample,
-    Responder,
     StateSample,
 )
 from analysis.queries import MixedProtocols, read_run
 from analysis.report import as_markdown
 from analysis.statistics import (
     SMALLEST_SAMPLE_WORTH_SUMMARISING,
-    EmptySample,
     describe,
     median_of,
     nearest_rank_percentile,
 )
-from analysis.units import MEBIBYTES, PER_CENT
+from analysis.units import MEBIBYTES, PER_CENT, PER_CENT_HUNDREDTHS, PER_CENT_WHOLE, unit_label
 from conftest import START, AnsweringCursor, an_observation, resource_samples
 
 
@@ -94,10 +92,10 @@ def test_percentiles_use_the_nearest_rank() -> None:
     assert nearest_rank_percentile(ordered, 0.0) == 1.0
 
 
-def test_taking_a_percentile_of_nothing_is_an_error_not_a_zero() -> None:
-    with pytest.raises(EmptySample):
-        nearest_rank_percentile([], 0.5)
+def test_the_median_of_nothing_is_none_not_a_zero_and_unmeasured_entries_are_skipped() -> None:
     assert median_of([]) is None
+    assert median_of([None, None]) is None
+    assert median_of([None, 1.0, 2.0, 3.0]) == 2.0
 
 
 def test_a_phase_that_sent_nothing_has_no_delivery_ratio() -> None:
@@ -543,11 +541,11 @@ def test_the_programs_are_ordered_by_how_much_they_use() -> None:
 
 
 def test_a_unit_label_states_a_bound_below_its_precision_and_keeps_its_symbol_at_any_precision() -> None:
-    assert MEBIBYTES.label(0.04) == "<0.1 MiB"
-    assert MEBIBYTES.label(0.0) == "0.0 MiB"
-    assert PER_CENT.label(23.34) == "23.3%"
-    assert PER_CENT.rounded_to(0).label(23.34) == "23%"
-    assert PER_CENT.rounded_to(2).label(23.34) == "23.34%"
+    assert unit_label(0.04, MEBIBYTES) == "<0.1 MiB"
+    assert unit_label(0.0, MEBIBYTES) == "0.0 MiB"
+    assert unit_label(23.34, PER_CENT) == "23.3%"
+    assert unit_label(23.34, PER_CENT_WHOLE) == "23%"
+    assert unit_label(23.34, PER_CENT_HUNDREDTHS) == "23.34%"
 
 
 def test_an_axis_counting_packets_is_not_labelled_with_a_column_of_zeroes() -> None:
@@ -686,7 +684,9 @@ def probe_attempt(
         transport="tcp",
         outcome=outcome,
         failed_phase=None,
-        responder=Responder(pod=pod, ip=ip, node=None),
+        responder_pod=pod,
+        responder_ip=ip,
+        responder_node=None,
     )
 
 

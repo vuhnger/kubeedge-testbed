@@ -4,8 +4,6 @@ from .convergence import (
     ENDPOINT_VIEW_MAX_AGE_SECONDS,
     STABLE_SUCCESS_RATIO,
     STABLE_WINDOW_SECONDS,
-    AttributionLadder,
-    LayerMedian,
 )
 from .formatting import (
     UNDEFINED,
@@ -20,11 +18,8 @@ from .formatting import (
 from .metrics import (
     LARGEST_CREDIBLE_ONE_WAY_DELAY_SECONDS,
     Delivery,
-    InterfaceCost,
-    MemoryBreakdown,
     NodeCost,
     RunAnalysis,
-    WindowOutcome,
 )
 from .statistics import SMALLEST_SAMPLE_WORTH_SUMMARISING, Distribution
 
@@ -74,47 +69,64 @@ def _what_was_measured(analysis: RunAnalysis) -> str:
 
 
 def _delivery_section(analysis: RunAnalysis) -> str:
-    rows = [
-        "## Delivery",
-        "",
-        table(("scope", "sent", "delivered", "lost", "delivery ratio"), [], numeric_from=1),
-        _delivery_row("whole run", analysis.overall),
-    ]
+    deliveries = [("whole run", analysis.overall)]
     for window in analysis.windows:
-        rows.append(_delivery_row(f"repetition {window.repetition}, before", window.before))
-        rows.append(_delivery_row(f"repetition {window.repetition}, partitioned", window.during))
-        rows.append(_delivery_row(f"repetition {window.repetition}, after", window.after))
+        deliveries += [
+            (f"repetition {window.repetition}, before", window.before),
+            (f"repetition {window.repetition}, partitioned", window.during),
+            (f"repetition {window.repetition}, after", window.after),
+        ]
 
     bursts = analysis.loss_bursts
-    rows += [
-        "",
-        f"Losses arrived in {bursts.burst_count} bursts, the longest {bursts.longest_burst} packets.",
-        _distribution_line("Burst length in packets", bursts.lengths),
-    ]
-    return "\n".join(rows)
+    return "\n".join(
+        [
+            "## Delivery",
+            "",
+            table(
+                ("scope", "sent", "delivered", "lost", "delivery ratio"),
+                (_delivery_row(scope, delivery) for scope, delivery in deliveries),
+                numeric_from=1,
+            ),
+            "",
+            f"Losses arrived in {bursts.burst_count} bursts, the longest {bursts.longest_burst} packets.",
+            _distribution_line("Burst length in packets", bursts.lengths),
+        ]
+    )
 
 
-def _delivery_row(scope: str, delivery: Delivery) -> str:
+def _delivery_row(scope: str, delivery: Delivery) -> tuple[object, ...]:
     ratio = delivery.delivery_ratio
     shown = UNDEFINED if ratio is None else f"{ratio:.4f}"
-    delivered = UNDEFINED if delivery.sent == 0 else str(delivery.delivered)
-    return f"| {scope} | {delivery.sent} | {delivered} | {delivery.lost} | {shown} |"
+    delivered = UNDEFINED if delivery.sent == 0 else delivery.delivered
+    return scope, delivery.sent, delivered, delivery.lost, shown
 
 
 def _outage_section(analysis: RunAnalysis) -> str:
-    rows = [
-        "## Outage and recovery",
-        "",
-        table(("repetition", "node", "injected s", "observed outage s", "recovery s"), [], numeric_from=2),
+    windows = [
+        (
+            window.repetition,
+            window.target_node,
+            f"{window.injected_seconds:.1f}",
+            seconds(window.observed_outage_seconds),
+            seconds(window.recovery_seconds),
+        )
+        for window in analysis.windows
     ]
-    rows += [_outage_row(window) for window in analysis.windows]
-    rows += [
-        "",
-        f"Median observed outage: {seconds(analysis.median_observed_outage_seconds)}.",
-        f"Median recovery after the impairment expired: {seconds(analysis.median_recovery_seconds)}"
-        f"{_never_recovered_clause(analysis)}.",
-    ]
-    return "\n".join(rows)
+    return "\n".join(
+        [
+            "## Outage and recovery",
+            "",
+            table(
+                ("repetition", "node", "injected s", "observed outage s", "recovery s"),
+                windows,
+                numeric_from=2,
+            ),
+            "",
+            f"Median observed outage: {seconds(analysis.median_observed_outage_seconds)}.",
+            f"Median recovery after the impairment expired: {seconds(analysis.median_recovery_seconds)}"
+            f"{_never_recovered_clause(analysis)}.",
+        ]
+    )
 
 
 def _never_recovered_clause(analysis: RunAnalysis) -> str:
@@ -124,13 +136,6 @@ def _never_recovered_clause(analysis: RunAnalysis) -> str:
     return (
         f", taken over the impairments delivery recovered from; in {unrecovered} of "
         f"{len(analysis.windows)} it never resumed, and those are not in the median"
-    )
-
-
-def _outage_row(window: WindowOutcome) -> str:
-    return (
-        f"| {window.repetition} | {window.target_node} | {window.injected_seconds:.1f} | "
-        f"{seconds(window.observed_outage_seconds)} | {seconds(window.recovery_seconds)} |"
     )
 
 
@@ -163,14 +168,11 @@ def _delay_section(analysis: RunAnalysis) -> str:
 
 def _cost_section(analysis: RunAnalysis) -> str:
     if not analysis.node_costs:
-        return "\n".join(
-            [
-                "## Cost on the nodes",
-                "",
-                "No node samples were ingested for this run, so CPU and memory are unmeasured "
-                "rather than low. Collect the metrics spool from every edge node and ingest it "
-                "again before reading any cost claim into this run.",
-            ]
+        return _unmeasured(
+            "Cost on the nodes",
+            "No node samples were ingested for this run, so CPU and memory are unmeasured "
+            "rather than low. Collect the metrics spool from every edge node and ingest it "
+            "again before reading any cost claim into this run.",
         )
     rows = ["## Cost on the nodes", ""]
     for cost in analysis.node_costs:
@@ -200,70 +202,75 @@ def _storage_line(cost: NodeCost) -> str:
 
 def _memory_breakdown_section(analysis: RunAnalysis) -> str:
     if not analysis.memory_breakdowns:
-        return (
-            "## Memory per program\n\n"
+        return _unmeasured(
+            "Memory per program",
             "No per-process samples were ingested for this run, so the split between programs is "
             "unmeasured rather than even. Runs collected before the node collector read "
-            "/proc/<pid> have node totals only."
+            "/proc/<pid> have node totals only.",
         )
     rows = ["## Memory per program", ""]
     for breakdown in analysis.memory_breakdowns:
-        rows += [f"### {breakdown.node}", "", *_memory_breakdown_rows(breakdown), ""]
+        rows += [
+            f"### {breakdown.node}",
+            "",
+            f"Metric: {breakdown.metric}. Attributed to a program: "
+            f"{mebibytes(breakdown.attributed_bytes)} MiB. The node reports "
+            f"{mebibytes(breakdown.node_used_bytes)} MiB in use, leaving "
+            f"{mebibytes(breakdown.unattributed_bytes)} MiB in the kernel, the page cache and tmpfs.",
+            "",
+            table(
+                ("program", "processes", "memory MiB"),
+                (
+                    (process.process, process.process_count, mebibytes(median_of(process.memory_bytes)))
+                    for process in breakdown.processes
+                ),
+                numeric_from=1,
+            ),
+            "",
+        ]
     return "\n".join(rows).rstrip()
-
-
-def _memory_breakdown_rows(breakdown: MemoryBreakdown) -> list[str]:
-    rows = [
-        f"Metric: {breakdown.metric}. Attributed to a program: "
-        f"{mebibytes(breakdown.attributed_bytes)} MiB. The node reports "
-        f"{mebibytes(breakdown.node_used_bytes)} MiB in use, leaving "
-        f"{mebibytes(breakdown.unattributed_bytes)} MiB in the kernel, the page cache and tmpfs.",
-        "",
-        table(("program", "processes", "memory MiB"), [], numeric_from=1),
-    ]
-    rows += [
-        f"| {process.process} | {process.process_count} | {mebibytes(median_of(process.memory_bytes))} |"
-        for process in breakdown.processes
-    ]
-    return rows
 
 
 def _control_traffic_section(analysis: RunAnalysis) -> str:
     if not analysis.interface_costs:
-        return "\n".join(
-            [
-                "## Traffic on the node interfaces",
-                "",
-                "No interface samples were ingested for this run, so control traffic is "
-                "unmeasured rather than absent.",
-            ]
+        return _unmeasured(
+            "Traffic on the node interfaces",
+            "No interface samples were ingested for this run, so control traffic is "
+            "unmeasured rather than absent.",
         )
 
-    rows = [
-        "## Traffic on the node interfaces",
-        "",
-        table(
-            ("node", "interface", "intervals", "sent B/s median", "received B/s median", "dropped packets"),
-            [],
-            numeric_from=2,
-        ),
+    interfaces = [
+        (
+            cost.node,
+            cost.interface,
+            cost.intervals,
+            number(median_of(cost.sent_bytes_per_second)),
+            number(median_of(cost.received_bytes_per_second)),
+            cost.dropped_packets,
+        )
+        for cost in analysis.interface_costs
     ]
-    rows += [_interface_row(cost) for cost in analysis.interface_costs]
-    rows += [
-        "",
-        "These are whole-interface counters. Separating control traffic from experiment traffic "
-        "needs the comparison between an idle run and a loaded one, and between a run with "
-        "EdgeMesh and one without, not a finer counter.",
-    ]
-    return "\n".join(rows)
-
-
-def _interface_row(cost: InterfaceCost) -> str:
-    return (
-        f"| {cost.node} | {cost.interface} | {cost.intervals} | "
-        f"{number(median_of(cost.sent_bytes_per_second))} | "
-        f"{number(median_of(cost.received_bytes_per_second))} | "
-        f"{cost.dropped_packets} |"
+    return "\n".join(
+        [
+            "## Traffic on the node interfaces",
+            "",
+            table(
+                (
+                    "node",
+                    "interface",
+                    "intervals",
+                    "sent B/s median",
+                    "received B/s median",
+                    "dropped packets",
+                ),
+                interfaces,
+                numeric_from=2,
+            ),
+            "",
+            "These are whole-interface counters. Separating control traffic from experiment traffic "
+            "needs the comparison between an idle run and a loaded one, and between a run with "
+            "EdgeMesh and one without, not a finer counter.",
+        ]
     )
 
 
@@ -273,8 +280,13 @@ def _shape_section(analysis: RunAnalysis) -> str:
     rows = ["## Delivered packets per second around each partition", ""]
     for window in analysis.windows:
         rows.append(f"### repetition {window.repetition}")
-        rows.append(table(("second relative to the impairment", "delivered"), [], numeric_from=0))
-        rows += [f"| {offset} | {delivered} |" for offset, delivered in window.delivered_per_second]
+        rows.append(
+            table(
+                ("second relative to the impairment", "delivered"),
+                window.delivered_per_second,
+                numeric_from=0,
+            )
+        )
     return "\n".join(rows)
 
 
@@ -282,39 +294,41 @@ def _correctness_section(analysis: RunAnalysis) -> str:
     convergence = analysis.convergence
     if convergence is None:
         return ""
-    rows = [
-        "## Reconnect to a correct answer",
-        "",
-        table(
-            (
-                "repetition",
-                "target",
-                "first success s",
-                "first correct s",
-                "stable s",
-                "wrong backend",
-                "unknown backend",
+    ladders = [
+        (
+            ladder.repetition,
+            ladder.target_node,
+            seconds(ladder.t_first_success),
+            seconds(ladder.t_first_correct),
+            seconds(ladder.t_stable),
+            ladder.wrong_backend_attempts,
+            ladder.unknown_backend_attempts,
+        )
+        for ladder in convergence.ladders
+    ]
+    return "\n".join(
+        [
+            "## Reconnect to a correct answer",
+            "",
+            table(
+                (
+                    "repetition",
+                    "target",
+                    "first success s",
+                    "first correct s",
+                    "stable s",
+                    "wrong backend",
+                    "unknown backend",
+                ),
+                ladders,
+                numeric_from=2,
             ),
-            [],
-            numeric_from=2,
-        ),
-    ]
-    rows += [_correctness_row(ladder) for ladder in convergence.ladders]
-    rows += [
-        "",
-        f"Median first success: {seconds(convergence.median_first_success_seconds)}. "
-        f"Median first correct: {seconds(convergence.median_first_correct_seconds)}. "
-        f"Median stable: {seconds(convergence.median_stable_seconds)}.",
-        _correctness_caveats(),
-    ]
-    return "\n".join(rows)
-
-
-def _correctness_row(ladder: AttributionLadder) -> str:
-    return (
-        f"| {ladder.repetition} | {ladder.target_node} | {seconds(ladder.t_first_success)} | "
-        f"{seconds(ladder.t_first_correct)} | {seconds(ladder.t_stable)} | "
-        f"{ladder.wrong_backend_attempts} | {ladder.unknown_backend_attempts} |"
+            "",
+            f"Median first success: {seconds(convergence.median_first_success_seconds)}. "
+            f"Median first correct: {seconds(convergence.median_first_correct_seconds)}. "
+            f"Median stable: {seconds(convergence.median_stable_seconds)}.",
+            _correctness_caveats(),
+        ]
     )
 
 
@@ -337,20 +351,22 @@ def _attribution_section(analysis: RunAnalysis) -> str:
     convergence = analysis.convergence
     if convergence is None:
         return ""
-    rows = [
-        "## Which layer settled last",
-        "",
-        table(("layer", "sender s", "target s"), [], numeric_from=1),
+    layers = [
+        (
+            layer.layer,
+            _settling_cell(layer.sender_seconds, layer.reason),
+            _settling_cell(layer.target_seconds, layer.reason),
+        )
+        for layer in convergence.layer_medians
     ]
-    rows += [_attribution_row(layer_median) for layer_median in convergence.layer_medians]
-    rows += ["", _attribution_caveats()]
-    return "\n".join(rows)
-
-
-def _attribution_row(layer_median: LayerMedian) -> str:
-    return (
-        f"| {layer_median.layer} | {_settling_cell(layer_median.sender_seconds, layer_median.reason)} | "
-        f"{_settling_cell(layer_median.target_seconds, layer_median.reason)} |"
+    return "\n".join(
+        [
+            "## Which layer settled last",
+            "",
+            table(("layer", "sender s", "target s"), layers, numeric_from=1),
+            "",
+            _attribution_caveats(),
+        ]
     )
 
 
@@ -394,6 +410,10 @@ def _caveats() -> str:
             "not mean nothing arrived.",
         ]
     )
+
+
+def _unmeasured(title: str, message: str) -> str:
+    return f"## {title}\n\n{message}"
 
 
 def _distribution_line(label: str, distribution: Distribution | None) -> str:

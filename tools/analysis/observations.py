@@ -51,13 +51,6 @@ class PartitionWindow:
 
 
 @dataclass(frozen=True)
-class Responder:
-    pod: str | None
-    ip: str | None
-    node: str | None
-
-
-@dataclass(frozen=True)
 class ProbeAttempt:
     node: str
     sequence: int
@@ -66,7 +59,9 @@ class ProbeAttempt:
     transport: str
     outcome: str | None
     failed_phase: str | None
-    responder: Responder
+    responder_pod: str | None
+    responder_ip: str | None
+    responder_node: str | None
 
 
 @dataclass(frozen=True)

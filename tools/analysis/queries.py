@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from datetime import datetime
-from typing import Protocol
+from typing import Any
 
 from .observations import (
     ConntrackEntry,
@@ -15,17 +15,10 @@ from .observations import (
     ProcessSample,
     ReceivedPacket,
     ResourceSample,
-    Responder,
     RunObservations,
     SentPacket,
     StateSample,
 )
-
-
-class Cursor(Protocol):
-    def execute(self, query: str, parameters: tuple[object, ...] = ()) -> object: ...
-
-    def fetchall(self) -> list[tuple]: ...
 
 
 class UnknownRun(LookupError):
@@ -153,7 +146,7 @@ ORDER BY node, observed_at, ordinal
 """
 
 
-def read_run(cursor: Cursor, run_id: str, protocol: str | None = None) -> RunObservations:
+def read_run(cursor: Any, run_id: str, protocol: str | None = None) -> RunObservations:
     cursor.execute(RUN, (run_id,))
     described = cursor.fetchall()
     if not described:
@@ -174,7 +167,7 @@ def read_run(cursor: Cursor, run_id: str, protocol: str | None = None) -> RunObs
         resources=_read(cursor, RESOURCES, (run_id,), ResourceSample),
         interfaces=_read(cursor, INTERFACES, (run_id,), InterfaceSample),
         processes=_read(cursor, PROCESSES, (run_id,), ProcessSample),
-        attempts=_attempts_of(cursor, run_id),
+        attempts=_read(cursor, ATTEMPTS, (run_id,), ProbeAttempt),
         states=_states_of(cursor, run_id),
         arm=arm,
         protocol=protocol,
@@ -182,13 +175,13 @@ def read_run(cursor: Cursor, run_id: str, protocol: str | None = None) -> RunObs
 
 
 def _read[Row](
-    cursor: Cursor, query: str, parameters: tuple[object, ...], into: Callable[..., Row]
+    cursor: Any, query: str, parameters: tuple[object, ...], into: Callable[..., Row]
 ) -> tuple[Row, ...]:
     cursor.execute(query, parameters)
     return tuple(into(*row) for row in cursor.fetchall())
 
 
-def _the_only_protocol_of(cursor: Cursor, run_id: str) -> str | None:
+def _the_only_protocol_of(cursor: Any, run_id: str) -> str | None:
     cursor.execute(PROTOCOLS, (run_id,))
     protocols = [protocol for (protocol,) in cursor.fetchall()]
     if len(protocols) > 1:
@@ -197,7 +190,7 @@ def _the_only_protocol_of(cursor: Cursor, run_id: str) -> str | None:
 
 
 def _packets_of(
-    cursor: Cursor, run_id: str, protocol: str | None
+    cursor: Any, run_id: str, protocol: str | None
 ) -> tuple[tuple[SentPacket, ...], tuple[ReceivedPacket, ...]]:
     if protocol is None:
         return (), ()
@@ -206,38 +199,10 @@ def _packets_of(
     return sent, received
 
 
-def _attempts_of(cursor: Cursor, run_id: str) -> tuple[ProbeAttempt, ...]:
-    cursor.execute(ATTEMPTS, (run_id,))
-    return tuple(
-        ProbeAttempt(
-            node=node,
-            sequence=sequence,
-            sent_at=sent_at,
-            monotonic_millis=monotonic_millis,
-            transport=transport,
-            outcome=outcome,
-            failed_phase=failed_phase,
-            responder=Responder(pod=responder_pod, ip=responder_ip, node=responder_node),
-        )
-        for (
-            node,
-            sequence,
-            sent_at,
-            monotonic_millis,
-            transport,
-            outcome,
-            failed_phase,
-            responder_pod,
-            responder_ip,
-            responder_node,
-        ) in cursor.fetchall()
-    )
-
-
 StateKey = tuple[str, datetime]
 
 
-def _states_of(cursor: Cursor, run_id: str) -> tuple[StateSample, ...]:
+def _states_of(cursor: Any, run_id: str) -> tuple[StateSample, ...]:
     dns = _items_by_state(cursor, DNS_ANSWERS, run_id, DnsAnswer)
     endpoints = _items_by_state(cursor, ENDPOINT_ADDRESSES, run_id, EndpointAddress)
     mesh = _items_by_state(cursor, MESH_PEERS, run_id, MeshPeer)
@@ -261,7 +226,7 @@ def _states_of(cursor: Cursor, run_id: str) -> tuple[StateSample, ...]:
 
 
 def _items_by_state[Item](
-    cursor: Cursor, query: str, run_id: str, into: Callable[..., Item]
+    cursor: Any, query: str, run_id: str, into: Callable[..., Item]
 ) -> dict[StateKey, tuple[Item, ...]]:
     cursor.execute(query, (run_id,))
     grouped: dict[StateKey, list[Item]] = {}
