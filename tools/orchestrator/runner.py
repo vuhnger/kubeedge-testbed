@@ -128,7 +128,7 @@ class ExperimentRunner:
             environment=plan.environment,
             arm=plan.arm,
             traffic_kind=plan.traffic.kind,
-            protocol=_protocol_of(plan.traffic),
+            protocol=None if isinstance(plan.traffic, NoTraffic) else plan.traffic.protocol,
             git_revision=cluster.deployed_revision,
             edge_image_tag=cluster.edge_image,
             started_at=self.now(),
@@ -140,7 +140,11 @@ class ExperimentRunner:
         try:
             if progress:
                 progress.require_the_traffic_to_reach_the_receiver()
-            self._measure_the_undisturbed_baseline(plan.baseline_seconds)
+            if plan.baseline_seconds > 0:
+                logger.info(
+                    "holding the link undisturbed for %ss to measure a baseline", plan.baseline_seconds
+                )
+                self.sleep(plan.baseline_seconds)
             for repetition in range(1, plan.repetitions + 1):
                 record.cycles.extend(self._run_cycles(plan.cycles, repetition, progress))
             if progress:
@@ -216,12 +220,6 @@ class ExperimentRunner:
             )
         return completed
 
-    def _measure_the_undisturbed_baseline(self, baseline_seconds: int) -> None:
-        if baseline_seconds <= 0:
-            return
-        logger.info("holding the link undisturbed for %ss to measure a baseline", baseline_seconds)
-        self.sleep(baseline_seconds)
-
     def _sleep_until(self, moment: datetime) -> None:
         remaining = (moment - self.now()).total_seconds()
         self.sleep(max(0.0, remaining))
@@ -232,12 +230,6 @@ class ExperimentRunner:
                 self.disruptor_by_cycle_kind[kind].restore(node_name)
             except Exception as error:
                 logger.error("could not restore %s after a %s cycle: %s", node_name, kind, error)
-
-
-def _protocol_of(traffic: Traffic) -> str | None:
-    if isinstance(traffic, NoTraffic):
-        return None
-    return traffic.protocol
 
 
 def utc_now() -> datetime:
