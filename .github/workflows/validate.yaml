@@ -52,19 +52,15 @@ jobs:
 
   go:
     runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        module: [service-probe]
     defaults:
       run:
-        working-directory: workloads/${{ matrix.module }}
+        working-directory: workloads/service-probe
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: "1.26"
-          cache-dependency-path: workloads/${{ matrix.module }}/go.mod
+          cache-dependency-path: workloads/service-probe/go.mod
       - run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
       - run: go vet ./...
       - run: go test ./...
@@ -72,7 +68,7 @@ jobs:
       - uses: golangci/golangci-lint-action@v8
         with:
           version: v2.13.1
-          working-directory: workloads/${{ matrix.module }}
+          working-directory: workloads/service-probe
 
   terraform:
     runs-on: ubuntu-24.04
