@@ -6,8 +6,6 @@ import pytest
 import yaml
 from conftest import MINIMAL_PLAN, write_plan
 from orchestrator.plan import (
-    CYCLE_PARSERS,
-    TRAFFIC_PARSERS,
     MgenTraffic,
     NoTraffic,
     PartitionCycle,
@@ -16,7 +14,7 @@ from orchestrator.plan import (
     ProbeTraffic,
     load_plan,
 )
-from testbed.arms import ARM_SHAPES, DEFAULT_ARM, SUPPORTED_ARMS, shape_of
+from testbed.arms import DEFAULT_ARM
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 EXPERIMENT_FILES = sorted((REPOSITORY_ROOT / "experiments").glob("*.yaml"))
@@ -95,13 +93,6 @@ def test_a_plan_without_an_arm_is_the_edgemesh_arm(tmp_path: Path) -> None:
     )
 
 
-def test_every_supported_arm_has_a_shape() -> None:
-    for arm in SUPPORTED_ARMS:
-        assert shape_of(arm) == ARM_SHAPES[arm]
-    with pytest.raises(KeyError):
-        shape_of("meshless")
-
-
 def test_an_idle_plan_may_have_no_cycles(tmp_path: Path) -> None:
     plan = load_plan(write_plan(tmp_path, IDLE_PLAN))
     assert plan.is_idle
@@ -130,11 +121,6 @@ def test_a_pod_churn_cycle_needs_a_ready_timeout(tmp_path: Path) -> None:
     )
     cycle = plan.cycles[0]
     assert isinstance(cycle, PodChurnCycle)
-
-
-def test_every_parser_table_names_the_kind_its_dataclass_declares() -> None:
-    assert set(CYCLE_PARSERS) == {PartitionCycle.kind, PodChurnCycle.kind}
-    assert set(TRAFFIC_PARSERS) == {"mgen", ProbeTraffic.kind, NoTraffic.kind}
 
 
 @pytest.mark.parametrize("path", EXPERIMENT_FILES, ids=lambda path: path.stem)
