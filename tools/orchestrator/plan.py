@@ -104,6 +104,7 @@ class ExperimentPlan:
         cycle_seconds = sum(cycle.expected_seconds for cycle in self.cycles)
         return self.baseline_seconds + self.repetitions * cycle_seconds
 
+
 # Loads the .yaml file for an experiment and returns its plan
 def load_plan(path: Path) -> ExperimentPlan:
     document = yaml.safe_load(path.read_text())

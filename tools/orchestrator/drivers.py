@@ -373,6 +373,7 @@ class SpooledMgenDriver:
     def _remote(self, node_name: str, command: str, timeout_seconds: int = COMMAND_TIMEOUT_SECONDS) -> str:
         return self.shell.read(node_name, command, timeout_seconds)
 
+
 # Writes one record per attempt
 @dataclass(frozen=True)
 class ProbeDriver:
