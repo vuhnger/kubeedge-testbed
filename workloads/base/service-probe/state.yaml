@@ -3,62 +3,41 @@ kind: DaemonSet
 metadata:
   name: service-state
   namespace: testbed-system
-  labels:
-    app.kubernetes.io/name: service-state
+  labels: {app.kubernetes.io/name: service-state}
 spec:
   selector:
-    matchLabels:
-      app.kubernetes.io/name: service-state
+    matchLabels: {app.kubernetes.io/name: service-state}
   template:
     metadata:
-      labels:
-        app.kubernetes.io/name: service-state
+      labels: {app.kubernetes.io/name: service-state}
     spec:
       hostNetwork: true
       dnsPolicy: Default
-      nodeSelector:
-        testbed.thesis.uio.no/role: edge
+      nodeSelector: {testbed.thesis.uio.no/role: edge}
       tolerations:
-        - key: node-role.kubernetes.io/edge
-          operator: Exists
-          effect: NoSchedule
+      - {key: node-role.kubernetes.io/edge, operator: Exists, effect: NoSchedule}
       containers:
-        - name: state
-          image: ghcr.io/vuhnger/service-probe
-          command:
-            - service-probe
-            - state
-          env:
-            - name: NODE_NAME
-              valueFrom:
-                fieldRef:
-                  fieldPath: spec.nodeName
-          resources:
-            requests:
-              cpu: 10m
-              memory: 16Mi
-            limits:
-              cpu: 100m
-              memory: 64Mi
-          securityContext:
-            runAsUser: 0
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop:
-                - ALL
-          volumeMounts:
-            - name: host-proc
-              mountPath: /host/proc
-              readOnly: true
-            - name: spool
-              mountPath: /srv/testbed
+      - name: state
+        image: ghcr.io/vuhnger/service-probe
+        command: [service-probe, state]
+        env:
+        - name: NODE_NAME
+          valueFrom:
+            fieldRef: {fieldPath: spec.nodeName}
+        resources:
+          requests: {cpu: 10m, memory: 16Mi}
+          limits: {cpu: 100m, memory: 64Mi}
+        securityContext:
+          runAsUser: 0
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: [ALL]
+        volumeMounts:
+        - {name: host-proc, mountPath: /host/proc, readOnly: true}
+        - {name: spool, mountPath: /srv/testbed}
       volumes:
-        - name: host-proc
-          hostPath:
-            path: /proc
-            type: Directory
-        - name: spool
-          hostPath:
-            path: /srv/testbed
-            type: DirectoryOrCreate
+      - name: host-proc
+        hostPath: {path: /proc, type: Directory}
+      - name: spool
+        hostPath: {path: /srv/testbed, type: DirectoryOrCreate}

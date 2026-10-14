@@ -3,58 +3,39 @@ kind: Deployment
 metadata:
   name: service-probe
   namespace: testbed-system
-  labels:
-    testbed.thesis.uio.no/schedules-on: edge
-    app.kubernetes.io/name: service-probe
+  labels: {testbed.thesis.uio.no/schedules-on: edge, app.kubernetes.io/name: service-probe}
 spec:
   replicas: 1
-  strategy:
-    type: Recreate
+  strategy: {type: Recreate}
   selector:
-    matchLabels:
-      app.kubernetes.io/name: service-probe
+    matchLabels: {app.kubernetes.io/name: service-probe}
   template:
     metadata:
-      labels:
-        app.kubernetes.io/name: service-probe
+      labels: {app.kubernetes.io/name: service-probe}
     spec:
-      nodeSelector:
-        testbed.thesis.uio.no/traffic-role: sender
+      nodeSelector: {testbed.thesis.uio.no/traffic-role: sender}
       tolerations:
-        - key: node-role.kubernetes.io/edge
-          operator: Exists
-          effect: NoSchedule
+      - {key: node-role.kubernetes.io/edge, operator: Exists, effect: NoSchedule}
       containers:
-        - name: probe
-          image: ghcr.io/vuhnger/service-probe
-          command:
-            - service-probe
-            - probe
-          env:
-            - name: NODE_NAME
-              valueFrom:
-                fieldRef:
-                  fieldPath: spec.nodeName
-          resources:
-            requests:
-              cpu: 10m
-              memory: 16Mi
-            limits:
-              cpu: 100m
-              memory: 64Mi
-          securityContext:
-            runAsUser: 65532
-            runAsGroup: 65532
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop:
-                - ALL
-          volumeMounts:
-            - name: spool
-              mountPath: /srv/testbed/probe
+      - name: probe
+        image: ghcr.io/vuhnger/service-probe
+        command: [service-probe, probe]
+        env:
+        - name: NODE_NAME
+          valueFrom:
+            fieldRef: {fieldPath: spec.nodeName}
+        resources:
+          requests: {cpu: 10m, memory: 16Mi}
+          limits: {cpu: 100m, memory: 64Mi}
+        securityContext:
+          runAsUser: 65532
+          runAsGroup: 65532
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: [ALL]
+        volumeMounts:
+        - {name: spool, mountPath: /srv/testbed/probe}
       volumes:
-        - name: spool
-          hostPath:
-            path: /srv/testbed/probe
-            type: DirectoryOrCreate
+      - name: spool
+        hostPath: {path: /srv/testbed/probe, type: DirectoryOrCreate}

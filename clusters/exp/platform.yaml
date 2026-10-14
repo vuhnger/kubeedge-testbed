@@ -1,15 +1,11 @@
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
-metadata:
-  name: platform
-  namespace: flux-system
+metadata: {name: platform, namespace: flux-system}
 spec:
   interval: 10m
   retryInterval: 1m
   timeout: 10m
   prune: true
   wait: true
-  sourceRef:
-    kind: GitRepository
-    name: flux-system
+  sourceRef: {kind: GitRepository, name: flux-system}
   path: ./platform/overlays/exp

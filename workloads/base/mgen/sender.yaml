@@ -3,55 +3,34 @@ kind: Deployment
 metadata:
   name: mgen-sender
   namespace: testbed-system
-  labels:
-    testbed.thesis.uio.no/schedules-on: edge
-    app.kubernetes.io/name: mgen-sender
-    testbed.thesis.uio.no/traffic-endpoint: mgen
+  labels: {testbed.thesis.uio.no/schedules-on: edge, app.kubernetes.io/name: mgen-sender, testbed.thesis.uio.no/traffic-endpoint: mgen}
 spec:
   replicas: 1
-  strategy:
-    type: Recreate
+  strategy: {type: Recreate}
   selector:
-    matchLabels:
-      app.kubernetes.io/name: mgen-sender
+    matchLabels: {app.kubernetes.io/name: mgen-sender}
   template:
     metadata:
-      labels:
-        app.kubernetes.io/name: mgen-sender
+      labels: {app.kubernetes.io/name: mgen-sender}
     spec:
-      nodeSelector:
-        testbed.thesis.uio.no/traffic-role: sender
+      nodeSelector: {testbed.thesis.uio.no/traffic-role: sender}
       tolerations:
-        - key: node-role.kubernetes.io/edge
-          operator: Exists
-          effect: NoSchedule
+      - {key: node-role.kubernetes.io/edge, operator: Exists, effect: NoSchedule}
       containers:
-        - name: mgen
-          image: ghcr.io/vuhnger/mgen
-          command:
-            - /usr/local/bin/wait-for-experiment
-          env:
-            - name: MGEN_INSTANCE
-              value: sender
-            - name: MGEN_TARGET_SERVICE
-              value: mgen-receiver.testbed-system.svc.cluster.local
-          resources:
-            requests:
-              cpu: 50m
-              memory: 32Mi
-            limits:
-              cpu: 300m
-              memory: 128Mi
-          volumeMounts:
-            - name: spool
-              mountPath: /srv/testbed/mgen
-            - name: scripts
-              mountPath: /etc/mgen
+      - name: mgen
+        image: ghcr.io/vuhnger/mgen
+        command: [/usr/local/bin/wait-for-experiment]
+        env:
+        - {name: MGEN_INSTANCE, value: sender}
+        - {name: MGEN_TARGET_SERVICE, value: mgen-receiver.testbed-system.svc.cluster.local}
+        resources:
+          requests: {cpu: 50m, memory: 32Mi}
+          limits: {cpu: 300m, memory: 128Mi}
+        volumeMounts:
+        - {name: spool, mountPath: /srv/testbed/mgen}
+        - {name: scripts, mountPath: /etc/mgen}
       volumes:
-        - name: spool
-          hostPath:
-            path: /srv/testbed/mgen
-            type: DirectoryOrCreate
-        - name: scripts
-          configMap:
-            name: mgen-scripts
+      - name: spool
+        hostPath: {path: /srv/testbed/mgen, type: DirectoryOrCreate}
+      - name: scripts
+        configMap: {name: mgen-scripts}

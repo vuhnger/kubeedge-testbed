@@ -3,64 +3,42 @@ kind: DaemonSet
 metadata:
   name: edge-metrics-collector
   namespace: testbed-system
-  labels:
-    testbed.thesis.uio.no/schedules-on: edge
-    app.kubernetes.io/name: edge-metrics-collector
+  labels: {testbed.thesis.uio.no/schedules-on: edge, app.kubernetes.io/name: edge-metrics-collector}
 spec:
   selector:
-    matchLabels:
-      app.kubernetes.io/name: edge-metrics-collector
+    matchLabels: {app.kubernetes.io/name: edge-metrics-collector}
   template:
     metadata:
-      labels:
-        app.kubernetes.io/name: edge-metrics-collector
+      labels: {app.kubernetes.io/name: edge-metrics-collector}
     spec:
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet
-      nodeSelector:
-        testbed.thesis.uio.no/role: edge
+      nodeSelector: {testbed.thesis.uio.no/role: edge}
       tolerations:
-        - key: node-role.kubernetes.io/edge
-          operator: Exists
-          effect: NoSchedule
+      - {key: node-role.kubernetes.io/edge, operator: Exists, effect: NoSchedule}
       containers:
-        - name: collector
-          image: ghcr.io/vuhnger/service-probe
-          command:
-            - service-probe
-            - collect
-          env:
-            - name: NODE_NAME
-              valueFrom:
-                fieldRef:
-                  fieldPath: spec.nodeName
-          resources:
-            requests:
-              cpu: 10m
-              memory: 16Mi
-            limits:
-              cpu: 100m
-              memory: 64Mi
-          securityContext:
-            runAsUser: 65532
-            runAsGroup: 65532
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop:
-                - ALL
-          volumeMounts:
-            - name: host-proc
-              mountPath: /host/proc
-              readOnly: true
-            - name: spool
-              mountPath: /srv/testbed
+      - name: collector
+        image: ghcr.io/vuhnger/service-probe
+        command: [service-probe, collect]
+        env:
+        - name: NODE_NAME
+          valueFrom:
+            fieldRef: {fieldPath: spec.nodeName}
+        resources:
+          requests: {cpu: 10m, memory: 16Mi}
+          limits: {cpu: 100m, memory: 64Mi}
+        securityContext:
+          runAsUser: 65532
+          runAsGroup: 65532
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: [ALL]
+        volumeMounts:
+        - {name: host-proc, mountPath: /host/proc, readOnly: true}
+        - {name: spool, mountPath: /srv/testbed}
       volumes:
-        - name: host-proc
-          hostPath:
-            path: /proc
-            type: Directory
-        - name: spool
-          hostPath:
-            path: /srv/testbed
-            type: DirectoryOrCreate
+      - name: host-proc
+        hostPath: {path: /proc, type: Directory}
+      - name: spool
+        hostPath: {path: /srv/testbed, type: DirectoryOrCreate}

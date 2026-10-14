@@ -1,9 +1,7 @@
 apiVersion: v1
 kind: Namespace
-metadata:
-  name: kubeedge
+metadata: {name: kubeedge}
 ---
 apiVersion: v1
 kind: Namespace
-metadata:
-  name: testbed-system
+metadata: {name: testbed-system}

@@ -1,15 +1,7 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
-
-resources:
-  - receiver.yaml
-  - sender.yaml
-
+resources: [receiver.yaml, sender.yaml]
 configMapGenerator:
-  - name: mgen-scripts
-    namespace: testbed-system
-    files:
-      - scripts/constant-udp.mgn
-      - scripts/constant-tcp.mgn
-      - scripts/receiver.mgn
-      - scripts/bursty-udp.mgn
+- name: mgen-scripts
+  namespace: testbed-system
+  files: [scripts/constant-udp.mgn, scripts/constant-tcp.mgn, scripts/receiver.mgn, scripts/bursty-udp.mgn]
