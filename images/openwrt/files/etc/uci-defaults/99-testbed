@@ -83,14 +83,8 @@ allow_container_traffic
 require_key_based_ssh
 provide_localtime_as_a_file
 
-enable_service_or_fail() {
-    script="/etc/init.d/$1"
-    [ -x "${script}" ] || return 1
-    "${script}" enable
-}
-
-enable_service_or_fail containerd || echo 'testbed: containerd init script missing' >> /root/testbed-provisioning.log
-enable_service_or_fail chronyd || echo 'testbed: chronyd init script missing' >> /root/testbed-provisioning.log
-enable_service_or_fail netem-warden || echo 'testbed: netem-warden init script missing' >> /root/testbed-provisioning.log
+for service in containerd chronyd netem-warden; do
+    /etc/init.d/${service} enable || echo "testbed: ${service} init script missing" >> /root/testbed-provisioning.log
+done
 
 exit 0
