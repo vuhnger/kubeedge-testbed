@@ -5,7 +5,10 @@ CREATE TABLE IF NOT EXISTS experiment_run (
     started_at       TIMESTAMPTZ NOT NULL,
     finished_at      TIMESTAMPTZ,
     git_revision     TEXT,
-    edge_image_tag   TEXT
+    edge_image_tag   TEXT,
+    arm              TEXT NOT NULL DEFAULT 'edgemesh',
+    traffic_kind     TEXT NOT NULL DEFAULT 'mgen',
+    protocol         TEXT
 );
 
 CREATE TABLE IF NOT EXISTS run_window (
@@ -14,6 +17,8 @@ CREATE TABLE IF NOT EXISTS run_window (
     target_node      TEXT NOT NULL,
     impaired_at      TIMESTAMPTZ NOT NULL,
     recovered_at     TIMESTAMPTZ NOT NULL,
+    kind             TEXT NOT NULL DEFAULT 'partition',
+    recovery_observed BOOLEAN NOT NULL DEFAULT false,
     PRIMARY KEY (run_id, repetition, target_node, impaired_at)
 );
 
@@ -40,6 +45,9 @@ CREATE TABLE IF NOT EXISTS node_sample (
     cpu_total_jiffies       BIGINT NOT NULL,
     memory_total_bytes      BIGINT NOT NULL,
     memory_available_bytes  BIGINT NOT NULL,
+    storage_path            TEXT,
+    storage_total_bytes     BIGINT,
+    storage_free_bytes      BIGINT,
     PRIMARY KEY (run_id, node, observed_at)
 );
 
@@ -57,11 +65,6 @@ CREATE TABLE IF NOT EXISTS interface_sample (
     PRIMARY KEY (run_id, node, observed_at, interface)
 );
 
-ALTER TABLE node_sample
-    ADD COLUMN IF NOT EXISTS storage_path TEXT,
-    ADD COLUMN IF NOT EXISTS storage_total_bytes BIGINT,
-    ADD COLUMN IF NOT EXISTS storage_free_bytes BIGINT;
-
 CREATE TABLE IF NOT EXISTS process_sample (
     run_id           TEXT NOT NULL REFERENCES experiment_run (run_id) ON DELETE CASCADE,
     node             TEXT NOT NULL,
@@ -74,15 +77,6 @@ CREATE TABLE IF NOT EXISTS process_sample (
 );
 
 CREATE INDEX IF NOT EXISTS process_sample_run_process ON process_sample (run_id, process);
-
-ALTER TABLE experiment_run
-    ADD COLUMN IF NOT EXISTS arm TEXT NOT NULL DEFAULT 'edgemesh',
-    ADD COLUMN IF NOT EXISTS traffic_kind TEXT NOT NULL DEFAULT 'mgen',
-    ADD COLUMN IF NOT EXISTS protocol TEXT;
-
-ALTER TABLE run_window
-    ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'partition',
-    ADD COLUMN IF NOT EXISTS recovery_observed BOOLEAN NOT NULL DEFAULT false;
 
 CREATE TABLE IF NOT EXISTS probe_sample (
     run_id                    TEXT NOT NULL REFERENCES experiment_run (run_id) ON DELETE CASCADE,
