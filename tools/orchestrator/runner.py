@@ -4,7 +4,7 @@ import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Protocol
+from typing import Protocol, cast
 
 from .cluster import KubectlClusterStateProbe, require_cluster_to_match
 from .disruptions import Outage
@@ -101,11 +101,13 @@ class TrafficDriver(Protocol):
 
     def stop(self) -> None: ...
 
+    def collect_logs(self, destination_directory: str) -> list[str]: ...
+
+
+class CountingTrafficDriver(TrafficDriver, Protocol):
     def packets_sent(self) -> int: ...
 
     def packets_received(self) -> int: ...
-
-    def collect_logs(self, destination_directory: str) -> list[str]: ...
 
 
 @dataclass(frozen=True)
@@ -167,10 +169,11 @@ class ExperimentRunner:
     def _start(self, traffic: Traffic) -> tuple[TrafficDriver | None, SenderProgress | None]:
         match traffic:
             case MgenTraffic():
-                self.traffic_driver.start(traffic.script, traffic.duration_seconds)
-                return self.traffic_driver, SenderProgress(
-                    packets_sent=self.traffic_driver.packets_sent,
-                    packets_received=self.traffic_driver.packets_received,
+                driver = cast(CountingTrafficDriver, self.traffic_driver)
+                driver.start(traffic.script, traffic.duration_seconds)
+                return driver, SenderProgress(
+                    packets_sent=driver.packets_sent,
+                    packets_received=driver.packets_received,
                     sleep=self.sleep,
                 )
             case ProbeTraffic():

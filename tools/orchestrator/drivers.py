@@ -342,12 +342,6 @@ class ProbeDriver:
     def stop(self) -> None:
         return None
 
-    def packets_sent(self) -> int:
-        return 0
-
-    def packets_received(self) -> int:
-        return 0
-
     def collect_logs(self, destination_directory: str) -> list[str]:
         spooled = f"{self.spool_directory}/{self.run_id}.ndjson"
         return _write_each(
