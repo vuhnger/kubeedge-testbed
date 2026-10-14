@@ -62,6 +62,7 @@ def _inventory_arguments(command: argparse.ArgumentParser) -> None:
     command.add_argument("--environment", required=True)
     command.add_argument("--into", type=Path, required=True)
 
+
 # Loads the plan and the corresponding environment
 def _run(arguments: argparse.Namespace) -> int:
     repository_root = arguments.repository_root.resolve()
