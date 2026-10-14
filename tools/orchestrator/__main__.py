@@ -13,11 +13,10 @@ from analysis.queries import MixedProtocols, UnknownRun, read_run
 from analysis.report import as_markdown
 
 from .cluster import ArmMismatch
-from .database import DatabaseError, cursor_for_the_testbed_database
 from .drivers import CommandFailed
 from .plan import PlanError, load_plan
 from .runner import utc_now
-from .store import StoreError, apply_schema, store_run
+from .store import StoreError, apply_schema, database_cursor, store_run
 from .wiring import WiringError, load_environment
 
 EXPECTED_FAILURES = (
@@ -26,7 +25,6 @@ EXPECTED_FAILURES = (
     WiringError,
     CommandFailed,
     ArmMismatch,
-    DatabaseError,
     StoreError,
     UnknownRun,
     MixedProtocols,
@@ -91,7 +89,7 @@ def _run(arguments: argparse.Namespace) -> int:
 
 
 def _apply_schema(_arguments: argparse.Namespace) -> int:
-    with cursor_for_the_testbed_database() as cursor:
+    with database_cursor() as cursor:
         apply_schema(cursor, Path.cwd())
 
     sys.stdout.write("schema applied\n")
@@ -99,7 +97,7 @@ def _apply_schema(_arguments: argparse.Namespace) -> int:
 
 
 def _ingest(arguments: argparse.Namespace) -> int:
-    with cursor_for_the_testbed_database() as cursor:
+    with database_cursor() as cursor:
         run_id = store_run(cursor, arguments.results_directory)
 
     sys.stdout.write(f"stored {run_id}\n")
@@ -107,7 +105,7 @@ def _ingest(arguments: argparse.Namespace) -> int:
 
 
 def _analysis_of(arguments: argparse.Namespace):
-    with cursor_for_the_testbed_database() as cursor:
+    with database_cursor() as cursor:
         return analyse(read_run(cursor, arguments.run_id, arguments.protocol))
 
 
