@@ -1,157 +1,40 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import datetime
+from collections import namedtuple
 
 from testbed.arms import DEFAULT_ARM
 
-SCHEDULED_PARTITION = "partition"
-
-
-PacketKey = tuple[str, int, int]
-
-
-@dataclass(frozen=True)
-class SentPacket:
-    protocol: str
-    flow: int
-    sequence: int
-    sent_at: datetime
-    size_bytes: int | None = None
-
-    @property
-    def key(self) -> PacketKey:
-        return (self.protocol, self.flow, self.sequence)
-
-
-@dataclass(frozen=True)
-class ReceivedPacket:
-    protocol: str
-    flow: int
-    sequence: int
-    received_at: datetime
-
-    @property
-    def key(self) -> PacketKey:
-        return (self.protocol, self.flow, self.sequence)
-
-
-@dataclass(frozen=True)
-class PartitionWindow:
-    repetition: int
-    target_node: str
-    impaired_at: datetime
-    recovered_at: datetime
-    kind: str = SCHEDULED_PARTITION
-    recovery_observed: bool = False
-
-    @property
-    def injected_seconds(self) -> float:
-        return (self.recovered_at - self.impaired_at).total_seconds()
-
-
-@dataclass(frozen=True)
-class ProbeAttempt:
-    node: str
-    sequence: int
-    sent_at: datetime
-    monotonic_millis: int
-    transport: str
-    outcome: str | None
-    failed_phase: str | None
-    responder_pod: str | None
-    responder_ip: str | None
-    responder_node: str | None
-
-
-@dataclass(frozen=True)
-class DnsAnswer:
-    address: str | None
-
-
-@dataclass(frozen=True)
-class EndpointAddress:
-    address: str | None
-    pod: str | None
-    endpoint_node: str | None
-    ready: bool | None
-
-
-@dataclass(frozen=True)
-class MeshPeer:
-    peer: str | None
-    direction: str | None
-    retransmits: int | None
-
-
-@dataclass(frozen=True)
-class ConntrackEntry:
-    original_source: str | None
-    original_source_port: int | None
-    original_destination: str | None
-    original_destination_port: int | None
-    unreplied: bool | None
-
-
-@dataclass(frozen=True)
-class StateSample:
-    node: str
-    layer: str
-    observed_at: datetime
-    monotonic_millis: int
-    error_class: str | None
-    dns_answers: tuple[DnsAnswer, ...] = ()
-    endpoint_addresses: tuple[EndpointAddress, ...] = ()
-    mesh_peers: tuple[MeshPeer, ...] = ()
-    conntrack_entries: tuple[ConntrackEntry, ...] = ()
-
-
-@dataclass(frozen=True)
-class ResourceSample:
-    node: str
-    observed_at: datetime
-    cpu_busy_jiffies: int
-    cpu_total_jiffies: int
-    memory_total_bytes: int
-    memory_available_bytes: int
-    storage_total_bytes: int | None = None
-    storage_free_bytes: int | None = None
-
-
-@dataclass(frozen=True)
-class ProcessSample:
-    node: str
-    observed_at: datetime
-    process: str
-    process_count: int
-    memory_bytes: int
-    metric: str
-
-
-@dataclass(frozen=True)
-class InterfaceSample:
-    node: str
-    interface: str
-    observed_at: datetime
-    received_bytes: int
-    received_drops: int
-    sent_bytes: int
-    sent_drops: int
-
-
-@dataclass(frozen=True)
-class RunObservations:
-    run_id: str
-    plan: str
-    environment: str
-    started_at: datetime
-    sent: tuple[SentPacket, ...] = ()
-    received: tuple[ReceivedPacket, ...] = ()
-    windows: tuple[PartitionWindow, ...] = ()
-    resources: tuple[ResourceSample, ...] = ()
-    interfaces: tuple[InterfaceSample, ...] = ()
-    processes: tuple[ProcessSample, ...] = ()
-    attempts: tuple[ProbeAttempt, ...] = ()
-    states: tuple[StateSample, ...] = ()
-    arm: str = DEFAULT_ARM
-    protocol: str | None = None
+SentPacket = namedtuple("SentPacket", "protocol flow sequence sent_at")
+ReceivedPacket = namedtuple("ReceivedPacket", "protocol flow sequence received_at")
+PartitionWindow = namedtuple("PartitionWindow", "repetition target_node impaired_at recovered_at")
+ProbeAttempt = namedtuple("ProbeAttempt", "node sent_at monotonic_millis outcome responder_pod responder_ip")
+ResourceSample = namedtuple(
+    "ResourceSample",
+    "node observed_at cpu_busy_jiffies cpu_total_jiffies memory_total_bytes memory_available_bytes "
+    "storage_total_bytes storage_free_bytes",
+    defaults=(None, None),
+)
+ProcessSample = namedtuple("ProcessSample", "node observed_at process process_count memory_bytes metric")
+InterfaceSample = namedtuple(
+    "InterfaceSample", "node interface observed_at received_bytes received_drops sent_bytes sent_drops"
+)
+DnsAnswer = namedtuple("DnsAnswer", "node observed_at address")
+EndpointAddress = namedtuple("EndpointAddress", "node observed_at address pod ready")
+MeshPeer = namedtuple("MeshPeer", "node observed_at peer direction retransmits")
+ConntrackEntry = namedtuple(
+    "ConntrackEntry",
+    "node observed_at original_source original_source_port original_destination "
+    "original_destination_port unreplied",
+)
+StateSample = namedtuple(
+    "StateSample",
+    "node layer observed_at monotonic_millis error_class dns_answers endpoint_addresses mesh_peers "
+    "conntrack_entries",
+    defaults=((), (), (), ()),
+)
+RunObservations = namedtuple(
+    "RunObservations",
+    "run_id plan environment started_at sent received windows resources interfaces processes attempts "
+    "states arm protocol",
+    defaults=((),) * 8 + (DEFAULT_ARM, None),
+)
