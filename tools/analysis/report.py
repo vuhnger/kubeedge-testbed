@@ -1,30 +1,56 @@
 from __future__ import annotations
 
-from .convergence import (
+from .metrics import (
     ENDPOINT_VIEW_MAX_AGE_SECONDS,
+    LARGEST_CREDIBLE_CLOCK_SPREAD_SECONDS,
+    SMALLEST_SAMPLE_WORTH_SUMMARISING,
     STABLE_SUCCESS_RATIO,
     STABLE_WINDOW_SECONDS,
 )
-from .formatting import (
-    UNDEFINED,
-    WHAT_THE_STORAGE_NUMBER_MEANS,
-    distribution_summary,
-    mebibytes,
-    median_of,
-    number,
-    seconds,
-    table,
+
+UNDEFINED = "n/a"
+BYTES_IN_A_MEBIBYTE = 1024 * 1024
+
+WHAT_THE_STORAGE_NUMBER_MEANS = (
+    "Read the level, not the slope. The traffic generator writes its own packet log to this same "
+    "filesystem, and that log accounts for almost all of the growth inside a run, so the rise is "
+    "the instrument rather than a cost KubeEdge or EdgeMesh imposes."
 )
-from .metrics import (
-    LARGEST_CREDIBLE_ONE_WAY_DELAY_SECONDS,
-    Delivery,
-    NodeCost,
-    RunAnalysis,
-)
-from .statistics import SMALLEST_SAMPLE_WORTH_SUMMARISING, Distribution
 
 
-def as_markdown(analysis: RunAnalysis) -> str:
+def seconds(value):
+    return UNDEFINED if value is None else f"{value:.3f}"
+
+
+def mebibytes(value):
+    return UNDEFINED if value is None else f"{value / BYTES_IN_A_MEBIBYTE:.0f}"
+
+
+def number(value):
+    return UNDEFINED if value is None else f"{value:.6g}"
+
+
+def table(headers, rows, numeric_from=None):
+    text_columns = len(headers) if numeric_from is None else numeric_from
+    alignment = ["---"] * text_columns + ["---:"] * (len(headers) - text_columns)
+    return "\n".join(f"| {' | '.join(map(str, cells))} |" for cells in [headers, alignment, *rows])
+
+
+def _distribution_line(label, distribution):
+    if distribution is None:
+        return f"{label}: {UNDEFINED} (too few samples)."
+    return (
+        f"{label}: n={distribution.count}, min {distribution.minimum:.6g}, "
+        f"median {distribution.median:.6g}, p95 {distribution.p95:.6g}, "
+        f"p99 {distribution.p99:.6g}, max {distribution.maximum:.6g}."
+    )
+
+
+def _unmeasured(title, message):
+    return f"## {title}\n\n{message}"
+
+
+def as_markdown(analysis):
     sections = [
         f"# {analysis.run_id}",
         f"Plan `{analysis.plan}` on `{analysis.environment}`, arm `{analysis.arm}`, "
@@ -44,7 +70,7 @@ def as_markdown(analysis: RunAnalysis) -> str:
     return "\n\n".join(section for section in sections if section) + "\n"
 
 
-def _what_was_measured(analysis: RunAnalysis) -> str:
+def _what_was_measured(analysis):
     nodes = sorted({window.target_node for window in analysis.windows})
     impaired = f", all of them on {', '.join(nodes)}" if nodes else ""
     return "\n".join(
@@ -68,7 +94,13 @@ def _what_was_measured(analysis: RunAnalysis) -> str:
     )
 
 
-def _delivery_section(analysis: RunAnalysis) -> str:
+def _delivery_row(scope, delivery):
+    sent, delivered = delivery
+    ratio = f"{delivered / sent:.4f}" if sent else UNDEFINED
+    return scope, sent, delivered if sent else UNDEFINED, sent - delivered, ratio
+
+
+def _delivery_section(analysis):
     deliveries = [("whole run", analysis.overall)]
     for window in analysis.windows:
         deliveries += [
@@ -76,7 +108,6 @@ def _delivery_section(analysis: RunAnalysis) -> str:
             (f"repetition {window.repetition}, partitioned", window.during),
             (f"repetition {window.repetition}, after", window.after),
         ]
-
     bursts = analysis.loss_bursts
     return "\n".join(
         [
@@ -88,30 +119,30 @@ def _delivery_section(analysis: RunAnalysis) -> str:
                 numeric_from=1,
             ),
             "",
-            f"Losses arrived in {bursts.burst_count} bursts, the longest {bursts.longest_burst} packets.",
+            f"Losses arrived in {bursts.count} bursts, the longest {bursts.longest} packets.",
             _distribution_line("Burst length in packets", bursts.lengths),
         ]
     )
 
 
-def _delivery_row(scope: str, delivery: Delivery) -> tuple[object, ...]:
-    ratio = delivery.delivery_ratio
-    shown = UNDEFINED if ratio is None else f"{ratio:.4f}"
-    delivered = UNDEFINED if delivery.sent == 0 else delivery.delivered
-    return scope, delivery.sent, delivered, delivery.lost, shown
-
-
-def _outage_section(analysis: RunAnalysis) -> str:
+def _outage_section(analysis):
     windows = [
         (
             window.repetition,
             window.target_node,
-            f"{window.injected_seconds:.1f}",
-            seconds(window.observed_outage_seconds),
-            seconds(window.recovery_seconds),
+            f"{window.injected:.1f}",
+            seconds(window.outage),
+            seconds(window.recovery),
         )
         for window in analysis.windows
     ]
+    unrecovered = sum(1 for window in analysis.windows if window.recovery is None)
+    never = (
+        f", taken over the impairments delivery recovered from; in {unrecovered} of "
+        f"{len(analysis.windows)} it never resumed, and those are not in the median"
+        if unrecovered
+        else ""
+    )
     return "\n".join(
         [
             "## Outage and recovery",
@@ -122,51 +153,46 @@ def _outage_section(analysis: RunAnalysis) -> str:
                 numeric_from=2,
             ),
             "",
-            f"Median observed outage: {seconds(analysis.median_observed_outage_seconds)}.",
-            f"Median recovery after the impairment expired: {seconds(analysis.median_recovery_seconds)}"
-            f"{_never_recovered_clause(analysis)}.",
+            f"Median observed outage: {seconds(analysis.median_outage)}.",
+            f"Median recovery after the impairment expired: {seconds(analysis.median_recovery)}{never}.",
         ]
     )
 
 
-def _never_recovered_clause(analysis: RunAnalysis) -> str:
-    unrecovered = sum(1 for window in analysis.windows if window.recovery_seconds is None)
-    if unrecovered == 0:
-        return ""
-    return (
-        f", taken over the impairments delivery recovered from; in {unrecovered} of "
-        f"{len(analysis.windows)} it never resumed, and those are not in the median"
-    )
-
-
-def _delay_section(analysis: RunAnalysis) -> str:
+def _delay_section(analysis):
     variation = analysis.delay_variation
     lines = [
         "## Delay",
         "",
-        f"Matched packets: {variation.matched_packets}.",
-        f"Smallest observed send-to-receive difference: "
-        f"{seconds(variation.clock_offset_estimate_seconds)}. It carries the clock offset "
-        "between the two nodes and is not a one-way delay.",
+        f"Matched packets: {variation.matched}.",
+        f"Smallest observed send-to-receive difference: {seconds(variation.offset)}. It carries the "
+        "clock offset between the two nodes and is not a one-way delay.",
     ]
-
-    if variation.clock_stepped_during_the_run:
+    if variation.stepped:
         lines.append(
             "No delay is reported for this run. The spread between the earliest and the latest "
-            f"apparent delay exceeds {LARGEST_CREDIBLE_ONE_WAY_DELAY_SECONDS:.0f}s, which no path "
+            f"apparent delay exceeds {LARGEST_CREDIBLE_CLOCK_SPREAD_SECONDS:.0f}s, which no path "
             "in this testbed can produce, so one of the two clocks was stepped while the run was "
             "in flight. Delivery and outage still hold, because they are decided by sequence "
             "number rather than by time."
         )
-        return "\n".join(lines)
-
-    lines.append(
-        _distribution_line("Delay above that smallest difference, in seconds", variation.excess_delay_seconds)
-    )
+    else:
+        lines.append(_distribution_line("Delay above that smallest difference, in seconds", variation.excess))
     return "\n".join(lines)
 
 
-def _cost_section(analysis: RunAnalysis) -> str:
+def _storage_line(cost):
+    if cost.storage is None:
+        return (
+            "Storage used in bytes: unmeasured rather than zero. This run was collected before "
+            "the node collector sampled statfs, so nothing can be said about disk here."
+        )
+    return "\n".join(
+        [_distribution_line("Storage used in bytes", cost.storage), WHAT_THE_STORAGE_NUMBER_MEANS]
+    )
+
+
+def _cost_section(analysis):
     if not analysis.node_costs:
         return _unmeasured(
             "Cost on the nodes",
@@ -179,28 +205,14 @@ def _cost_section(analysis: RunAnalysis) -> str:
         rows += [
             f"### {cost.node}",
             f"Intervals: {cost.intervals}.",
-            _distribution_line("CPU busy fraction", cost.cpu_busy_fraction),
-            _distribution_line("Memory used in bytes", cost.memory_used_bytes),
+            _distribution_line("CPU busy fraction", cost.cpu),
+            _distribution_line("Memory used in bytes", cost.memory),
             _storage_line(cost),
         ]
     return "\n".join(rows)
 
 
-def _storage_line(cost: NodeCost) -> str:
-    if cost.storage_used_bytes is None:
-        return (
-            "Storage used in bytes: unmeasured rather than zero. This run was collected before "
-            "the node collector sampled statfs, so nothing can be said about disk here."
-        )
-    return "\n".join(
-        [
-            _distribution_line("Storage used in bytes", cost.storage_used_bytes),
-            WHAT_THE_STORAGE_NUMBER_MEANS,
-        ]
-    )
-
-
-def _memory_breakdown_section(analysis: RunAnalysis) -> str:
+def _memory_breakdown_section(analysis):
     if not analysis.memory_breakdowns:
         return _unmeasured(
             "Memory per program",
@@ -214,16 +226,13 @@ def _memory_breakdown_section(analysis: RunAnalysis) -> str:
             f"### {breakdown.node}",
             "",
             f"Metric: {breakdown.metric}. Attributed to a program: "
-            f"{mebibytes(breakdown.attributed_bytes)} MiB. The node reports "
-            f"{mebibytes(breakdown.node_used_bytes)} MiB in use, leaving "
-            f"{mebibytes(breakdown.unattributed_bytes)} MiB in the kernel, the page cache and tmpfs.",
+            f"{mebibytes(breakdown.attributed)} MiB. The node reports "
+            f"{mebibytes(breakdown.node_used)} MiB in use, leaving "
+            f"{mebibytes(breakdown.unattributed)} MiB in the kernel, the page cache and tmpfs.",
             "",
             table(
                 ("program", "processes", "memory MiB"),
-                (
-                    (process.process, process.process_count, mebibytes(median_of(process.memory_bytes)))
-                    for process in breakdown.processes
-                ),
+                ((name, count, mebibytes(median)) for name, count, median in breakdown.processes),
                 numeric_from=1,
             ),
             "",
@@ -231,23 +240,15 @@ def _memory_breakdown_section(analysis: RunAnalysis) -> str:
     return "\n".join(rows).rstrip()
 
 
-def _control_traffic_section(analysis: RunAnalysis) -> str:
+def _control_traffic_section(analysis):
     if not analysis.interface_costs:
         return _unmeasured(
             "Traffic on the node interfaces",
             "No interface samples were ingested for this run, so control traffic is "
             "unmeasured rather than absent.",
         )
-
     interfaces = [
-        (
-            cost.node,
-            cost.interface,
-            cost.intervals,
-            number(median_of(cost.sent_bytes_per_second)),
-            number(median_of(cost.received_bytes_per_second)),
-            cost.dropped_packets,
-        )
+        (cost.node, cost.interface, cost.intervals, number(cost.sent), number(cost.received), cost.dropped)
         for cost in analysis.interface_costs
     ]
     return "\n".join(
@@ -274,23 +275,19 @@ def _control_traffic_section(analysis: RunAnalysis) -> str:
     )
 
 
-def _shape_section(analysis: RunAnalysis) -> str:
+def _shape_section(analysis):
     if not analysis.windows:
         return ""
     rows = ["## Delivered packets per second around each partition", ""]
     for window in analysis.windows:
         rows.append(f"### repetition {window.repetition}")
         rows.append(
-            table(
-                ("second relative to the impairment", "delivered"),
-                window.delivered_per_second,
-                numeric_from=0,
-            )
+            table(("second relative to the impairment", "delivered"), window.per_second, numeric_from=0)
         )
     return "\n".join(rows)
 
 
-def _correctness_section(analysis: RunAnalysis) -> str:
+def _correctness_section(analysis):
     convergence = analysis.convergence
     if convergence is None:
         return ""
@@ -301,8 +298,8 @@ def _correctness_section(analysis: RunAnalysis) -> str:
             seconds(ladder.t_first_success),
             seconds(ladder.t_first_correct),
             seconds(ladder.t_stable),
-            ladder.wrong_backend_attempts,
-            ladder.unknown_backend_attempts,
+            ladder.wrong,
+            ladder.unknown,
         )
         for ladder in convergence.ladders
     ]
@@ -324,40 +321,36 @@ def _correctness_section(analysis: RunAnalysis) -> str:
                 numeric_from=2,
             ),
             "",
-            f"Median first success: {seconds(convergence.median_first_success_seconds)}. "
-            f"Median first correct: {seconds(convergence.median_first_correct_seconds)}. "
-            f"Median stable: {seconds(convergence.median_stable_seconds)}.",
-            _correctness_caveats(),
+            f"Median first success: {seconds(convergence.first_success)}. "
+            f"Median first correct: {seconds(convergence.first_correct)}. "
+            f"Median stable: {seconds(convergence.stable)}.",
+            "A response counts as correct only when it succeeds and the responder's IP is a ready "
+            "endpoint in the sender's own view at the time, so a stale answer from a pod EdgeMesh has "
+            "already dropped is a wrong backend, not a recovery. Stability is the first attempt after "
+            f"the last trailing {STABLE_WINDOW_SECONDS:.0f}s window whose success ratio stayed at "
+            f"{STABLE_SUCCESS_RATIO:.2f} with no wrong backend, and it is only reported once a further "
+            f"{STABLE_WINDOW_SECONDS:.0f}s of attempts confirm it held. An endpoints view older than "
+            f"{ENDPOINT_VIEW_MAX_AGE_SECONDS:.0f}s cannot say whether a backend was right, so those "
+            "responses are counted as unknown rather than correct. A success can still land before the "
+            "MetaServer's 3s list deadline has repopulated the endpoints, which is why first success "
+            "leads first correct.",
         ]
     )
 
 
-def _correctness_caveats() -> str:
-    return (
-        f"A response counts as correct only when it succeeds and the responder's IP is a ready "
-        f"endpoint in the sender's own view at the time, so a stale answer from a pod EdgeMesh has "
-        f"already dropped is a wrong backend, not a recovery. Stability is the first attempt after "
-        f"the last trailing {STABLE_WINDOW_SECONDS:.0f}s window whose success ratio stayed at "
-        f"{STABLE_SUCCESS_RATIO:.2f} with no wrong backend, and it is only reported once a further "
-        f"{STABLE_WINDOW_SECONDS:.0f}s of attempts confirm it held. An endpoints view older than "
-        f"{ENDPOINT_VIEW_MAX_AGE_SECONDS:.0f}s cannot say whether a backend was right, so those "
-        f"responses are counted as unknown rather than correct. A success can still land before the "
-        f"MetaServer's 3s list deadline has repopulated the endpoints, which is why first success "
-        f"leads first correct."
-    )
+def _settling_cell(value, reason):
+    if value is not None:
+        return seconds(value)
+    return UNDEFINED if reason is None else f"{UNDEFINED} ({reason})"
 
 
-def _attribution_section(analysis: RunAnalysis) -> str:
+def _attribution_section(analysis):
     convergence = analysis.convergence
     if convergence is None:
         return ""
     layers = [
-        (
-            layer.layer,
-            _settling_cell(layer.sender_seconds, layer.reason),
-            _settling_cell(layer.target_seconds, layer.reason),
-        )
-        for layer in convergence.layer_medians
+        (layer, _settling_cell(sender, reason), _settling_cell(target, reason))
+        for layer, sender, target, reason in convergence.layers
     ]
     return "\n".join(
         [
@@ -365,32 +358,18 @@ def _attribution_section(analysis: RunAnalysis) -> str:
             "",
             table(("layer", "sender s", "target s"), layers, numeric_from=1),
             "",
-            _attribution_caveats(),
+            "Each layer settles at the first sample after recovery that matches every later sample in "
+            "the span and carries no error, taken per node and reported for the sender and the target. "
+            "Conntrack is scoped to the flows this run touches, and on the sender the reply tuple points "
+            "at the EdgeMesh proxy rather than at the responder pod, so the entry that clears is the "
+            "proxy's, not an end-to-end path. A layer blanked as "
+            "`n/a (clock_stepped_during_the_run)` had its monotonic and wall clocks disagree by more "
+            "than a second on that node, which makes every relative time on it untrustworthy.",
         ]
     )
 
 
-def _settling_cell(value: float | None, reason: str | None) -> str:
-    if value is not None:
-        return seconds(value)
-    if reason is not None:
-        return f"{UNDEFINED} ({reason})"
-    return UNDEFINED
-
-
-def _attribution_caveats() -> str:
-    return (
-        "Each layer settles at the first sample after recovery that matches every later sample in "
-        "the span and carries no error, taken per node and reported for the sender and the target. "
-        "Conntrack is scoped to the flows this run touches, and on the sender the reply tuple points "
-        "at the EdgeMesh proxy rather than at the responder pod, so the entry that clears is the "
-        "proxy's, not an end-to-end path. A layer blanked as "
-        "`n/a (clock_stepped_during_the_run)` had its monotonic and wall clocks disagree by more "
-        "than a second on that node, which makes every relative time on it untrustworthy."
-    )
-
-
-def _caveats() -> str:
+def _caveats():
     return "\n".join(
         [
             "## How to read this",
@@ -410,11 +389,3 @@ def _caveats() -> str:
             "not mean nothing arrived.",
         ]
     )
-
-
-def _unmeasured(title: str, message: str) -> str:
-    return f"## {title}\n\n{message}"
-
-
-def _distribution_line(label: str, distribution: Distribution | None) -> str:
-    return f"{label}: {distribution_summary(distribution)}."

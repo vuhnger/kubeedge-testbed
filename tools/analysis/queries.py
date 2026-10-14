@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
-from datetime import datetime
-from typing import Any
+from collections import defaultdict
 
 from .observations import (
     ConntrackEntry,
@@ -27,200 +25,86 @@ class UnknownRun(LookupError):
 
 
 class MixedProtocols(ValueError):
-    def __init__(self, run_id: str, protocols: Sequence[str]) -> None:
+    def __init__(self, run_id: str, protocols: list[str]) -> None:
         super().__init__(
-            f"run '{run_id}' carries {list(protocols)} traffic and no protocol was named; "
+            f"run '{run_id}' carries {protocols} traffic and no protocol was named; "
             "UDP and TCP packets share flow and sequence numbers, so analysing them together "
             "would let one protocol's delivery stand in for the other's"
         )
 
 
-RUN = """
-SELECT plan, environment, started_at, arm
-FROM experiment_run
-WHERE run_id = %s
-"""
+RUN = "SELECT plan, environment, started_at, arm FROM experiment_run WHERE run_id = %s"
 
 PROTOCOLS = """
-SELECT DISTINCT protocol
-FROM flow_sample
+SELECT DISTINCT protocol FROM flow_sample
 WHERE run_id = %s AND event = 'SEND' AND protocol IS NOT NULL
 ORDER BY protocol
 """
 
-SENT = """
-SELECT protocol, flow, sequence, occurred_at AS sent_at, size_bytes
-FROM flow_sample
-WHERE run_id = %s AND event = 'SEND' AND sequence IS NOT NULL AND protocol = %s
+PACKETS = """
+SELECT protocol, flow, sequence, occurred_at FROM flow_sample
+WHERE run_id = %s AND event = %s AND sequence IS NOT NULL AND protocol = %s
 ORDER BY occurred_at
 """
 
-RECEIVED = """
-SELECT protocol, flow, sequence, occurred_at AS received_at
-FROM flow_sample
-WHERE run_id = %s AND event = 'RECV' AND sequence IS NOT NULL AND protocol = %s
-ORDER BY occurred_at
-"""
+STATE_ITEMS = (
+    ("dns_answers", DnsAnswer, "dns_answer"),
+    ("endpoint_addresses", EndpointAddress, "endpoint_address"),
+    ("mesh_peers", MeshPeer, "mesh_peer"),
+    ("conntrack_entries", ConntrackEntry, "conntrack_entry"),
+)
 
-WINDOWS = """
-SELECT repetition, target_node, impaired_at, recovered_at, kind, recovery_observed
-FROM run_window
-WHERE run_id = %s
-ORDER BY impaired_at
-"""
-
-RESOURCES = """
-SELECT node, observed_at, cpu_busy_jiffies, cpu_total_jiffies,
-       memory_total_bytes, memory_available_bytes,
-       storage_total_bytes, storage_free_bytes
-FROM node_sample
-WHERE run_id = %s
-ORDER BY node, observed_at
-"""
+CHILD_FIELDS = {field for field, _, _ in STATE_ITEMS}
 
 
-PROCESSES = """
-SELECT node, observed_at, process, process_count, memory_bytes, metric
-FROM process_sample
-WHERE run_id = %s
-ORDER BY node, process, observed_at
-"""
+def _read(cursor, into, table, order, run_id):
+    columns = ", ".join(field for field in into._fields if field not in CHILD_FIELDS)
+    cursor.execute(f"SELECT {columns} FROM {table} WHERE run_id = %s ORDER BY {order}", (run_id,))
+    return tuple(into(*row) for row in cursor.fetchall())
 
 
-INTERFACES = """
-SELECT node, interface, observed_at, received_bytes, received_drops,
-       sent_bytes, sent_drops
-FROM interface_sample
-WHERE run_id = %s
-ORDER BY node, interface, observed_at
-"""
-
-
-ATTEMPTS = """
-SELECT node, sequence, sent_at, monotonic_millis, transport, outcome, failed_phase,
-       responder_pod, responder_ip, responder_node
-FROM probe_sample
-WHERE run_id = %s
-ORDER BY node, sent_at
-"""
-
-
-STATES = """
-SELECT node, layer, observed_at, monotonic_millis, error_class
-FROM state_sample
-WHERE run_id = %s
-ORDER BY node, observed_at
-"""
-
-
-DNS_ANSWERS = """
-SELECT node, observed_at, address
-FROM dns_answer
-WHERE run_id = %s
-ORDER BY node, observed_at, ordinal
-"""
-
-
-ENDPOINT_ADDRESSES = """
-SELECT node, observed_at, address, pod, endpoint_node, ready
-FROM endpoint_address
-WHERE run_id = %s
-ORDER BY node, observed_at, ordinal
-"""
-
-
-MESH_PEERS = """
-SELECT node, observed_at, peer, direction, retransmits
-FROM mesh_peer
-WHERE run_id = %s
-ORDER BY node, observed_at, ordinal
-"""
-
-
-CONNTRACK_ENTRIES = """
-SELECT node, observed_at, original_source, original_source_port,
-       original_destination, original_destination_port, unreplied
-FROM conntrack_entry
-WHERE run_id = %s
-ORDER BY node, observed_at, ordinal
-"""
-
-
-def read_run(cursor: Any, run_id: str, protocol: str | None = None) -> RunObservations:
+def read_run(cursor, run_id: str, protocol: str | None = None) -> RunObservations:
     cursor.execute(RUN, (run_id,))
     described = cursor.fetchall()
     if not described:
         raise UnknownRun(run_id)
     plan, environment, started_at, arm = described[0]
 
-    protocol = protocol or _the_only_protocol_of(cursor, run_id)
-    sent = _read(cursor, SENT, (run_id, protocol), SentPacket) if protocol else ()
-    received = _read(cursor, RECEIVED, (run_id, protocol), ReceivedPacket) if protocol else ()
+    if not protocol:
+        cursor.execute(PROTOCOLS, (run_id,))
+        protocols = [name for (name,) in cursor.fetchall()]
+        if len(protocols) > 1:
+            raise MixedProtocols(run_id, protocols)
+        protocol = protocols[0] if protocols else None
+
+    packets = []
+    for event, into in (("SEND", SentPacket), ("RECV", ReceivedPacket)):
+        if protocol:
+            cursor.execute(PACKETS, (run_id, event, protocol))
+        packets.append(tuple(into(*row) for row in cursor.fetchall()) if protocol else ())
+
+    items = {field: defaultdict(list) for field, _, _ in STATE_ITEMS}
+    for field, into, table in STATE_ITEMS:
+        for item in _read(cursor, into, table, "node, observed_at, ordinal", run_id):
+            items[field][item.node, item.observed_at].append(item)
+    states = tuple(
+        state._replace(**{field: tuple(items[field][state.node, state.observed_at]) for field in items})
+        for state in _read(cursor, StateSample, "state_sample", "node, observed_at", run_id)
+    )
 
     return RunObservations(
         run_id=run_id,
         plan=plan,
         environment=environment,
         started_at=started_at,
-        sent=sent,
-        received=received,
-        windows=_read(cursor, WINDOWS, (run_id,), PartitionWindow),
-        resources=_read(cursor, RESOURCES, (run_id,), ResourceSample),
-        interfaces=_read(cursor, INTERFACES, (run_id,), InterfaceSample),
-        processes=_read(cursor, PROCESSES, (run_id,), ProcessSample),
-        attempts=_read(cursor, ATTEMPTS, (run_id,), ProbeAttempt),
-        states=_states_of(cursor, run_id),
+        sent=packets[0],
+        received=packets[1],
+        windows=_read(cursor, PartitionWindow, "run_window", "impaired_at", run_id),
+        resources=_read(cursor, ResourceSample, "node_sample", "node, observed_at", run_id),
+        interfaces=_read(cursor, InterfaceSample, "interface_sample", "node, interface, observed_at", run_id),
+        processes=_read(cursor, ProcessSample, "process_sample", "node, process, observed_at", run_id),
+        attempts=_read(cursor, ProbeAttempt, "probe_sample", "node, sent_at", run_id),
+        states=states,
         arm=arm,
         protocol=protocol,
     )
-
-
-def _read[Row](
-    cursor: Any, query: str, parameters: tuple[object, ...], into: Callable[..., Row]
-) -> tuple[Row, ...]:
-    cursor.execute(query, parameters)
-    return tuple(into(*row) for row in cursor.fetchall())
-
-
-def _the_only_protocol_of(cursor: Any, run_id: str) -> str | None:
-    cursor.execute(PROTOCOLS, (run_id,))
-    protocols = [protocol for (protocol,) in cursor.fetchall()]
-    if len(protocols) > 1:
-        raise MixedProtocols(run_id, protocols)
-    return protocols[0] if protocols else None
-
-
-StateKey = tuple[str, datetime]
-
-
-def _states_of(cursor: Any, run_id: str) -> tuple[StateSample, ...]:
-    dns = _items_by_state(cursor, DNS_ANSWERS, run_id, DnsAnswer)
-    endpoints = _items_by_state(cursor, ENDPOINT_ADDRESSES, run_id, EndpointAddress)
-    mesh = _items_by_state(cursor, MESH_PEERS, run_id, MeshPeer)
-    conntrack = _items_by_state(cursor, CONNTRACK_ENTRIES, run_id, ConntrackEntry)
-
-    cursor.execute(STATES, (run_id,))
-    return tuple(
-        StateSample(
-            node=node,
-            layer=layer,
-            observed_at=observed_at,
-            monotonic_millis=monotonic_millis,
-            error_class=error_class,
-            dns_answers=dns.get((node, observed_at), ()),
-            endpoint_addresses=endpoints.get((node, observed_at), ()),
-            mesh_peers=mesh.get((node, observed_at), ()),
-            conntrack_entries=conntrack.get((node, observed_at), ()),
-        )
-        for (node, layer, observed_at, monotonic_millis, error_class) in cursor.fetchall()
-    )
-
-
-def _items_by_state[Item](
-    cursor: Any, query: str, run_id: str, into: Callable[..., Item]
-) -> dict[StateKey, tuple[Item, ...]]:
-    cursor.execute(query, (run_id,))
-    grouped: dict[StateKey, list[Item]] = {}
-    for node, observed_at, *columns in cursor.fetchall():
-        grouped.setdefault((node, observed_at), []).append(into(*columns))
-    return {key: tuple(items) for key, items in grouped.items()}
