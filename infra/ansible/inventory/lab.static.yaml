@@ -7,7 +7,6 @@ all:
           testbed_role: cloud
           testbed_labels:
             testbed.thesis.uio.no/role: cloud
-          testbed_control_interface: eno1
           testbed_data_interface: null
           ansible_host: 10.10.0.10
     edge:
@@ -18,7 +17,6 @@ all:
           testbed_labels:
             testbed.thesis.uio.no/role: edge
             testbed.thesis.uio.no/traffic-role: sender
-          testbed_control_interface: eth0
           testbed_data_interface: br-lan
           ansible_host: 10.10.0.11
         lab-edge-2:
@@ -27,7 +25,6 @@ all:
           testbed_labels:
             testbed.thesis.uio.no/role: edge
             testbed.thesis.uio.no/traffic-role: receiver
-          testbed_control_interface: eth0
           testbed_data_interface: br-lan
           ansible_host: 10.10.0.12
       vars:

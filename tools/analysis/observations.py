@@ -134,10 +134,8 @@ class InterfaceSample:
     interface: str
     observed_at: datetime
     received_bytes: int
-    received_packets: int
     received_drops: int
     sent_bytes: int
-    sent_packets: int
     sent_drops: int
 
 

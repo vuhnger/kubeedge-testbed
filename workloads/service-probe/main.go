@@ -132,10 +132,9 @@ func runEchoCommand(ctx context.Context, logger *slog.Logger) error {
 func runStateCommand(ctx context.Context, logger *slog.Logger) error {
 	env := &requiredEnvironment{}
 	settings := StateSettings{
-		NodeName:    env.value("NODE_NAME"),
-		Environment: env.value("TESTBED_ENVIRONMENT"),
-		Service:     ServiceView{Namespace: serviceNamespace, Name: serviceName, Port: servicePort},
-		Logger:      logger,
+		NodeName: env.value("NODE_NAME"),
+		Service:  ServiceView{Namespace: serviceNamespace, Name: serviceName, Port: servicePort},
+		Logger:   logger,
 	}
 	if env.firstMissing != nil {
 		return env.firstMissing
@@ -158,7 +157,7 @@ func runStateCommand(ctx context.Context, logger *slog.Logger) error {
 		{Layer: ConntrackLayer{ProcRoot: procRoot, MaxEntries: conntrackMaxEntries}, Deadline: procDeadline},
 	}
 
-	logger.Info("state sampler started", "node", settings.NodeName, "environment", settings.Environment, "service", settings.Service, "spool", stateSpoolPath)
+	logger.Info("state sampler started", "node", settings.NodeName, "service", settings.Service, "spool", stateSpoolPath)
 
 	RunState(ctx, schedules, settings, spool)
 	logger.Info("state sampler shutting down")

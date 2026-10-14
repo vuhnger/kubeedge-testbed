@@ -31,17 +31,15 @@ type LayerSchedule struct {
 }
 
 type StateSettings struct {
-	NodeName    string
-	Environment string
-	Service     ServiceView
-	Logger      *slog.Logger
+	NodeName string
+	Service  ServiceView
+	Logger   *slog.Logger
 }
 
 type StateRecord struct {
 	Kind            string      `json:"kind"`
 	Layer           string      `json:"layer"`
 	NodeName        string      `json:"nodeName"`
-	Environment     string      `json:"environment"`
 	ObservedAt      time.Time   `json:"observedAt"`
 	MonotonicMillis int64       `json:"monotonicMillis"`
 	LatencyMillis   float64     `json:"latencyMillis"`
@@ -62,7 +60,6 @@ func SampleLayer(ctx context.Context, schedule LayerSchedule, settings StateSett
 		Kind:            "state",
 		Layer:           schedule.Layer.Name(),
 		NodeName:        settings.NodeName,
-		Environment:     settings.Environment,
 		ObservedAt:      started.UTC(),
 		MonotonicMillis: monotonicMillis(),
 		Service:         settings.Service,
