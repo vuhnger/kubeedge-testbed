@@ -1,8 +1,0 @@
-ALTER TABLE experiment_run
-    ADD COLUMN IF NOT EXISTS arm TEXT NOT NULL DEFAULT 'edgemesh',
-    ADD COLUMN IF NOT EXISTS traffic_kind TEXT NOT NULL DEFAULT 'mgen',
-    ADD COLUMN IF NOT EXISTS protocol TEXT;
-
-ALTER TABLE run_window
-    ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'partition',
-    ADD COLUMN IF NOT EXISTS recovery_observed BOOLEAN NOT NULL DEFAULT false;

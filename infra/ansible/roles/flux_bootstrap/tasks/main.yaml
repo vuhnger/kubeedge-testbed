@@ -1,12 +1,7 @@
-- name: Read the GitHub token from the environment
-  ansible.builtin.set_fact:
-    flux_github_token: "{{ lookup('env', 'GITHUB_TOKEN') }}"
-  no_log: true
-
 - name: Require a GitHub token for the Flux bootstrap
   ansible.builtin.assert:
     that:
-      - flux_github_token | length > 0
+      - lookup('env', 'GITHUB_TOKEN') | length > 0
     fail_msg: >-
       Export GITHUB_TOKEN before running this playbook, for example
       GITHUB_TOKEN=$(gh auth token). Passing it with -e leaks it into the process list.
@@ -42,7 +37,7 @@
       --personal
       --timeout=10m
   environment:
-    GITHUB_TOKEN: "{{ flux_github_token }}"
+    GITHUB_TOKEN: "{{ lookup('env', 'GITHUB_TOKEN') }}"
     KUBECONFIG: /etc/rancher/k3s/k3s.yaml
   register: bootstrap
   changed_when: "'components are up to date' not in bootstrap.stdout"

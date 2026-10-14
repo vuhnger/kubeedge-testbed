@@ -123,7 +123,6 @@ resource "local_file" "ansible_addresses" {
         for name, instance in openstack_compute_instance_v2.node :
         name => {
           ansible_host = instance.access_ip_v4
-          testbed_ipv6 = instance.access_ip_v6
         }
       }
     }

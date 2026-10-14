@@ -13,7 +13,6 @@ resource "github_repository" "testbed" {
   allow_auto_merge       = true
   delete_branch_on_merge = true
 
-
   lifecycle {
     prevent_destroy = true
   }
@@ -33,21 +32,4 @@ resource "github_workflow_repository_permissions" "testbed" {
 resource "github_branch_default" "main" {
   repository = github_repository.testbed.name
   branch     = "main"
-}
-
-resource "github_branch_protection" "main" {
-  count = var.enable_branch_protection ? 1 : 0
-
-  repository_id                   = github_repository.testbed.node_id
-  pattern                         = "main"
-  enforce_admins                  = false
-  required_linear_history         = true
-  allows_force_pushes             = false
-  allows_deletions                = false
-  require_conversation_resolution = true
-
-  required_status_checks {
-    strict   = true
-    contexts = var.required_status_checks
-  }
 }

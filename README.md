@@ -59,8 +59,7 @@ cd infra/terraform/github
 GITHUB_TOKEN=$(gh auth token) GITHUB_OWNER=vuhnger terraform apply
 ```
 
-State is local and gitignored. Branch protection is behind
-`enable_branch_protection` because it needs a paid plan on a private repository.
+State is local and gitignored.
 
 `version.txt` holds the version release-please manages. Do not edit it by hand.
 
