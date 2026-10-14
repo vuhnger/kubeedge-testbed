@@ -20,6 +20,9 @@ const (
 	dnsServer = "169.254.96.16:53"
 	procRoot  = "/host/proc"
 	spoolDir  = "/srv/testbed"
+
+	stateSpoolPath   = "/srv/testbed/convergence.ndjson"
+	collectSpoolPath = "/srv/testbed/metrics.ndjson"
 )
 
 var (
@@ -66,7 +69,7 @@ func runCollect(ctx context.Context, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	spool, err := OpenSpool(spoolDir + "/metrics.ndjson")
+	spool, err := OpenSpool(collectSpoolPath)
 	if err != nil {
 		return err
 	}

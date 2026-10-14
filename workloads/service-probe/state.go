@@ -74,7 +74,7 @@ func runState(ctx context.Context, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	spool, err := OpenSpool(spoolDir + "/convergence.ndjson")
+	spool, err := OpenSpool(stateSpoolPath)
 	if err != nil {
 		return err
 	}
