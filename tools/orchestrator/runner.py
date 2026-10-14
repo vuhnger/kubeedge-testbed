@@ -146,6 +146,7 @@ class ExperimentRunner:
         self._sleep = sleep
         self._now = now
 
+    # Checks the cluster and that the deployed arm matches the plan
     def run(self, plan: ExperimentPlan, log_directory: str) -> ExperimentRecord:
         cluster = self._cluster_state.observe()
         require_cluster_to_match(plan.name, plan.arm, cluster)
@@ -211,6 +212,8 @@ class ExperimentRunner:
                 "traffic starts, so no half-run has to be thrown away"
             )
 
+    # Asks the disruptor to apply the faults and records the observed outage window
+    # the disruptor uses tc netem on the target node's data interfaces
     def _run_cycles(self, cycles: Sequence[Cycle], repetition: int, watch: SenderWatch) -> list[CycleRecord]:
         completed: list[CycleRecord] = []
         for cycle in cycles:

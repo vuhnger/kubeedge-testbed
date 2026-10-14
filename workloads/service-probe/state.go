@@ -98,6 +98,7 @@ func itemsOrEmptyList(items any) any {
 	return items
 }
 
+// Samples are written separately from the request attempts
 func RunState(ctx context.Context, schedules []LayerSchedule, settings StateSettings, recorder Recorder) {
 	var layers sync.WaitGroup
 	for _, schedule := range schedules {

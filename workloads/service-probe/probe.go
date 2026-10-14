@@ -213,6 +213,8 @@ func (run *probeRun) record(record ProbeRecord) {
 	}
 }
 
+// Resolves the name through DNS, connect to the resolves addresses over TCP and exchanges an echo request
+// and check that reply matches the run id and seq
 func RunProbe(ctx context.Context, prober Prober, recorder Recorder, schedule ProbeSchedule, logger *slog.Logger) error {
 	scheduling, stopScheduling := context.WithTimeout(ctx, schedule.Duration)
 	defer stopScheduling()
