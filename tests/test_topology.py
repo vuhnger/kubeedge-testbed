@@ -24,7 +24,6 @@ def container(relative: str) -> dict:
     return load(relative)["spec"]["template"]["spec"]["containers"][0]
 
 
-EDGE_DEFAULTS = load("infra/ansible/roles/edge_node/defaults/main.yaml")
 EDGE_TASKS = load("infra/ansible/roles/edge_node/tasks/main.yaml")
 MINIMAL = {
     "environment": "unit",
@@ -155,10 +154,15 @@ def test_workloads_that_schedule_on_edge_nodes_are_labelled_for_edge_dns(path: P
             assert labels.get("testbed.thesis.uio.no/schedules-on") == "edge", document["metadata"]["name"]
 
 
+def edge_script(name_part: str) -> str:
+    return next(task for task in EDGE_TASKS if name_part in task["name"])["ansible.builtin.raw"]
+
+
 def test_the_collector_and_the_probe_run_as_the_user_that_owns_the_spool() -> None:
+    owner = edge_script("do not run as root write their spools")
     for name in ("collect", "probe"):
         user = container(f"workloads/base/service-probe/{name}.yaml")["securityContext"]["runAsUser"]
-        assert user == EDGE_DEFAULTS["edge_spool_owner_uid"], name
+        assert f"chown {user}:{user}" in owner, name
 
 
 def spool_path(constant: str) -> Path:
@@ -172,16 +176,15 @@ def test_the_root_state_sampler_has_a_spool_file_it_can_append_to_with_every_cap
 
     assert security["runAsUser"] == 0 and security["readOnlyRootFilesystem"] is True
     assert "ALL" in security["capabilities"]["drop"]
-    assert str(path.parent) == EDGE_DEFAULTS["edge_spool_directory"]
-    assert path.name in EDGE_DEFAULTS["edge_root_spool_files"], "root cannot create it without DAC_OVERRIDE"
+    assert f"touch {path} && chown 0:0 {path}" in edge_script("run as root a spool file"), (
+        "root cannot create it without DAC_OVERRIDE"
+    )
 
 
 def test_the_role_caps_every_spool_that_a_sampler_appends_to() -> None:
-    capped = next(task for task in EDGE_TASKS if "spool that outgrows its cap" in task["name"])[
-        "ansible.builtin.raw"
-    ]
+    capped = edge_script("Empty a spool that outgrows")
 
-    assert "{{ edge_spool_directory }}/*.ndjson" in capped and "{{ edge_spool_cap_bytes }}" in capped
+    assert "/srv/testbed/*.ndjson" in capped and "209715200" in capped
     assert '[ "$(readlink /proc/$$/fd/3)" != "$spool" ] ||' in capped, (
         "a planted symlink would empty any file"
     )
@@ -189,7 +192,7 @@ def test_the_role_caps_every_spool_that_a_sampler_appends_to() -> None:
     assert '3< "$spool"' in capped, "opening for writing would create a dangling symlink target as root"
     for constant in ("collectSpoolPath", "stateSpoolPath"):
         path = spool_path(constant)
-        assert str(path.parent) == EDGE_DEFAULTS["edge_spool_directory"] and path.suffix == ".ndjson"
+        assert str(path.parent) == "/srv/testbed" and path.suffix == ".ndjson"
 
 
 @pytest.mark.parametrize("path", sorted((ROOT / "workloads/base/mgen").glob("*.yaml")), ids=lambda p: p.stem)

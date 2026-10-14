@@ -14,145 +14,73 @@
   no_log: true
   failed_when: false
   until: join_token.stdout | default('') | length > 20
-  retries: "{{ cloudcore_token_retries }}"
-  delay: "{{ cloudcore_token_delay_seconds }}"
+  retries: 30
+  delay: 10
 
 - name: Fail when CloudCore has not issued a token yet
   ansible.builtin.assert:
-    that:
-      - join_token.stdout | default('') | length > 20
-    fail_msg: >
-      CloudCore issued no tokensecret within
-      {{ cloudcore_token_retries * cloudcore_token_delay_seconds }}s. On a cluster Flux has only
-      just bootstrapped, the secret appears after the cloudcore pod reaches Running, so check that
-      the platform kustomization reconciled.
-
-- name: Resolve the CloudCore advertise address
-  ansible.builtin.set_fact:
-    cloudhub_address: "{{ hostvars[groups['cloud'] | first].ansible_host }}"
+    that: join_token.stdout | default('') | length > 20
+    fail_msg: CloudCore issued no tokensecret within 300s, check that the platform kustomization reconciled.
 
 - name: Require edgecore to be present in the image
-  ansible.builtin.raw: test -x /usr/local/bin/edgecore && echo present || echo missing
-  register: edgecore_binary
+  ansible.builtin.raw: test -x /usr/local/bin/edgecore
   changed_when: false
-  failed_when: "'present' not in edgecore_binary.stdout"
 
 - name: Point the container runtime at the OpenWrt CNI plugin directory
-  ansible.builtin.raw: >
-    mkdir -p /opt/cni /etc/cni/net.d;
-    if [ ! -e /opt/cni/bin ]; then ln -s /usr/lib/cni /opt/cni/bin; echo linked; else echo present; fi
-  register: cni_link
-  changed_when: "'linked' in cni_link.stdout"
+  ansible.builtin.raw: mkdir -p /opt/cni /etc/cni/net.d; [ -e /opt/cni/bin ] || ln -s /usr/lib/cni /opt/cni/bin
+  changed_when: false
 
 - name: Give the node a non loopback resolver so EdgeDNS can build its corefile
   ansible.builtin.raw: |
-    upstream=$(sed -n 's/^nameserver \(.*\)$/\1/p' /tmp/resolv.conf.d/resolv.conf.auto 2>/dev/null | grep -vE '^(127\.|::1)' | head -2)
-    if [ -z "${upstream}" ]; then
-      echo "no upstream resolver on this node" >&2
-      exit 1
-    fi
-    current=$(sed -n 's/^nameserver \(.*\)$/\1/p' /etc/resolv.conf | grep -vE '^(127\.|::1)' | head -2)
-    if [ "${current}" = "${upstream}" ]; then
-      echo unchanged
-      exit 0
-    fi
+    upstream=$(sed -n 's/^nameserver \(.*\)$/\1/p' /tmp/resolv.conf.d/resolv.conf.auto | grep -vE '^(127\.|::1)' | head -2)
+    [ -n "${upstream}" ] || { echo "no upstream resolver on this node" >&2; exit 1; }
     rm -f /etc/resolv.conf
-    for server in ${upstream}; do
-      echo "nameserver ${server}" >> /etc/resolv.conf
-    done
-    echo changed
-  register: node_resolver
-  changed_when: "'changed' in node_resolver.stdout_lines"
+    for server in ${upstream}; do echo "nameserver ${server}" >> /etc/resolv.conf; done
+  changed_when: false
 
 - name: Let the workloads that do not run as root write their spools
-  ansible.builtin.raw: >
-    changed=no;
-    for directory in {{ edge_spool_directory }} {{ edge_spool_directory }}/mgen {{ edge_spool_directory }}/probe; do
-      mkdir -p "${directory}";
-      if [ "$(ls -nd "${directory}" | awk '{print $3}')" != "{{ edge_spool_owner_uid }}" ]; then
-        chown {{ edge_spool_owner_uid }}:{{ edge_spool_owner_uid }} "${directory}";
-        changed=yes;
-      fi;
-    done;
-    if [ "${changed}" = yes ]; then echo changed; else echo unchanged; fi
-  register: spool_directory
-  changed_when: "'changed' in spool_directory.stdout_lines"
+  ansible.builtin.raw: |
+    for directory in /srv/testbed /srv/testbed/mgen /srv/testbed/probe; do
+      mkdir -p "${directory}" && chown 65532:65532 "${directory}"
+    done
+  changed_when: false
 
 - name: Give the samplers that run as root a spool file they can append to without DAC_OVERRIDE
-  ansible.builtin.raw: >
-    changed=no;
-    for file in {{ edge_root_spool_files | join(' ') }}; do
-      path="{{ edge_spool_directory }}/${file}";
-      if [ ! -e "${path}" ] || [ "$(ls -nd "${path}" | awk '{print $3}')" != 0 ]; then
-        touch "${path}";
-        chown 0:0 "${path}";
-        chmod 0644 "${path}";
-        changed=yes;
-      fi;
-    done;
-    if [ "${changed}" = yes ]; then echo changed; else echo unchanged; fi
-  register: root_spool_files
-  changed_when: "'changed' in root_spool_files.stdout_lines"
+  ansible.builtin.raw: touch /srv/testbed/convergence.ndjson && chown 0:0 /srv/testbed/convergence.ndjson && chmod 0644 /srv/testbed/convergence.ndjson
+  changed_when: false
 
-- name: Empty a spool that outgrows its cap so the samplers never fill the root filesystem
+- name: Empty a spool that outgrows 200 MiB so the samplers never fill the root filesystem
   ansible.builtin.raw: |
     set -e
     mkdir -p /etc/crontabs
     printf '%s %s %s\n' '*/10 * * * *' \
-      'for spool in {{ edge_spool_directory }}/*.ndjson; do { [ "$(readlink /proc/$$/fd/3)" != "$spool" ] ||' \
-      '[ "$(wc -c <&3)" -le {{ edge_spool_cap_bytes }} ] || : > /proc/$$/fd/3; } 3< "$spool"; done' \
-      > /etc/crontabs/root.new
-    changed=no
-    if cmp -s /etc/crontabs/root.new /etc/crontabs/root; then
-      rm -f /etc/crontabs/root.new
-    else
-      mv /etc/crontabs/root.new /etc/crontabs/root
-      changed=yes
-    fi
+      'for spool in /srv/testbed/*.ndjson; do { [ "$(readlink /proc/$$/fd/3)" != "$spool" ] ||' \
+      '[ "$(wc -c <&3)" -le 209715200 ] || : > /proc/$$/fd/3; } 3< "$spool"; done' \
+      > /etc/crontabs/root
     /etc/init.d/cron enable
-    if [ "${changed}" = yes ] || ! pidof crond > /dev/null; then
-      /etc/init.d/cron restart
-      echo changed
-    else
-      echo unchanged
-    fi
-  register: spool_cap
-  changed_when: "'changed' in spool_cap.stdout_lines"
+    /etc/init.d/cron restart
+  changed_when: false
 
 - name: Install the programs that impair a link and restore it again
   ansible.builtin.raw: |
     set -e
     mkdir -p /srv/testbed/netem /usr/local/bin
     cat > /usr/local/bin/netem-warden.new <<'WARDEN'
-    {{ lookup('file', edge_warden_program) }}
+    {{ lookup('file', '../../../../images/openwrt/files/usr/local/bin/netem-warden') }}
     WARDEN
-    chmod 0755 /usr/local/bin/netem-warden.new
     cat > /usr/local/bin/netem-hold.new <<'HOLD'
-    {{ lookup('file', edge_hold_program) }}
+    {{ lookup('file', '../../../../images/openwrt/files/usr/local/bin/netem-hold') }}
     HOLD
-    chmod 0755 /usr/local/bin/netem-hold.new
     cat > /etc/init.d/netem-warden.new <<'INIT'
-    {{ lookup('file', edge_warden_service) }}
+    {{ lookup('file', '../../../../images/openwrt/files/etc/init.d/netem-warden') }}
     INIT
-    chmod 0755 /etc/init.d/netem-warden.new
-    changed=no
     for target in /usr/local/bin/netem-warden /usr/local/bin/netem-hold /etc/init.d/netem-warden; do
-      if ! cmp -s "${target}.new" "${target}"; then
-        mv "${target}.new" "${target}"
-        changed=yes
-      else
-        rm -f "${target}.new"
-      fi
+      chmod 0755 "${target}.new"
+      mv "${target}.new" "${target}"
     done
     /etc/init.d/netem-warden enable
-    if [ "${changed}" = yes ] || ! pidof netem-warden > /dev/null; then
-      /etc/init.d/netem-warden restart
-      echo changed
-    else
-      echo unchanged
-    fi
-  register: netem_warden
-  changed_when: "'changed' in netem_warden.stdout_lines"
+    /etc/init.d/netem-warden restart
+  changed_when: false
 
 - name: Open the EdgeMesh tunnel port to the other testbed nodes
   ansible.builtin.raw: |
@@ -161,21 +89,14 @@
       echo "no peer addresses to allow, refusing to open the tunnel port to everyone" >&2
       exit 1
     fi
-    index=$(uci show firewall | sed -n "s/^firewall\.@rule\[\([0-9]*\)\]\.name='{{ edgemesh_tunnel_rule_name }}'$/\1/p")
-    if [ -n "${index}" ]; then
-      current=$(uci -q get firewall.@rule[${index}].src_ip | tr '\n' ' ')
-      if [ "${current% }" = "${wanted}" ]; then
-        echo unchanged
-        exit 0
-      fi
-      uci -q delete firewall.@rule[${index}]
-    fi
+    index=$(uci show firewall | sed -n "s/^firewall\.@rule\[\([0-9]*\)\]\.name='Allow-EdgeMesh-Tunnel'$/\1/p")
+    [ -z "${index}" ] || uci -q delete firewall.@rule[${index}]
     uci -q batch <<UCI
     add firewall rule
-    set firewall.@rule[-1].name='{{ edgemesh_tunnel_rule_name }}'
+    set firewall.@rule[-1].name='Allow-EdgeMesh-Tunnel'
     set firewall.@rule[-1].src='wan'
     set firewall.@rule[-1].proto='tcp'
-    set firewall.@rule[-1].dest_port='{{ edgemesh_tunnel_port }}'
+    set firewall.@rule[-1].dest_port='20006'
     set firewall.@rule[-1].target='ACCEPT'
     UCI
     for peer in ${wanted}; do
@@ -183,17 +104,17 @@
     done
     uci commit firewall
     /etc/init.d/firewall reload > /dev/null 2>&1
-    echo changed
   vars:
     edgemesh_tunnel_peers: >-
       {{ groups['all']
          | map('extract', hostvars, 'ansible_host')
          | reject('equalto', hostvars[inventory_hostname].ansible_host)
          | list }}
-  register: edgemesh_tunnel_rule
-  changed_when: "'changed' in edgemesh_tunnel_rule.stdout_lines"
+  changed_when: false
 
 - name: Write the edgecore configuration
+  vars:
+    cloudhub_address: "{{ hostvars[groups['cloud'] | first].ansible_host }}"
   ansible.builtin.raw: |
     mkdir -p /etc/kubeedge/config
     cat > /etc/kubeedge/config/edgecore.yaml.new <<'EDGECORE'
@@ -213,11 +134,8 @@
   no_log: true
 
 - name: Enable and start edgecore
-  ansible.builtin.raw: >
-    /etc/init.d/edgecore enable;
-    if pidof edgecore > /dev/null; then echo running; else /etc/init.d/edgecore start; echo started; fi
-  register: edgecore_start
-  changed_when: "'started' in edgecore_start.stdout"
+  ansible.builtin.raw: /etc/init.d/edgecore enable; pidof edgecore > /dev/null || /etc/init.d/edgecore start
+  changed_when: false
 
 - name: Wait for the node to appear in the cluster
   ansible.builtin.command:
@@ -237,14 +155,7 @@
   become: true
   register: assigned_pod_cidr
   changed_when: false
-
-- name: Require a pod CIDR before writing the CNI configuration
-  ansible.builtin.assert:
-    that:
-      - assigned_pod_cidr.stdout | length > 0
-    fail_msg: >-
-      The control plane has not assigned a podCIDR to {{ inventory_hostname }}; the CNI
-      configuration cannot be written without it
+  failed_when: assigned_pod_cidr.stdout | length == 0
 
 - name: Bind dnsmasq only to the management networks
   ansible.builtin.raw: |
@@ -310,12 +221,11 @@
 
 - name: Confirm the node reports Ready
   ansible.builtin.command:
-    cmd: >
-      k3s kubectl wait --for=condition=Ready node/{{ inventory_hostname }} --timeout=180s
+    cmd: k3s kubectl wait --for=condition=Ready node/{{ inventory_hostname }} --timeout=180s
   delegate_to: "{{ groups['cloud'] | first }}"
   become: true
-  register: node_ready
   changed_when: false
   retries: 3
   delay: 20
   until: node_ready.rc == 0
+  register: node_ready
