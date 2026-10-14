@@ -53,7 +53,6 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository_owner }}/${{ matrix.name }}
           tags: |
-            type=raw,value=main,enable={{is_default_branch}}
             type=sha,format=short,prefix=sha-
 
       - uses: docker/build-push-action@v6
@@ -79,8 +78,6 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: point the staging overlay at this commit
-        env:
-          IMAGE_TAG: sha-${{ github.sha }}
         run: |
           set -euo pipefail
           SHORT_TAG="sha-$(echo "${GITHUB_SHA}" | cut -c1-7)"

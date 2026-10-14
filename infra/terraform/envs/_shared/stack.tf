@@ -29,7 +29,3 @@ module "testbed" {
   management_source_cidrs = var.management_source_cidrs
   inventory_output_path   = "${path.root}/../../../ansible/inventory/${var.environment}.addresses.yaml"
 }
-
-output "node_addresses" {
-  value = module.testbed.node_addresses
-}

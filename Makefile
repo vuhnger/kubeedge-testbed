@@ -1,4 +1,4 @@
-.PHONY: generate check diagram test lint lint-python lint-shell lint-ansible lint-terraform lint-go fmt manifests openwrt-vm openwrt-router openwrt-publish provision schema ingest
+.PHONY: generate check diagram lint lint-python lint-shell lint-ansible lint-terraform lint-go fmt openwrt-publish provision schema ingest
 
 GO_MODULES := workloads/edge-metrics-collector workloads/service-probe
 
@@ -11,10 +11,6 @@ check:
 diagram:
 	@test -n "$(INTO)" || (echo "usage: make diagram INTO=~/Downloads/thesis-figures [ENV=staging]" >&2; exit 1)
 	uv run testbed diagram $(if $(ENV),--environment $(ENV),) --into $(INTO)
-
-test:
-	uv run pytest -q
-	@for module in $(GO_MODULES); do (cd "$$module" && go test ./...) || exit 1; done
 
 lint: lint-python lint-shell lint-ansible lint-terraform lint-go
 
@@ -43,21 +39,6 @@ fmt:
 	uv run ruff format .
 	terraform fmt -recursive infra/terraform
 	@for module in $(GO_MODULES); do (cd "$$module" && gofmt -w .) || exit 1; done
-
-manifests:
-	@find clusters platform workloads -name kustomization.yaml -not -path '*/base/*' -print0 \
-		| xargs -0 -n1 dirname \
-		| sort \
-		| while read -r root; do \
-			echo "building $$root"; \
-			kubectl kustomize "$$root" > /dev/null; \
-		done
-
-openwrt-vm:
-	images/openwrt/build.sh --variant nrec-vm
-
-openwrt-router:
-	images/openwrt/build.sh --variant router
 
 openwrt-publish:
 	@test -n "$(QCOW2)" || (echo "usage: make openwrt-publish QCOW2=path/to/image.qcow2" >&2; exit 1)

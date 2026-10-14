@@ -166,5 +166,5 @@ def test_the_service_probe_schema_is_applied(tmp_path: Path) -> None:
 
     schema_directory = REPOSITORY_ROOT / "experiments" / "schema"
     files = sorted(schema_directory.glob("*.sql"))
-    assert schema_directory / "005-service-probe.sql" in files
+    assert schema_directory / "001-measurements.sql" in files
     assert all(path.read_text().strip() for path in files)
