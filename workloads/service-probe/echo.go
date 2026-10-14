@@ -83,10 +83,7 @@ func stoppedOr(ctx context.Context, failure error) error {
 func (server EchoServer) answer(conn net.Conn) {
 	defer func() { _ = conn.Close() }()
 
-	if err := conn.SetDeadline(time.Now().Add(echoReplyTimeout)); err != nil {
-		server.Logger.Warn("cannot set deadline, closing", "error", err)
-		return
-	}
+	_ = conn.SetDeadline(time.Now().Add(echoReplyTimeout))
 
 	line, err := readOneLine(conn)
 	if err != nil {
@@ -99,11 +96,7 @@ func (server EchoServer) answer(conn net.Conn) {
 		return
 	}
 
-	encoded, err := json.Marshal(EchoReply{Identity: server.Identity, Request: request})
-	if err != nil {
-		server.Logger.Error("cannot encode reply", "error", err)
-		return
-	}
+	encoded, _ := json.Marshal(EchoReply{Identity: server.Identity, Request: request})
 	if _, err := conn.Write(append(encoded, '\n')); err != nil {
 		server.Logger.Warn("reply not delivered", "error", err, "remote", conn.RemoteAddr().String())
 	}

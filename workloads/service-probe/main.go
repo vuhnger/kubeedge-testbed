@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -32,7 +31,6 @@ const (
 
 	stateSpoolPath      = "/srv/testbed/convergence.ndjson"
 	procRoot            = "/host/proc"
-	metaServerURL       = "http://127.0.0.1:10550"
 	tunnelPort          = 20006
 	conntrackMaxEntries = 10000
 	layerInterval       = time.Second
@@ -90,7 +88,6 @@ func runProbeCommand(ctx context.Context, logger *slog.Logger) error {
 	if err := ensureWritableDirectory(probeSpoolDirectory); err != nil {
 		return err
 	}
-	schedule := ProbeSchedule{Interval: probeInterval, MaxInFlight: probeMaxInFlight}
 
 	logger.Info("probe ready", "node", prober.NodeName, "target", prober.Target, "spool", probeSpoolDirectory)
 
@@ -106,9 +103,7 @@ func runProbeCommand(ctx context.Context, logger *slog.Logger) error {
 
 		runProber := prober
 		runProber.RunID = request.RunID
-		runSchedule := schedule
-		runSchedule.Duration = request.Duration
-		return RunProbe(ctx, runProber, spool, runSchedule, logger)
+		return RunProbe(ctx, runProber, spool, ProbeSchedule{Interval: probeInterval, MaxInFlight: probeMaxInFlight, Duration: request.Duration}, logger)
 	})
 }
 
@@ -158,17 +153,9 @@ func runStateCommand(ctx context.Context, logger *slog.Logger) error {
 
 	schedules := []LayerSchedule{
 		{Layer: DNSLayer{Resolve: ResolverAt(dnsServer).LookupHost, Host: serviceHostName()}, Deadline: dnsDeadline},
-		{
-			Layer: EndpointsLayer{
-				Client:    &http.Client{Timeout: endpointsDeadline},
-				BaseURL:   metaServerURL,
-				Namespace: serviceNamespace,
-				Service:   serviceName,
-			},
-			Deadline: endpointsDeadline,
-		},
-		{Layer: MeshLayer{ProcRoot: procRoot, TunnelPort: tunnelPort}, Deadline: procDeadline},
-		{Layer: ConntrackLayer{ProcRoot: procRoot, ServicePorts: conntrackPorts, MaxEntries: conntrackMaxEntries}, Deadline: procDeadline},
+		{Layer: EndpointsLayer{BaseURL: "http://127.0.0.1:10550"}, Deadline: endpointsDeadline},
+		{Layer: MeshLayer{ProcRoot: procRoot}, Deadline: procDeadline},
+		{Layer: ConntrackLayer{ProcRoot: procRoot, MaxEntries: conntrackMaxEntries}, Deadline: procDeadline},
 	}
 
 	logger.Info("state sampler started", "node", settings.NodeName, "environment", settings.Environment, "service", settings.Service, "spool", stateSpoolPath)

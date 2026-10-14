@@ -22,7 +22,7 @@ func TestTheResolverQueriesTheConfiguredServerAndASilentOneIsATimeout(t *testing
 	if _, _, err := silent.ReadFrom(make([]byte, 512)); err != nil {
 		t.Fatalf("no query reached the configured server, so the probe would measure the node's resolv.conf: %v", err)
 	}
-	if got := ClassifyError(lookupErr); got != errorClassTimeout {
+	if got := ClassifyError(lookupErr); got != "timeout" {
 		t.Fatalf("classified as %q, want timeout; a silent dns server during a partition would be miscounted (%v)", got, lookupErr)
 	}
 }

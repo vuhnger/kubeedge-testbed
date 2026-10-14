@@ -11,17 +11,12 @@ import (
 )
 
 const (
-	tcpStateEstablished = "01"
-
 	tcpColumnLocal      = 1
 	tcpColumnRemote     = 2
 	tcpColumnState      = 3
 	tcpColumnQueues     = 4
 	tcpColumnRetransmit = 6
 	tcpColumnCount      = 7
-
-	directionInbound  = "inbound"
-	directionOutbound = "outbound"
 
 	ipv4HexLength = 8
 	ipv6HexLength = 32
@@ -38,12 +33,11 @@ type MeshPeer struct {
 }
 
 type MeshLayer struct {
-	ProcRoot   string
-	TunnelPort int
+	ProcRoot string
 }
 
 func (MeshLayer) Name() string {
-	return layerMesh
+	return "mesh"
 }
 
 func (layer MeshLayer) Sample(context.Context) LayerSample {
@@ -61,7 +55,7 @@ func (layer MeshLayer) Sample(context.Context) LayerSample {
 func (layer MeshLayer) tunnelSocketsIn(table string) ([]MeshPeer, error) {
 	peers := make([]MeshPeer, 0)
 	err := scanProcTable(layer.ProcRoot, table, func(line string) (bool, error) {
-		peer, isTunnelSocket, err := layer.parseSocketLine(line)
+		peer, isTunnelSocket, err := parseSocketLine(line)
 		if err != nil {
 			return false, err
 		}
@@ -76,12 +70,12 @@ func (layer MeshLayer) tunnelSocketsIn(table string) ([]MeshPeer, error) {
 	return peers, nil
 }
 
-func (layer MeshLayer) parseSocketLine(line string) (peer MeshPeer, isTunnelSocket bool, err error) {
+func parseSocketLine(line string) (MeshPeer, bool, error) {
 	fields := strings.Fields(line)
 	if len(fields) < tcpColumnCount || !strings.HasSuffix(fields[0], ":") {
 		return MeshPeer{}, false, nil
 	}
-	if fields[tcpColumnState] != tcpStateEstablished {
+	if fields[tcpColumnState] != "01" {
 		return MeshPeer{}, false, nil
 	}
 
@@ -94,8 +88,13 @@ func (layer MeshLayer) parseSocketLine(line string) (peer MeshPeer, isTunnelSock
 		return MeshPeer{}, false, err
 	}
 
-	direction, isTunnelSocket := layer.directionOf(localPort, remotePort)
-	if !isTunnelSocket {
+	var direction string
+	switch {
+	case localPort == tunnelPort:
+		direction = "inbound"
+	case remotePort == tunnelPort:
+		direction = "outbound"
+	default:
 		return MeshPeer{}, false, nil
 	}
 
@@ -116,16 +115,6 @@ func (layer MeshLayer) parseSocketLine(line string) (peer MeshPeer, isTunnelSock
 		RxQueueBytes: rxQueue,
 		Retransmits:  retransmits,
 	}, true, nil
-}
-
-func (layer MeshLayer) directionOf(localPort int, remotePort int) (direction string, isTunnelSocket bool) {
-	switch {
-	case localPort == layer.TunnelPort:
-		return directionInbound, true
-	case remotePort == layer.TunnelPort:
-		return directionOutbound, true
-	}
-	return "", false
 }
 
 func parseHexQueues(field string) (txQueue uint64, rxQueue uint64, err error) {
@@ -167,17 +156,13 @@ func parseKernelHexIP(hexAddress string) (net.IP, error) {
 	case ipv4HexLength:
 		return net.IPv4(raw[3], raw[2], raw[1], raw[0]), nil
 	case ipv6HexLength:
-		return ipv6FromKernelWords(raw), nil
+		ip := make(net.IP, net.IPv6len)
+		for word := 0; word < net.IPv6len; word += ipv6WordBytes {
+			for offset := 0; offset < ipv6WordBytes; offset++ {
+				ip[word+offset] = raw[word+ipv6WordBytes-1-offset]
+			}
+		}
+		return ip, nil
 	}
 	return nil, fmt.Errorf("address %q is neither ipv4 nor ipv6", hexAddress)
-}
-
-func ipv6FromKernelWords(raw []byte) net.IP {
-	ip := make(net.IP, net.IPv6len)
-	for word := 0; word < net.IPv6len; word += ipv6WordBytes {
-		for offset := 0; offset < ipv6WordBytes; offset++ {
-			ip[word+offset] = raw[word+ipv6WordBytes-1-offset]
-		}
-	}
-	return ip
 }
