@@ -1,0 +1,16 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: service-state
+  namespace: testbed-system
+spec:
+  template:
+    spec:
+      containers:
+        - name: state
+          env:
+            - name: TESTBED_ENVIRONMENT
+              valueFrom:
+                configMapKeyRef:
+                  name: testbed-topology
+                  key: environment
