@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 
 from .statistics import Distribution
 
@@ -40,7 +40,8 @@ def distribution_summary(distribution: Distribution | None) -> str:
     )
 
 
-def table(headers: Sequence[str], rows: Sequence[str], numeric_from: int | None = None) -> str:
+def table(headers: Sequence[str], rows: Iterable[Sequence[object]], numeric_from: int | None = None) -> str:
     text_columns = len(headers) if numeric_from is None else numeric_from
     alignment = ["---"] * text_columns + ["---:"] * (len(headers) - text_columns)
-    return "\n".join([f"| {' | '.join(headers)} |", f"| {' | '.join(alignment)} |", *rows])
+    lines = [headers, alignment, *rows]
+    return "\n".join(f"| {' | '.join(map(str, cells))} |" for cells in lines)

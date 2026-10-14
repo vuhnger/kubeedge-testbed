@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 SMALLEST_SAMPLE_WORTH_SUMMARISING = 5
@@ -33,18 +33,10 @@ def describe(values: Sequence[float]) -> Distribution | None:
 
 
 def nearest_rank_percentile(ordered_values: Sequence[float], fraction: float) -> float:
-    if not ordered_values:
-        raise EmptySample(fraction)
     rank = max(1, math.ceil(fraction * len(ordered_values)))
     return ordered_values[rank - 1]
 
 
-def median_of(values: Sequence[float]) -> float | None:
-    if not values:
-        return None
-    return nearest_rank_percentile(sorted(values), 0.50)
-
-
-class EmptySample(ValueError):
-    def __init__(self, fraction: float) -> None:
-        super().__init__(f"no values to take the {fraction:.0%} percentile of")
+def median_of(values: Iterable[float | None]) -> float | None:
+    present = sorted(value for value in values if value is not None)
+    return nearest_rank_percentile(present, 0.50) if present else None
