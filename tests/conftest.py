@@ -9,7 +9,7 @@ from analysis.observations import ResourceSample, RunObservations
 MINIMAL_MANIFEST = {
     "run_id": "unit",
     "plan": "unit",
-    "environment": "staging",
+    "environment": "exp",
     "arm": "edgemesh",
     "traffic_kind": "mgen",
     "started_at": "2026-08-25T06:28:07+00:00",

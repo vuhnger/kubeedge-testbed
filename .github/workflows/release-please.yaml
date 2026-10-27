@@ -20,14 +20,3 @@ jobs:
     outputs:
       released: ${{ steps.release.outputs.release_created }}
       version: ${{ steps.release.outputs.version }}
-
-  promote:
-    needs: release
-    if: needs.release.outputs.released == 'true'
-    uses: ./.github/workflows/promote-to-exp.yaml
-    permissions:
-      contents: write
-      packages: write
-      pull-requests: write
-    with:
-      version: ${{ needs.release.outputs.version }}

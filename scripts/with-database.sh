@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ENVIRONMENT="${TESTBED_ENVIRONMENT:?set TESTBED_ENVIRONMENT, for example staging}"
+ENVIRONMENT="${TESTBED_ENVIRONMENT:?set TESTBED_ENVIRONMENT"
 LOCAL_PORT="${TESTBED_DATABASE_PORT:-15432}"
 source "$(dirname "${BASH_SOURCE[0]}")/cloud-node.sh"
 
