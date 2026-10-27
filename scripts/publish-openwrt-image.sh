@@ -24,12 +24,11 @@ else
     -f value -c id
 fi
 
-for topology in "${REPOSITORY_ROOT}"/topology/exp.yaml; do
-  declared="$(sed -n 's/^  edge_image: //p' "${topology}")"
-  if [[ "${declared}" != "${IMAGE_NAME}" ]]; then
+topology="${REPOSITORY_ROOT}"/topology/exp.yaml
+declared="$(sed -n 's/^  edge_image: //p' "${topology}")"
+if [[ "${declared}" != "${IMAGE_NAME}" ]]; then
     echo "$(basename "${topology}") declares '${declared}'; set edge_image to '${IMAGE_NAME}'" >&2
     exit 1
-  fi
-done
+fi
 
 echo "${IMAGE_NAME}"
