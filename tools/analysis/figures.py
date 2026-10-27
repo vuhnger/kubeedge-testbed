@@ -474,7 +474,7 @@ def traffic_per_interface(costs):
     ]
     figure, axes = blank_axes()
     labels = [
-        f"{cost.node.removeprefix('staging-').removeprefix('exp-')}\n{cost.interface}" for cost in carrying
+        f"{cost.node.removeprefix('exp-')}\n{cost.interface}" for cost in carrying
     ]
     positions = range(len(labels))
     for side, values, colour in (
