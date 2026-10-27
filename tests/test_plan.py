@@ -10,16 +10,16 @@ ROOT = Path(__file__).resolve().parents[1]
 EXPERIMENT_FILES = sorted((ROOT / "experiments").glob("*.yaml"))
 MGEN_DIRECTORY = ROOT / "workloads" / "base" / "mgen"
 
-CYCLE = {"target_node": "staging-edge-2", "hold_seconds": 5, "recover_seconds": 5}
+CYCLE = {"target_node": "exp-edge-2", "hold_seconds": 5, "recover_seconds": 5}
 PLAN = {
     "name": "unit",
-    "environment": "staging",
+    "environment": "exp",
     "traffic": {"script": "constant-udp.mgn", "protocol": "UDP", "duration_seconds": 60},
     "cycles": [{**CYCLE, "impairment": {"loss_percent": 100}}],
 }
-IDLE = {"name": "idle", "environment": "staging", "traffic": {"kind": "none"}, "baseline_seconds": 120}
+IDLE = {"name": "idle", "environment": "exp", "traffic": {"kind": "none"}, "baseline_seconds": 120}
 PROBE = {"kind": "probe", "protocol": "TCP", "duration_seconds": 60}
-CHURN = {"kind": "pod-churn", "target_node": "staging-edge-2", "recover_seconds": 30}
+CHURN = {"kind": "pod-churn", "target_node": "exp-edge-2", "recover_seconds": 30}
 
 
 def load(tmp_path: Path, document: dict) -> dict:

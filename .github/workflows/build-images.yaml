@@ -51,6 +51,7 @@ jobs:
           images: ghcr.io/${{ github.repository_owner }}/${{ matrix.name }}
           tags: |
             type=sha,format=short,prefix=sha-
+            type=ref,event=branch
 
       - uses: docker/build-push-action@v6
         with:
@@ -65,27 +66,3 @@ jobs:
           cache-to: type=gha,mode=max
           provenance: true
           sbom: true
-
-  bump-staging:
-    needs: build
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: point the staging overlay at this commit
-        run: |
-          set -euo pipefail
-          SHORT_TAG="sha-$(echo "${GITHUB_SHA}" | cut -c1-7)"
-          find workloads/overlays/staging -name kustomization.yaml -print0 \
-            | xargs -0 sed -i -E "s/^(    newTag: ).*/\1\"${SHORT_TAG}\"/"
-          if git diff --quiet; then
-            echo "staging overlay already points at ${SHORT_TAG}"
-            exit 0
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add workloads/overlays/staging
-          git commit -m "chore(staging): deploy ${SHORT_TAG}"
-          git push

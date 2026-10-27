@@ -316,7 +316,7 @@ class FakeCursor:
         return self.rows
 
 
-RUN_ROW = {"FROM experiment_run": [("unit", "staging", START, "edgemesh")]}
+RUN_ROW = {"FROM experiment_run": [("unit", "exp", START, "edgemesh")]}
 
 
 def test_a_run_needs_a_protocol_named_only_when_it_carries_two_and_an_idle_run_queries_no_packets() -> None:
