@@ -65,7 +65,7 @@ ignore = [
 [dependency-groups]
 dev = [
     "pytest==9.1.1",
-    "ruff==0.16.4",
+    "ruff==0.17.2",
     "ansible-core==2.21.3",
     "ansible-lint==25.9.2",
 ]
