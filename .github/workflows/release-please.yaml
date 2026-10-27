@@ -25,8 +25,8 @@ jobs:
   deploy-exp:
     runs-on: ubuntu-24.04
     needs: release
-    if needs.release.outputs.released == 'true'
-    
+    if: needs.release.outputs.released == 'true'
+
     steps:
       - uses: actions/checkout@v4
 
@@ -60,8 +60,8 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           branch: deploy/exp-${{  needs.release.outputs.version }}
           base: main
-          title: "chore(exp): deploy ${{  needs.release.outputs.version }} from exp"
-          commit-message: "chore(exp): deploy ${{  needs.release.outputs.version }} from exp"
+          title: "chore(exp): deploy ${{  needs.release.outputs.version }} "
+          commit-message: "chore(exp): deploy ${{  needs.release.outputs.version }} "
           delete-branch: true
           body: |
             Merging points the exp overlay at ${{  needs.release.outputs.version }}  and flus deploys it to exp on NREC.
