@@ -473,9 +473,7 @@ def traffic_per_interface(costs):
         if cost.sent is None or cost.received is None or max(cost.sent, cost.received) > 0
     ]
     figure, axes = blank_axes()
-    labels = [
-        f"{cost.node.removeprefix('exp-')}\n{cost.interface}" for cost in carrying
-    ]
+    labels = [f"{cost.node.removeprefix('exp-')}\n{cost.interface}" for cost in carrying]
     positions = range(len(labels))
     for side, values, colour in (
         (-0.19, [cost.sent for cost in carrying], PRIMARY),
