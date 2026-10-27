@@ -41,7 +41,7 @@ openwrt-publish:
 	scripts/publish-openwrt-image.sh "$(QCOW2)"
 
 provision:
-	@test -n "$(ENV)" || (echo "usage: make provision ENV=staging" >&2; exit 1)
+	@test -n "$(ENV)" || (echo "usage: make provision ENV=exp" >&2; exit 1)
 	cd infra/ansible && ANSIBLE_CONFIG=ansible.cfg GITHUB_TOKEN=$$(gh auth token) \
 		uv run ansible-playbook site.yaml \
 		-i inventory/$(ENV).static.yaml \
@@ -50,10 +50,10 @@ provision:
 		-e flux_github_repository=kubeedge-testbed
 
 schema:
-	@test -n "$(ENV)" || (echo "usage: make schema ENV=staging" >&2; exit 1)
+	@test -n "$(ENV)" || (echo "usage: make schema ENV=exp" >&2; exit 1)
 	TESTBED_ENVIRONMENT=$(ENV) scripts/with-database.sh uv run orchestrator schema
 
 ingest:
-	@test -n "$(ENV)" || (echo "usage: make ingest ENV=staging RUN=results/<run-id>" >&2; exit 1)
-	@test -n "$(RUN)" || (echo "usage: make ingest ENV=staging RUN=results/<run-id>" >&2; exit 1)
+	@test -n "$(ENV)" || (echo "usage: make ingest ENV=exp RUN=results/<run-id>" >&2; exit 1)
+	@test -n "$(RUN)" || (echo "usage: make ingest ENV=exp RUN=results/<run-id>" >&2; exit 1)
 	TESTBED_ENVIRONMENT=$(ENV) scripts/with-database.sh uv run orchestrator ingest "$(RUN)"

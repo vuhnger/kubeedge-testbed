@@ -43,7 +43,7 @@ NODE_SAMPLE = {
 
 CYCLE = {
     "repetition": 1,
-    "target_node": "staging-edge-2",
+    "target_node": "exp-edge-2",
     "impaired_at": "2026-08-25T06:28:19+00:00",
     "recovered_at": "2026-08-25T06:28:39+00:00",
     "kind": "partition",
