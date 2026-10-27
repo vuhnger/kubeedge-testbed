@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.11.2](https://github.com/vuhnger/kubeedge-testbed/compare/v0.11.1...v0.11.2) (2026-10-27)
+
+
+### Bug Fixes
+
+* **ansible:** let the k3s API server dial KubeEdge stream ports directly ([#131](https://github.com/vuhnger/kubeedge-testbed/issues/131)) ([2b4cf95](https://github.com/vuhnger/kubeedge-testbed/commit/2b4cf956752f5e15528d3e54236dbf2095f2675f))
+* **ansible:** stop reporting and restarting unchanged edge nodes on every provision ([#132](https://github.com/vuhnger/kubeedge-testbed/issues/132)) ([ee749ec](https://github.com/vuhnger/kubeedge-testbed/commit/ee749eca5ed9aa207a4c2e6160f4d1c5c5238995))
+* **edge:** cap the sampler spools before they fill the root filesystem ([#126](https://github.com/vuhnger/kubeedge-testbed/issues/126)) ([5d133a2](https://github.com/vuhnger/kubeedge-testbed/commit/5d133a2fcd21e85dd8af9ef770bb960e2a2fc74b))
+* **edge:** open a spool read-only so the cap never creates a symlink target ([#128](https://github.com/vuhnger/kubeedge-testbed/issues/128)) ([911f9ee](https://github.com/vuhnger/kubeedge-testbed/commit/911f9ee37f4f4db705f342e60f6a9788401aa653))
+* **exp:** keep the collector on the released edge-metrics-collector image until the next promote ([#146](https://github.com/vuhnger/kubeedge-testbed/issues/146)) ([29ff666](https://github.com/vuhnger/kubeedge-testbed/commit/29ff666c90afb3d7af9f53c53651a4fae713f6ca))
+* **exp:** restore the env vars the released 0.11.1 binaries read until the next promote ([#147](https://github.com/vuhnger/kubeedge-testbed/issues/147)) ([0cc42d5](https://github.com/vuhnger/kubeedge-testbed/commit/0cc42d5f935ab2d1a3d9b133b55100f92f0d6e4c))
+* **netem:** restore deadlines the warden cannot trust instead of dropping them ([#130](https://github.com/vuhnger/kubeedge-testbed/issues/130)) ([dc13855](https://github.com/vuhnger/kubeedge-testbed/commit/dc138554a35449f4bd7d176e9f7b2360cf908754))
+* **orchestrator:** empty the edge spools when a run starts ([#129](https://github.com/vuhnger/kubeedge-testbed/issues/129)) ([153b6f7](https://github.com/vuhnger/kubeedge-testbed/commit/153b6f7f047cfa796f4e9f07f752f23affa923a3))
+* restore ruff and gofmt formatting after the walkthrough comments ([#134](https://github.com/vuhnger/kubeedge-testbed/issues/134)) ([c2f2c24](https://github.com/vuhnger/kubeedge-testbed/commit/c2f2c2436038f5b307c385fd8e9ebeed318eea92))
+
 ## [0.11.1](https://github.com/vuhnger/kubeedge-testbed/compare/v0.11.0...v0.11.1) (2026-10-13)
 
 
