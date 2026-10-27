@@ -64,4 +64,4 @@ jobs:
           commit-message: "chore(exp): deploy ${{  needs.release.outputs.version }} "
           delete-branch: true
           body: |
-            Merging points the exp overlay at ${{  needs.release.outputs.version }}  and flus deploys it to exp on NREC.
+            Merging points the exp overlay at ${{  needs.release.outputs.version }}  and flux deploys it to exp on NREC.
