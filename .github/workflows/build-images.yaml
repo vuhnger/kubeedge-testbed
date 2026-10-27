@@ -30,7 +30,7 @@ jobs:
           - name: service-probe
             context: workloads/service-probe
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: astral-sh/setup-uv@v5
 
