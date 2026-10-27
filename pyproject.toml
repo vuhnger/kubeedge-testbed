@@ -12,7 +12,7 @@ orchestrator = [
     "psycopg[binary]==3.2.3",
 ]
 figures = [
-    "matplotlib==3.10.7",
+    "matplotlib==3.11.2",
 ]
 
 [project.scripts]
