@@ -67,7 +67,7 @@ dev = [
     "pytest==9.1.1",
     "ruff==0.17.2",
     "ansible-core==2.21.3",
-    "ansible-lint==25.9.2",
+    "ansible-lint==26.10.1",
 ]
 
 [tool.pytest.ini_options]
