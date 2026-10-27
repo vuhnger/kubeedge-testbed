@@ -1,4 +1,4 @@
-FROM debian:12-slim AS build
+FROM debian:13-slim AS build
 
 ARG MGEN_REF=V5.1.1
 
@@ -12,7 +12,7 @@ RUN git clone --depth 1 --branch "${MGEN_REF}" --recurse-submodules \
         https://github.com/USNavalResearchLaboratory/mgen.git .
 RUN make -C makefiles -f Makefile.linux mgen
 
-FROM debian:12-slim
+FROM debian:13-slim
 
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends ca-certificates iproute2 libpcap0.8 \
