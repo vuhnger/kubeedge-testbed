@@ -9,7 +9,7 @@ dependencies = [
 
 [project.optional-dependencies]
 orchestrator = [
-    "psycopg[binary]==3.2.3",
+    "psycopg[binary]==3.3.6",
 ]
 figures = [
     "matplotlib==3.11.2",
