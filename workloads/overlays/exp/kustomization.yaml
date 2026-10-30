@@ -6,9 +6,9 @@ resources:
 
 images:
   - name: ghcr.io/vuhnger/mgen
-    newTag: "0.11.1"
+    newTag: "0.11.2"
   - name: ghcr.io/vuhnger/service-probe
-    newTag: "0.11.1"
+    newTag: "0.11.2"
 
 patches:
   - path: release-collect.yaml
