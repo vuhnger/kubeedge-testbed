@@ -14,13 +14,9 @@ uv run testbed check        # what CI enforces
 
 ## Deployment flow
 
-1. Push to `main`. CI builds all packages to GHCR (GitHub Container Registry) and commits a bump of the staging overlay version to the new `sha-` tag.
-2. Flux, which runs on NREC, reconciles the staging cluster and runs the service-connectivity smoke job.
-3. release-please keeps a release PR open. **Merging this PR deploys a new version to NREC**.
-4. `promote-to-exp` retags the exact images staging verified with the release version and opens
-   a PR bumping the exp overlay. Merging that PR deploys to exp.
-
-No step rebuilds an image between staging and exp: the same digest is promoted.
+1. Push to `main`. CI builds the `mgen` and `service-probe` images and pushes them to GHCR (GitHub Container Registry), tagged `main` and with the commit SHA.
+2. release-please keeps a release PR open. Merging it tags the current `main` images with the release version and opens a PR that points the exp overlay at that version.
+3. Merging that PR deploys the release to exp, because Flux on NREC reconciles `main`.
 
 ## Repository settings
 

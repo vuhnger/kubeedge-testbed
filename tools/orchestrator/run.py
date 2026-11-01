@@ -206,7 +206,6 @@ def run_experiment(env: Environment, plan: dict[str, Any], run_id: str, director
     state = observe_cluster(env)
     require_arm(plan, state)
     record: dict[str, Any] = {
-        "plan_name": plan["name"],
         "environment": plan["environment"],
         "arm": plan["arm"],
         "traffic_kind": traffic["kind"],

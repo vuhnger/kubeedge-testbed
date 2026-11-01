@@ -1,13 +1,5 @@
 locals {
   instances_by_name = { for instance in var.instances : instance.name => instance }
-
-  cluster_ports = {
-    kubernetes_api  = 6443
-    cloudhub_quic   = 10001
-    cloudhub_ws     = 10000
-    cloudstream     = 10003
-    edgemesh_tunnel = 20006
-  }
 }
 
 resource "openstack_networking_secgroup_v2" "testbed" {
@@ -39,8 +31,8 @@ resource "openstack_networking_secgroup_rule_v2" "kubernetes_api_from_management
   direction         = "ingress"
   ethertype         = "IPv4"
   protocol          = "tcp"
-  port_range_min    = local.cluster_ports.kubernetes_api
-  port_range_max    = local.cluster_ports.kubernetes_api
+  port_range_min    = 6443
+  port_range_max    = 6443
   remote_ip_prefix  = each.value
 }
 
@@ -91,12 +83,6 @@ resource "openstack_compute_instance_v2" "node" {
 
   network {
     name = var.network_name
-  }
-
-  metadata = {
-    managed_by      = "tools/testbed"
-    topology_source = var.topology_source
-    testbed_role    = each.value.role
   }
 }
 
