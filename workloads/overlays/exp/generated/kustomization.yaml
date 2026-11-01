@@ -5,4 +5,3 @@ components:
 - ../../../components/edge-dns
 resources:
 - ../../../base
-- testbed-topology.yaml
