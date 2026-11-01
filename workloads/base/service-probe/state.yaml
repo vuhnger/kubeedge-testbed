@@ -3,8 +3,6 @@ kind: DaemonSet
 metadata:
   name: service-state
   namespace: testbed-system
-  labels:
-    app.kubernetes.io/name: service-state
 spec:
   selector:
     matchLabels:

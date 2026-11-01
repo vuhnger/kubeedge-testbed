@@ -5,7 +5,6 @@ metadata:
   namespace: testbed-system
   labels:
     testbed.thesis.uio.no/schedules-on: edge
-    app.kubernetes.io/name: echo
 spec:
   replicas: 2
   selector:
@@ -81,8 +80,6 @@ kind: Service
 metadata:
   name: echo
   namespace: testbed-system
-  labels:
-    app.kubernetes.io/name: echo
 spec:
   selector:
     app.kubernetes.io/name: echo
