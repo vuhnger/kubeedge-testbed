@@ -94,6 +94,26 @@ def test_an_invalid_topology_is_rejected(tmp_path: Path, changes: dict, message:
         rendered(tmp_path, **changes)
 
 
+def test_every_node_gets_its_role_as_a_label_next_to_the_labels_it_declares(tmp_path: Path) -> None:
+    files = rendered(
+        tmp_path,
+        nodes=[
+            CLOUD,
+            {**EDGE, "labels": {ROLE: "sender"}},
+            {**EDGE, "name": "unit-edge-2", "labels": {ROLE: "receiver"}},
+        ],
+    )
+    groups = yaml.safe_load(files["infra/ansible/inventory/unit.static.yaml"])["all"]["children"]
+
+    assert groups["cloud"]["hosts"]["unit-cloud-1"]["testbed_labels"] == {
+        "testbed.thesis.uio.no/role": "cloud"
+    }
+    assert groups["edge"]["hosts"]["unit-edge-1"]["testbed_labels"] == {
+        "testbed.thesis.uio.no/role": "edge",
+        ROLE: "sender",
+    }
+
+
 def test_the_arm_decides_which_edgemesh_and_host_network_files_are_rendered(tmp_path: Path) -> None:
     platform_less = clustered(tmp_path, "platform-less")
     kustomization = "workloads/overlays/unit/generated/kustomization.yaml"

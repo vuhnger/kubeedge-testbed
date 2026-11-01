@@ -16,13 +16,6 @@ nodes:
   - name: lab-cloud-1
     role: cloud
     os: debian
-    labels:
-      testbed.thesis.uio.no/role: cloud
-    resources:
-      cpu_millicores: 2000
-      memory_mb: 4096
-    interfaces:
-      control: eno1
     placement:
       address: 10.10.0.10
 
@@ -30,13 +23,8 @@ nodes:
     role: edge
     os: openwrt
     labels:
-      testbed.thesis.uio.no/role: edge
       testbed.thesis.uio.no/traffic-role: sender
-    resources:
-      cpu_millicores: 1000
-      memory_mb: 4096
     interfaces:
-      control: eth0
       data: br-lan
     placement:
       address: 10.10.0.11
@@ -46,13 +34,8 @@ nodes:
     role: edge
     os: openwrt
     labels:
-      testbed.thesis.uio.no/role: edge
       testbed.thesis.uio.no/traffic-role: receiver
-    resources:
-      cpu_millicores: 1000
-      memory_mb: 4096
     interfaces:
-      control: eth0
       data: br-lan
     placement:
       address: 10.10.0.12

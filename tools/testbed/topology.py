@@ -9,6 +9,7 @@ from .arms import ARM_SHAPES, DEFAULT_ARM
 
 CLOUD_ROLE = "cloud"
 EDGE_ROLE = "edge"
+ROLE_LABEL = "testbed.thesis.uio.no/role"
 TRAFFIC_ROLE_LABEL = "testbed.thesis.uio.no/traffic-role"
 PLACEMENT_KEY = {"openstack": "flavor", "physical": "address"}
 ARM_DEPENDENT_PATHS = (
@@ -100,7 +101,7 @@ def render(source: Path) -> tuple[dict[str, str], list[str]]:
             node["name"]: {
                 "ansible_user": ssh["user_by_os"][node["os"]],
                 "testbed_role": role,
-                "testbed_labels": node.get("labels") or {},
+                "testbed_labels": {ROLE_LABEL: role, **(node.get("labels") or {})},
                 "testbed_data_interface": (node.get("interfaces") or {}).get("data"),
                 **(
                     {"ansible_host": node["placement"]["address"]} if node["placement"].get("address") else {}
@@ -180,24 +181,6 @@ def render(source: Path) -> tuple[dict[str, str], list[str]]:
                     {"op": "add", "path": "/spec/template/spec/dnsPolicy", "value": "Default"},
                 ]
             )
-        topology_json = {
-            "environment": environment,
-            "provider": provider,
-            "nodes": [
-                {
-                    "name": node["name"],
-                    "role": node["role"],
-                    "operatingSystem": node["os"],
-                    "labels": node.get("labels") or {},
-                    "interfaces": node.get("interfaces") or {},
-                    "resources": {
-                        "cpuMillicores": int((node.get("resources") or {}).get("cpu_millicores", 0)),
-                        "memoryMb": int((node.get("resources") or {}).get("memory_mb", 0)),
-                    },
-                }
-                for node in nodes
-            ],
-        }
         files[f"workloads/overlays/{environment}/generated/testbed-topology.yaml"] = _dump(
             {
                 "apiVersion": "v1",
@@ -207,10 +190,7 @@ def render(source: Path) -> tuple[dict[str, str], list[str]]:
                     "namespace": "testbed-system",
                     "annotations": {"testbed.thesis.uio.no/generated-by": generated_by},
                 },
-                "data": {
-                    "environment": environment,
-                    "topology.json": json.dumps(topology_json, indent=2, sort_keys=True) + "\n",
-                },
+                "data": {"environment": environment},
             }
         )
         files[f"workloads/overlays/{environment}/generated/kustomization.yaml"] = marker + _dump(workloads)
