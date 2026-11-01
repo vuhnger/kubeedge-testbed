@@ -53,4 +53,3 @@ nodes:
       data: eth0
     placement:
       flavor: m1.small
-      root_disk: ephemeral

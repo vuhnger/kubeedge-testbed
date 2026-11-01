@@ -36,7 +36,6 @@ variable "instances" {
     operating_system = string
     flavor           = string
     image            = string
-    root_disk        = string
   }))
 }
 

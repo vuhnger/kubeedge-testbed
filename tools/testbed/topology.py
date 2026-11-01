@@ -140,7 +140,6 @@ def render(source: Path) -> tuple[dict[str, str], list[str]]:
                     "operating_system": node["os"],
                     "flavor": node["placement"]["flavor"],
                     "image": settings.get("cloud_image" if node["role"] == CLOUD_ROLE else "edge_image"),
-                    "root_disk": str(node["placement"].get("root_disk") or "volume"),
                 }
                 for node in nodes
             ],

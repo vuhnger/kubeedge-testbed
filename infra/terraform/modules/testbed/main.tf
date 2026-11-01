@@ -1,8 +1,6 @@
 locals {
   instances_by_name = { for instance in var.instances : instance.name => instance }
 
-  root_volume_gb = { debian = 20, openwrt = 8 }
-
   cluster_ports = {
     kubernetes_api  = 6443
     cloudhub_quic   = 10001
@@ -89,20 +87,7 @@ resource "openstack_compute_instance_v2" "node" {
     openstack_networking_secgroup_v2.bastion.name,
   ] : [openstack_networking_secgroup_v2.testbed.name]
 
-  image_id = each.value.root_disk == "volume" ? null : data.openstack_images_image_v2.instance_image[each.key].id
-
-  dynamic "block_device" {
-    for_each = each.value.root_disk == "volume" ? [each.value] : []
-
-    content {
-      uuid                  = data.openstack_images_image_v2.instance_image[each.key].id
-      source_type           = "image"
-      destination_type      = "volume"
-      volume_size           = local.root_volume_gb[each.value.operating_system]
-      boot_index            = 0
-      delete_on_termination = true
-    }
-  }
+  image_id = data.openstack_images_image_v2.instance_image[each.key].id
 
   network {
     name = var.network_name
