@@ -11,7 +11,6 @@ CLOUD_ROLE = "cloud"
 EDGE_ROLE = "edge"
 ROLE_LABEL = "testbed.thesis.uio.no/role"
 TRAFFIC_ROLE_LABEL = "testbed.thesis.uio.no/traffic-role"
-PLACEMENT_KEY = {"openstack": "flavor", "physical": "address"}
 ARM_DEPENDENT_PATHS = (
     "platform/overlays/{}/edgemesh-values.yaml",
     "workloads/overlays/{}/generated/traffic-network.yaml",
@@ -58,10 +57,8 @@ def _flux_patch(name: str) -> dict:
 
 
 def _validate(source: Path, topology: dict) -> None:
-    provider, nodes = topology.get("provider"), topology.get("nodes") or []
+    nodes = topology.get("nodes") or []
     users = (topology.get("ssh") or {}).get("user_by_os") or {}
-    if provider not in PLACEMENT_KEY:
-        raise ValueError(f"{source}: provider '{provider}' is not one of {tuple(PLACEMENT_KEY)}")
     names, roles = [node["name"] for node in nodes], [node["role"] for node in nodes]
     for name in names:
         if names.count(name) > 1:
@@ -74,10 +71,8 @@ def _validate(source: Path, topology: dict) -> None:
     if EDGE_ROLE not in roles:
         raise ValueError(f"{source}: expected at least one node with role '{EDGE_ROLE}'")
     for node in nodes:
-        if PLACEMENT_KEY[provider] not in (node.get("placement") or {}):
-            raise ValueError(
-                f"{source}: node '{node['name']}' is missing placement.{PLACEMENT_KEY[provider]}"
-            )
+        if "flavor" not in (node.get("placement") or {}):
+            raise ValueError(f"{source}: node '{node['name']}' is missing placement.flavor")
         if node["os"] not in users:
             raise ValueError(f"{source}: no ssh user configured for os '{node['os']}'")
     traffic = {(node.get("labels") or {}).get(TRAFFIC_ROLE_LABEL) for node in nodes}
@@ -88,9 +83,9 @@ def _validate(source: Path, topology: dict) -> None:
 def render(source: Path) -> tuple[dict[str, str], list[str]]:
     topology = yaml.safe_load(source.read_text())
     _validate(source, topology)
-    environment, provider, nodes = topology["environment"], topology["provider"], topology["nodes"]
+    environment, nodes = topology["environment"], topology["nodes"]
     ssh, cluster = topology.get("ssh") or {}, topology.get("cluster") or {}
-    settings = topology.get(provider) or {}
+    settings = topology.get("openstack") or {}
     cloud = next(node for node in nodes if node["role"] == CLOUD_ROLE)
     shape = ARM_SHAPES[cluster.get("arm", DEFAULT_ARM)]
     generated_by = f"tools/testbed from {source}; do not edit by hand"
@@ -103,9 +98,6 @@ def render(source: Path) -> tuple[dict[str, str], list[str]]:
                 "testbed_role": role,
                 "testbed_labels": {ROLE_LABEL: role, **(node.get("labels") or {})},
                 "testbed_data_interface": (node.get("interfaces") or {}).get("data"),
-                **(
-                    {"ansible_host": node["placement"]["address"]} if node["placement"].get("address") else {}
-                ),
             }
             for node in nodes
             if node["role"] == role
@@ -126,27 +118,26 @@ def render(source: Path) -> tuple[dict[str, str], list[str]]:
             }
         )
     }
-    if provider == "openstack":
-        variables = {
-            "environment": environment,
-            "topology_source": str(source),
-            "availability_zone": settings.get("availability_zone"),
-            "network_name": settings.get("network"),
-            "key_pair": str(ssh.get("key_pair", "")),
-            "instances": [
-                {
-                    "name": node["name"],
-                    "role": node["role"],
-                    "operating_system": node["os"],
-                    "flavor": node["placement"]["flavor"],
-                    "image": settings.get("cloud_image" if node["role"] == CLOUD_ROLE else "edge_image"),
-                }
-                for node in nodes
-            ],
-        }
-        files[f"infra/terraform/envs/{environment}/topology.auto.tfvars.json"] = (
-            json.dumps(variables, indent=2, sort_keys=True) + "\n"
-        )
+    variables = {
+        "environment": environment,
+        "topology_source": str(source),
+        "availability_zone": settings.get("availability_zone"),
+        "network_name": settings.get("network"),
+        "key_pair": str(ssh.get("key_pair", "")),
+        "instances": [
+            {
+                "name": node["name"],
+                "role": node["role"],
+                "operating_system": node["os"],
+                "flavor": node["placement"]["flavor"],
+                "image": settings.get("cloud_image" if node["role"] == CLOUD_ROLE else "edge_image"),
+            }
+            for node in nodes
+        ],
+    }
+    files[f"infra/terraform/envs/{environment}/topology.auto.tfvars.json"] = (
+        json.dumps(variables, indent=2, sort_keys=True) + "\n"
+    )
     if cluster:
         advertise = cluster.get("advertise_address")
         cloud_hub = {"nodeLimit": cluster.get("edge_node_limit", 10)}

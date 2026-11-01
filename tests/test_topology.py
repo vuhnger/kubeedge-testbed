@@ -27,11 +27,10 @@ def container(relative: str) -> dict:
 EDGE_TASKS = load("infra/ansible/roles/edge_node/tasks/main.yaml")
 MINIMAL = {
     "environment": "unit",
-    "provider": "physical",
     "ssh": {"key_pair": "test", "user_by_os": {"openwrt": "root", "debian": "debian"}},
     "nodes": [
-        {"name": "unit-cloud-1", "role": "cloud", "os": "debian", "placement": {"address": "10.0.0.1"}},
-        {"name": "unit-edge-1", "role": "edge", "os": "openwrt", "placement": {"address": "10.0.0.2"}},
+        {"name": "unit-cloud-1", "role": "cloud", "os": "debian", "placement": {"flavor": "c1.large"}},
+        {"name": "unit-edge-1", "role": "edge", "os": "openwrt", "placement": {"flavor": "c1.medium"}},
     ],
 }
 
@@ -64,7 +63,6 @@ def test_check_fails_on_a_stale_or_leftover_generated_file_and_generate_repairs_
 
     assert main(["check"]) == 1
     assert main(["generate"]) == 0 and main(["check"]) == 0
-    assert not (tmp_path / "infra/terraform").exists()
     inventory.write_text("edited by hand\n")
     leftover.write_text("left over from the direct arm\n")
     assert main(["check"]) == 1
@@ -81,8 +79,7 @@ CLOUD, EDGE = MINIMAL["nodes"]
         ({"nodes": [CLOUD, EDGE, EDGE]}, "appears twice"),
         ({"nodes": [CLOUD]}, "role 'edge'"),
         ({"nodes": [CLOUD, EDGE, {**CLOUD, "name": "unit-cloud-2"}]}, "exactly one node with role 'cloud'"),
-        ({"nodes": [CLOUD, {**EDGE, "placement": {}}]}, r"placement\.address"),
-        ({"provider": "openstack"}, r"placement\.flavor"),
+        ({"nodes": [CLOUD, {**EDGE, "placement": {}}]}, r"placement\.flavor"),
         ({"ssh": {"user_by_os": {"debian": "debian"}}}, "no ssh user configured"),
         ({"nodes": [CLOUD, {**EDGE, "labels": {ROLE: "sender"}}]}, "counterpart"),
         ({"cluster": {"advertise_address": "10.0.0.1", "arm": "mesh-less"}}, r"cluster\.arm 'mesh-less'"),
@@ -133,11 +130,10 @@ def test_the_arm_decides_which_edgemesh_and_host_network_files_are_rendered(tmp_
 
 
 @pytest.mark.parametrize("path", TOPOLOGY_FILES, ids=lambda path: path.stem)
-def test_a_committed_topology_has_its_overlays_a_relay_node_and_an_image_for_every_variant(path) -> None:
+def test_a_committed_topology_has_its_overlays_a_relay_node_and_a_published_edge_image(path) -> None:
     topology = yaml.safe_load(path.read_text())
     environment, cluster = topology["environment"], topology.get("cluster")
     openwrt = load("versions.yaml")["openwrt"]
-    build_script = (ROOT / "images/openwrt/build.sh").read_text()
     if cluster:
         for template in ("clusters/{}", "platform/overlays/{}", "workloads/overlays/{}"):
             assert (ROOT / template.format(environment) / "kustomization.yaml").exists()
@@ -148,16 +144,8 @@ def test_a_committed_topology_has_its_overlays_a_relay_node_and_an_image_for_eve
             assert values["spec"]["values"]["agent"]["relayNodes"][0]["advertiseAddress"]
         if (ROOT / "workloads/overlays" / environment / "smoke").exists():
             assert meshed, "the smoke job dials the receiver through EdgeMesh"
-    if topology["provider"] == "openstack":
-        prefix = f"openwrt-{openwrt['release']}-{openwrt['target'].replace('/', '-')}-"
-        assert topology["openstack"]["edge_image"].startswith(prefix), (
-            "publish a new image, update the topology"
-        )
-    for entry in topology["nodes"]:
-        variant = entry["placement"].get("image_variant")
-        assert variant is None or f"  {variant})" in build_script, f"build.sh cannot build '{variant}'"
-        if topology["provider"] == "physical" and entry["os"] == "openwrt":
-            assert variant, f"{entry['name']} declares no placement.image_variant"
+    prefix = f"openwrt-{openwrt['release']}-{openwrt['target'].replace('/', '-')}-"
+    assert topology["openstack"]["edge_image"].startswith(prefix), "publish a new image, update the topology"
 
 
 @pytest.mark.parametrize(
