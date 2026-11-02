@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from conftest import write_manifest
-from testbed.results import DnsAnswer, EndpointAddress, PartitionWindow, ResultsError, read_run
+from testbed.results import DnsAnswer, EndpointAddress, FaultWindow, ResultsError, read_run
 
 SPOOL = Path(__file__).resolve().parents[1] / "workloads" / "service-probe" / "testdata" / "spool"
 
@@ -115,8 +115,9 @@ def test_a_manifest_names_the_run_and_its_windows(tmp_path: Path) -> None:
     named = read(tmp_path, stack="direct", cycles=[CYCLE])
 
     assert (named.run_id, named.experiment, named.stack) == ("unit", "unit", "direct")
-    assert isinstance(named.windows[0], PartitionWindow)
+    assert isinstance(named.windows[0], FaultWindow)
     assert named.windows[0][:2] == (1, "exp-edge-2")
+    assert named.windows[0].kind == "partition"
 
 
 def test_a_record_from_before_the_rebuild_still_reads(tmp_path: Path) -> None:
