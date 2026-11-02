@@ -16,7 +16,7 @@ CLOCK_STEPPED = "clock_stepped_during_the_run"
 
 Distribution = namedtuple("Distribution", "count minimum median p95 p99 maximum")
 Delivery = namedtuple("Delivery", "sent delivered")
-WindowOutcome = namedtuple("WindowOutcome", "repetition before during after")
+WindowOutcome = namedtuple("WindowOutcome", "repetition kind before during after")
 NodeCost = namedtuple("NodeCost", "node intervals cpu memory storage")
 InterfaceCost = namedtuple("InterfaceCost", "node interface intervals sent received dropped")
 MemoryBreakdown = namedtuple("MemoryBreakdown", "node metric processes node_used attributed unattributed")
@@ -25,7 +25,7 @@ LayerMedian = namedtuple("LayerMedian", "layer sender target reason")
 ConvergenceSummary = namedtuple("ConvergenceSummary", "ladders first_success first_correct stable layers")
 RunAnalysis = namedtuple(
     "RunAnalysis",
-    "run_id experiment stack protocol overall windows node_costs interface_costs memory_breakdowns "
+    "run_id experiment stack traffic overall windows node_costs interface_costs memory_breakdowns "
     "convergence",
 )
 
@@ -101,7 +101,7 @@ def analyse(observations):
         run_id=observations.run_id,
         experiment=observations.experiment,
         stack=observations.stack,
-        protocol=observations.protocol,
+        traffic=observations.protocol or ("probe" if observations.attempts else "none"),
         overall=_delivery(sent, arrived),
         windows=windows,
         node_costs=costs,
@@ -112,12 +112,13 @@ def analyse(observations):
 
 
 def _outcome(window, quiet_from, quiet_to, sent, arrived):
-    repetition, _, impaired_at, recovered_at = window
+    impaired_at, recovered_at = window.impaired_at, window.recovered_at
     before = [p for p in sent if p.sent_at < impaired_at and (quiet_from is None or p.sent_at > quiet_from)]
     during = [p for p in sent if impaired_at <= p.sent_at <= recovered_at]
     after = [p for p in sent if p.sent_at > recovered_at and (quiet_to is None or p.sent_at < quiet_to)]
     return WindowOutcome(
-        repetition=repetition,
+        repetition=window.repetition,
+        kind=window.kind,
         before=_delivery(before, arrived),
         during=_delivery(during, arrived),
         after=_delivery(after, arrived),
@@ -223,7 +224,7 @@ def _stable(mine, recovered, closes, status):
             last_bad = edge.sent_at if is_bad(trailing) else last_bad
     if not judged:
         return None
-    first_good = next((a for a in mine if a.sent_at > (last_bad or recovered)), None)
+    first_good = next((a for a in mine if (last_bad or recovered) < a.sent_at <= closes), None)
     if first_good is None:
         return None
     following = [a for a in mine if first_good.sent_at <= a.sent_at <= closes]

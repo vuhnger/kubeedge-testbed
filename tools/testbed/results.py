@@ -11,7 +11,9 @@ from .config import DEFAULT_STACK
 
 SentPacket = namedtuple("SentPacket", "protocol flow sequence sent_at")
 ReceivedPacket = namedtuple("ReceivedPacket", "protocol flow sequence received_at")
-PartitionWindow = namedtuple("PartitionWindow", "repetition target_node impaired_at recovered_at")
+FaultWindow = namedtuple(
+    "FaultWindow", "repetition target_node impaired_at recovered_at kind", defaults=("partition",)
+)
 ProbeAttempt = namedtuple("ProbeAttempt", "node sent_at monotonic_millis outcome responder_pod responder_ip")
 ResourceSample = namedtuple(
     "ResourceSample",
@@ -97,11 +99,12 @@ def read_run(directory: Path) -> RunObservations:
         sent=tuple(SentPacket(*row[1:]) for row in packets if row[0] == "SEND"),
         received=tuple(ReceivedPacket(*row[1:]) for row in packets if row[0] == "RECV"),
         windows=tuple(
-            PartitionWindow(
+            FaultWindow(
                 cycle["repetition"],
                 cycle["target_node"],
                 datetime.fromisoformat(cycle["impaired_at"]),
                 datetime.fromisoformat(cycle["recovered_at"]),
+                cycle.get("kind", "partition"),
             )
             for cycle in record.get("cycles") or ()
         ),
