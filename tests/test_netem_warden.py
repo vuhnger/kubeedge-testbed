@@ -7,7 +7,6 @@ import pytest
 
 WARDEN = Path(__file__).parents[1] / "images/openwrt/files/usr/local/bin/netem-warden"
 NOW = 1000
-
 STUBS = {
     "sed": f"echo {NOW}",
     "logger": "true",
@@ -17,35 +16,24 @@ STUBS = {
 }
 
 
-def run_warden(tmp_path: Path, deadline: str) -> str:
-    bin_directory = tmp_path / "bin"
-    bin_directory.mkdir()
+@pytest.mark.parametrize(
+    ("deadline", "restored"),
+    [(str(NOW - 1), True), (str(NOW + 601), True), ("garbage", True), ("", True), (str(NOW + 30), False)],
+)
+def test_the_warden_restores_expired_or_untrusted_deadlines_and_keeps_a_running_hold(
+    tmp_path: Path, deadline: str, restored: bool
+) -> None:
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "netem").mkdir()
     for name, body in STUBS.items():
-        stub = bin_directory / name
-        stub.write_text(f"#!/bin/sh\n{body}\n")
-        stub.chmod(0o755)
-    deadlines = tmp_path / "netem"
-    deadlines.mkdir()
-    (deadlines / "eth1.deadline").write_text(deadline)
-    tc_log = tmp_path / "tc.log"
-    tc_log.touch()
+        (tmp_path / "bin" / name).write_text(f"#!/bin/sh\n{body}\n")
+        (tmp_path / "bin" / name).chmod(0o755)
+    (tmp_path / "netem/eth1.deadline").write_text(deadline)
+    (tmp_path / "tc.log").touch()
+    env = {"PATH": f"{tmp_path}/bin:/usr/bin:/bin", "NETEM_DEADLINE_DIRECTORY": f"{tmp_path}/netem"}
+
     subprocess.run(
-        ["/bin/sh", str(WARDEN)],
-        env={
-            "PATH": f"{bin_directory}:/usr/bin:/bin",
-            "NETEM_DEADLINE_DIRECTORY": str(deadlines),
-            "TC_LOG": str(tc_log),
-        },
-        timeout=10,
-        check=False,
+        ["/bin/sh", str(WARDEN)], env={**env, "TC_LOG": f"{tmp_path}/tc.log"}, timeout=10, check=False
     )
-    return tc_log.read_text()
 
-
-@pytest.mark.parametrize("deadline", [str(NOW - 1), str(NOW + 601), "garbage", ""])
-def test_restores_expired_or_untrusted_deadlines(tmp_path: Path, deadline: str) -> None:
-    assert run_warden(tmp_path, deadline) == "qdisc del dev eth1 root\n"
-
-
-def test_keeps_a_running_hold(tmp_path: Path) -> None:
-    assert run_warden(tmp_path, str(NOW + 30)) == ""
+    assert (tmp_path / "tc.log").read_text() == ("qdisc del dev eth1 root\n" if restored else "")

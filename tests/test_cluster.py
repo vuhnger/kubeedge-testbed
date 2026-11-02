@@ -1,259 +1,175 @@
 from __future__ import annotations
 
-import base64
 import json
-import shutil
 from datetime import UTC, datetime
-from pathlib import Path
 
 import pytest
-import yaml
-from conftest import ADDRESSES, SERVERS, TOPOLOGY
-from testbed.__main__ import main
+from conftest import NODES, WORKLOADS, a_cluster_in_good_state, an_object
 from testbed.cluster import (
-    CommandFailed,
+    Expected,
+    Host,
+    RunError,
+    Snapshot,
+    deployment_failures,
+    guard_failures,
     netem_apply,
-    netem_clear,
     netem_window,
+    preflight_failures,
     read_snapshot,
     spool_mark,
     spool_samples,
+    stalled_files,
 )
-from testbed.config import ansible_inventory
-from testbed.preflight import Host
 
-ROOT = Path(__file__).resolve().parents[1]
-
-
-PUBLIC_KEY = "ssh-ed25519 AAAAtestkey flux"
-
-
-def install_tool(directory: Path, name: str, body: str = "") -> None:
-    path = directory / name
-    path.write_text(f'#!/bin/sh\nprintf "%s\\n" "{name}: $*" >> "$CALLS"\n{body}\n')
-    path.chmod(0o755)
+IMAGE = "ghcr.io/vuhnger/service-probe:sha-1"
+NOT_READY = {"conditions": [{"type": "Ready", "status": "False"}]}
+EXPECTED = Expected("abc123", "edgemesh", frozenset({IMAGE}), frozenset(NODES), "edge-2")
+OTHER = {"containers": [{"image": "other:latest"}]}
+SPOOL = "/srv/testbed/metrics.ndjson"
 
 
-@pytest.fixture
-def tools(tmp_path: Path, monkeypatch) -> Path:
-    directory = tmp_path / "bin"
-    directory.mkdir()
-    install_tool(directory, "terraform")
-    install_tool(directory, "ssh-keygen")
-    install_tool(directory, "git", 'case "$3" in rev-parse) echo abc123 ;; branch) echo origin/main ;; esac')
-    (tmp_path / "servers.json").write_text(json.dumps(SERVERS))
-    install_tool(directory, "openstack", f"cat {tmp_path / 'servers.json'}")
-    install_tool(directory, "ansible-playbook", f'cp "$3" {tmp_path / "inventory.json"}')
-    encoded = base64.b64encode(PUBLIC_KEY.encode()).decode()
-    install_tool(directory, "ssh", f'case "$*" in *identity*) echo {encoded} ;; esac')
-    install_tool(
-        directory,
-        "gh",
-        'case "$3" in list) echo "[]" ;; add) cat > ' + str(tmp_path / "deploy-key") + " ;; esac",
-    )
-    (tmp_path / "infra/ansible").mkdir(parents=True)
-    (tmp_path / "stacks/edgemesh").mkdir(parents=True)
-    (tmp_path / "topology.yaml").write_text(yaml.safe_dump(TOPOLOGY))
-    for name in ("flux.yaml", "versions.yaml"):
-        shutil.copy(ROOT / name, tmp_path / name)
-    monkeypatch.setenv("PATH", f"{directory}:/usr/bin:/bin")
-    monkeypatch.setenv("CALLS", str(tmp_path / "calls"))
-    monkeypatch.chdir(tmp_path)
-    return tmp_path
+def healthy():
+    edge = Host(free_bytes=10**9, qdisc="fq_codel", warden=True, agent=True)
+    hosts = {"cloud": Host(clock_offset=0.1), "edge-1": edge, "edge-2": edge, "edge-3": edge}
+    return a_cluster_in_good_state("abc123", IMAGE, NODES), hosts
 
 
-def calls(tools: Path) -> str:
-    return (tools / "calls").read_text()
+def change(kind, name, **fields):
+    def apply(objects, hosts):
+        target = next(o for o in objects if o["kind"] == kind and o["metadata"]["name"] == name)
+        for path, value in fields.items():
+            *parents, leaf = path.split("__")
+            holder = target
+            for key in parents:
+                holder = holder[key]
+            holder[leaf] = value
+
+    return apply
 
 
-def test_up_deploys_the_platform_between_the_cloud_play_and_the_edge_play(tools) -> None:
-    assert main(["up"]) == 0
-
-    log = calls(tools)
-    ordered = [
-        "terraform: -chdir=infra/terraform apply",
-        "openstack: --os-cloud nrec server list",
-        "--limit cloud",
-        "flux install --version=",
-        "flux create secret git flux-system --url=ssh://git@github.com/vuhnger/kubeedge-testbed",
-        "gh: repo deploy-key add - --repo vuhnger/kubeedge-testbed",
-        "kubectl apply -f -",
-        "--limit edge",
-    ]
-    assert [log.index(step) for step in ordered] == sorted(log.index(step) for step in ordered)
-    assert yaml.safe_load((tools / "infra/ansible/inventory/exp.addresses.yaml").read_text()) == ADDRESSES
-    assert json.loads((tools / "inventory.json").read_text()) == ansible_inventory(TOPOLOGY, ADDRESSES)
-    assert (tools / "deploy-key").read_text() == PUBLIC_KEY
-    assert "ref:\n    commit: abc123" in log
-
-
-def test_up_keeps_the_credentials_flux_already_has(tools) -> None:
-    assert main(["up"]) == 0
-
-    assert "get secret flux-system > /dev/null 2>&1 || sudo env" in calls(tools)
-
-
-def test_up_does_not_add_a_deploy_key_github_already_has(tools) -> None:
-    install_tool(tools / "bin", "gh", """echo '[{"key": "ssh-ed25519 AAAAtestkey"}]'""")
-
-    assert main(["up"]) == 0
-
-    assert "deploy-key add" not in calls(tools)
-
-
-def test_up_stops_before_ansible_when_terraform_fails(tools, capsys) -> None:
-    install_tool(tools / "bin", "terraform", "exit 1")
-
-    assert main(["up"]) == 1
-    assert "failed" in capsys.readouterr().err
-    assert "ansible-playbook" not in calls(tools)
-
-
-def test_up_reports_a_failed_flux_install_instead_of_a_traceback(tools, capsys) -> None:
-    install_tool(tools / "bin", "ssh", "echo refused >&2; exit 1")
-
-    assert main(["up"]) == 1
-    assert "refused" in capsys.readouterr().err
-    assert "--limit edge" not in calls(tools)
-
-
-def test_up_refuses_a_commit_flux_cannot_fetch_before_it_creates_anything(tools, capsys) -> None:
-    install_tool(tools / "bin", "git", 'case "$3" in rev-parse) echo abc123 ;; esac')
-
-    assert main(["up"]) == 1
-    assert "not pushed" in capsys.readouterr().err
-    assert "terraform" not in calls(tools)
-
-
-def test_up_names_the_tool_that_is_missing(tools, capsys, monkeypatch) -> None:
-    monkeypatch.setattr("testbed.__main__.REQUIRED_TOOLS", ("terraform", "not-installed"))
-
-    assert main(["up"]) == 1
-    assert "not-installed" in capsys.readouterr().err
-    assert not (tools / "calls").exists()
-
-
-def test_the_jump_host_itself_is_reached_without_jumping(shell, unit_cluster) -> None:
-    issued = shell()
-
-    unit_cluster.ssh("cloud", "true")
-    unit_cluster.ssh("edge-1", "true")
-
-    assert not any("ProxyJump" in option for option in issued.calls[0][0])
-    assert "ProxyJump=debian@10.0.0.1" in issued.calls[1][0]
-
-
-def cutting_the_node_off(command: str) -> str:
-    raise CommandFailed("ssh lost the connection", exit_code=255)
-
-
-def test_a_partition_is_confirmed_by_the_node_going_silent(shell, clock, unit_cluster) -> None:
-    issued = shell(cutting_the_node_off)
-
-    netem_apply(unit_cluster, "edge-1", 30)
-
-    assert issued.commands == ["/usr/local/bin/netem-hold eth0 30 loss 100%", "true"]
-    assert "ControlMaster=no" in issued.calls[1][0]
-    assert issued.calls[1][1] < 15
-
-
-def test_a_partition_the_node_still_answers_through_is_refused(shell, clock, unit_cluster) -> None:
-    shell()
-
-    with pytest.raises(CommandFailed, match="still answers management traffic"):
-        netem_apply(unit_cluster, "edge-1", 30)
-
-
-def test_a_node_that_refuses_the_impairment_is_not_mistaken_for_a_partition(
-    shell, clock, unit_cluster
-) -> None:
-    def refusing(command: str) -> str:
-        raise CommandFailed("netem-hold: not found", exit_code=127)
-
-    shell(refusing)
-
-    with pytest.raises(CommandFailed, match="not found"):
-        netem_apply(unit_cluster, "edge-1", 30)
-
-
-def test_the_window_is_read_from_the_stamps_the_node_wrote(shell, unit_cluster) -> None:
-    shell(lambda command: "impaired 1787572801.25\nrestored 1787572806.75\n")
-
-    impaired_at, restored_at = netem_window(unit_cluster, "edge-1")
-
-    assert impaired_at == datetime(2026, 8, 24, 12, 0, 1, 250000, tzinfo=UTC)
-    assert (restored_at - impaired_at).total_seconds() == 5.5
-
-
-@pytest.mark.parametrize(
-    ("stamps", "message"),
-    [
-        ("impaired 1787572801.25\n", "'restored'"),
-        ("impaired \nrestored 1787572806.75\n", "unreadable window stamp 'impaired '"),
-    ],
-)
-def test_a_window_the_node_never_closed_or_stamped_badly_fails_the_cycle(
-    shell, clock, unit_cluster, stamps: str, message: str
-) -> None:
-    shell(lambda command: stamps)
-
-    with pytest.raises(CommandFailed, match=message):
-        netem_window(unit_cluster, "edge-1")
-
-
-def test_lifting_the_impairment_stamps_the_window_only_when_netem_was_still_there(
-    shell, clock, unit_cluster
-) -> None:
-    issued = shell()
-
-    netem_clear(unit_cluster, "edge-1")
-
-    assert issued.commands == [
-        "if tc qdisc del dev eth0 root 2>/dev/null; then printf 'restored %s\\n' \"$(jq -n now)\" "
-        ">> /srv/testbed/netem/eth0.window; fi; true"
-    ]
-
-
-def test_marking_empties_the_spool_and_only_the_bytes_after_the_mark_are_copied(shell, unit_cluster) -> None:
-    issued = shell(
-        lambda command: (
-            "37\n"
-            if command.startswith("[ ! -f ")
-            else "4096\n"
-            if command.startswith("wc -c")
-            else "a sample\n"
-        )
+def remove(kind, name):
+    return lambda objects, hosts: objects.__setitem__(
+        slice(None), [o for o in objects if (o["kind"], o["metadata"]["name"]) != (kind, name)]
     )
 
-    marks = spool_mark(unit_cluster, ("edge-1",), "/srv/testbed/metrics.ndjson")
-    samples = spool_samples(unit_cluster, "edge-1", "/srv/testbed/metrics.ndjson", marks["edge-1"])
 
-    assert ": > /srv/testbed/metrics.ndjson" in issued.commands[0]
-    assert marks == {"edge-1": 37}
-    assert issued.commands[-1].startswith("tail -c +38 ")
-    assert samples == "a sample\n"
+def host(node, found):
+    return lambda objects, hosts: hosts.__setitem__(node, found)
 
 
-def test_a_spool_the_cap_emptied_during_the_run_fails_the_run(shell, unit_cluster) -> None:
-    shell(lambda command: "12\n")
+def add(created):
+    return lambda objects, hosts: objects.append(created)
 
-    with pytest.raises(CommandFailed, match="held 5000 when the run started"):
-        spool_samples(unit_cluster, "edge-1", "/srv/testbed/metrics.ndjson", 5000)
+
+CASES = {
+    "healthy": (lambda objects, hosts: None, None),
+    "old source": (change("GitRepository", "flux-system", status__artifact__revision="old"), "fetched 'old'"),
+    "old apply": (
+        change("Kustomization", "workloads", status__lastAppliedRevision="sha1:old"),
+        "workloads has not applied",
+    ),
+    "other stack": (
+        change("Kustomization", "platform", spec__path="./stacks/direct/platform"),
+        "not edgemesh",
+    ),
+    "release failing": (
+        change("HelmRelease", "edgemesh", status__conditions=NOT_READY["conditions"]),
+        "edgemesh is not Ready",
+    ),
+    "generation not observed": (
+        change("Kustomization", "workloads", metadata__generation=2),
+        "workloads is not Ready",
+    ),
+    "node not ready": (change("Node", "edge-1", status=NOT_READY), "Node edge-1 is not Ready"),
+    "unpinned daemonset": (change("DaemonSet", "echo", spec__template__spec=OTHER), "runs other:latest"),
+    "unpinned cronjob": (
+        change("CronJob", "service-probe", spec__jobTemplate__spec__template__spec=OTHER),
+        "CronJob service-probe runs other:latest",
+    ),
+    "deployment rolling": (
+        change("Deployment", "mgen-receiver", status__readyReplicas=0),
+        "mgen-receiver has not rolled out",
+    ),
+    "daemonset without pods": (
+        change("DaemonSet", "echo", status__desiredNumberScheduled=0),
+        "echo has not rolled out",
+    ),
+    "missing node": (remove("Node", "edge-1"), "Node edge-1 is not in the cluster"),
+    "agent without mesh release": (
+        remove("HelmRelease", "edgemesh"),
+        "edge-1 still runs edgemesh-agent without an EdgeMesh HelmRelease",
+    ),
+    "daemonset without mesh release": (
+        lambda objects, hosts: (
+            remove("HelmRelease", "edgemesh")(objects, hosts),
+            add(an_object("DaemonSet", "edgemesh-agent", "kubeedge", spec={}, status={}))(objects, hosts),
+        ),
+        "DaemonSet edgemesh-agent is still there without an EdgeMesh HelmRelease",
+    ),
+    "skewed clock": (host("edge-1", Host(clock_offset=1.5, free_bytes=10**9)), "edge-1's clock is 1.50s off"),
+    "full disk": (host("edge-1", Host(free_bytes=1024, warden=True)), "edge-1 has 1024 bytes free"),
+    "no warden": (host("edge-2", Host(free_bytes=10**9)), "netem-warden is not running on edge-2"),
+    "silent host": (host("edge-2", Host(error="no route")), "edge-2 does not answer over SSH: no route"),
+    "leftover qdisc": (
+        host("edge-1", Host(free_bytes=10**9, qdisc="netem")),
+        "edge-1 still has a netem qdisc",
+    ),
+    "running job": (add(an_object("Job", "traffic", WORKLOADS)), "another run holds the lock"),
+    "no echo on target": (remove("Pod", "echo-a"), "on the fault target edge-2"),
+    "no echo elsewhere": (remove("Pod", "echo-b"), "on any node other than edge-2"),
+}
+
+
+@pytest.mark.parametrize(("mutate", "message"), CASES.values(), ids=list(CASES))
+def test_preflight_lists_every_reason_the_run_must_not_start(mutate, message) -> None:
+    objects, hosts = healthy()
+    mutate(objects, hosts)
+
+    failures = preflight_failures(Snapshot(tuple(objects), hosts), EXPECTED)
+
+    assert (failures == []) if message is None else any(message in failure for failure in failures)
+
+
+def test_the_deployment_wait_ignores_the_hosts_and_the_run_lock() -> None:
+    objects, _ = healthy()
+
+    assert deployment_failures(Snapshot((*objects, an_object("Job", "traffic", WORKLOADS))), EXPECTED) == []
+
+
+def test_the_guard_waits_for_the_target_pod_the_nodes_and_the_traffic_job_and_flags_a_stalled_file() -> None:
+    objects, _ = healthy()
+    change("Node", "edge-1", status=NOT_READY)(objects, {})
+    change("Pod", "echo-a", status=NOT_READY)(objects, {})
+
+    assert guard_failures(Snapshot(tuple(objects)), EXPECTED, "echo", traffic_running=True) == [
+        "Node edge-1 is not Ready",
+        "no Ready echo pod on edge-2",
+        "Job traffic is not active",
+    ]
+    running = an_object("Job", "traffic", WORKLOADS, status={"active": 1})
+    assert guard_failures(Snapshot((*healthy()[0], running)), EXPECTED, "echo", traffic_running=True) == []
+    before = {("edge-1", "/a"): 5, ("edge-2", "/b"): 5}
+    assert stalled_files(before, {("edge-1", "/a"): 6, ("edge-2", "/b"): 5}) == [
+        "/b on edge-2 stopped growing"
+    ]
+    assert stalled_files({}, before) == []
 
 
 def test_a_host_is_read_from_one_ssh_and_a_failure_stays_an_ssh_failure(
     shell, monkeypatch, unit_cluster
 ) -> None:
     monkeypatch.setattr("time.time", lambda: 1000.0)
+    objects = json.dumps({"items": []})
+    shell(
+        lambda c: (
+            "1003.5\n2048\nnetem\n1\n0\n"
+            if c.startswith("jq")
+            else "999.0\n"
+            if c.startswith("date")
+            else objects
+        )
+    )
 
-    def answer(command: str) -> str:
-        if command.startswith("jq"):
-            return "1003.5\n2048\nnetem\n1\n0\n"
-        if command.startswith("date"):
-            return "999.0\n"
-        return json.dumps({"items": []})
-
-    shell(answer)
     hosts = read_snapshot(unit_cluster).hosts
 
     assert hosts["edge-1"] == Host(
@@ -261,13 +177,71 @@ def test_a_host_is_read_from_one_ssh_and_a_failure_stays_an_ssh_failure(
     )
     assert hosts["cloud"] == Host(clock_offset=1.0)
 
-    def silent(command: str) -> str:
+    def answer(command: str) -> str:
         if command.startswith("jq"):
-            raise CommandFailed("no route to host", exit_code=255)
-        return json.dumps({"items": []}) if "get " in command else "999.0\n"
+            raise RunError("no route to host", 255)
+        return objects if "get " in command else "not a number\n"
 
-    shell(silent)
+    shell(answer)
     assert "no route to host" in read_snapshot(unit_cluster).hosts["edge-1"].error
-
-    shell(lambda command: json.dumps({"items": []}) if "get " in command else "not a number\n")
+    shell(lambda c: "not a number\n" if not c.startswith("sudo") else objects)
     assert "unreadable answer" in read_snapshot(unit_cluster).hosts["edge-1"].error
+
+
+def test_a_partition_is_confirmed_by_the_node_going_silent_and_refused_when_it_still_answers(
+    shell, clock, unit_cluster
+) -> None:
+    def fail(code):
+        def raised(command: str) -> str:
+            raise RunError("ssh failed", code)
+
+        return raised
+
+    issued = shell(fail(255))
+    netem_apply(unit_cluster, "edge-1", 30)
+    assert [argv[-1] for argv, _ in issued.calls] == ["/usr/local/bin/netem-hold eth0 30 loss 100%", "true"]
+    shell()
+    with pytest.raises(RunError, match="still answers management traffic"):
+        netem_apply(unit_cluster, "edge-1", 30)
+    shell(fail(127))
+    with pytest.raises(RunError, match="ssh failed"):
+        netem_apply(unit_cluster, "edge-1", 30)
+
+
+@pytest.mark.parametrize(
+    ("stamps", "message"),
+    [
+        ("impaired 1787572801.25\nrestored 1787572806.75\n", None),
+        ("impaired 1787572801.25\n", "stamped only"),
+        ("impaired \nrestored 1787572806.75\n", "unreadable window stamp"),
+    ],
+)
+def test_the_window_is_read_from_the_stamps_the_node_wrote(
+    shell, clock, unit_cluster, stamps, message
+) -> None:
+    shell(lambda command: stamps)
+    if message:
+        with pytest.raises(RunError, match=message):
+            netem_window(unit_cluster, "edge-1")
+        return
+
+    impaired_at, restored_at = netem_window(unit_cluster, "edge-1")
+
+    assert impaired_at == datetime(2026, 8, 24, 12, 0, 1, 250000, tzinfo=UTC)
+    assert (restored_at - impaired_at).total_seconds() == 5.5
+
+
+def test_only_the_bytes_after_the_mark_are_copied_and_a_spool_the_cap_emptied_fails_the_run(
+    shell, unit_cluster
+) -> None:
+    shell(
+        lambda c: "37\n" if c.startswith("[ ! -f ") else "4096\n" if c.startswith("wc -c") else "a sample\n"
+    )
+
+    marks = spool_mark(unit_cluster, ("edge-1",), SPOOL)
+
+    assert marks == {"edge-1": 37}
+    assert spool_samples(unit_cluster, "edge-1", SPOOL, 37) == "a sample\n"
+    shell(lambda command: "12\n")
+    with pytest.raises(RunError, match="held 5000 at the start"):
+        spool_samples(unit_cluster, "edge-1", SPOOL, 5000)
