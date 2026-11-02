@@ -5,10 +5,9 @@ resources:
   - namespace.yaml
   - mgen-receiver.yaml
   - mgen-sender.yaml
-  - collect.yaml
   - echo.yaml
   - probe.yaml
-  - state.yaml
+  - samplers.yaml
 
 configMapGenerator:
   - name: mgen-scripts

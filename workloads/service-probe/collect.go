@@ -20,7 +20,6 @@ type Sample struct {
 	MemoryTotalBytes     uint64    `json:"memoryTotalBytes"`
 	MemoryAvailableBytes uint64    `json:"memoryAvailableBytes"`
 	Storage              struct {
-		Path       string `json:"path"`
 		TotalBytes uint64 `json:"totalBytes"`
 		FreeBytes  uint64 `json:"freeBytes"`
 	} `json:"storage"`
@@ -80,7 +79,6 @@ func takeSample(root, storagePath, node string, now time.Time) (Sample, error) {
 		return sample, fmt.Errorf("statfs on %s: %w", storagePath, err)
 	}
 	blockSize := uint64(statfs.Bsize)
-	sample.Storage.Path = storagePath
 	sample.Storage.TotalBytes, sample.Storage.FreeBytes = statfs.Blocks*blockSize, statfs.Bavail*blockSize
 	if sample.Interfaces, err = readInterfaces(filepath.Join(root, "net/dev")); err != nil {
 		return sample, err

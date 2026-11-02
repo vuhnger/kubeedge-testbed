@@ -242,7 +242,7 @@ def _settled(states, layer, node, recovered, closes):
     key = LAYER_KEYS[layer]
     tail = None
     for s in reversed(samples):
-        if s.error_class or key(s) != key(samples[-1]):
+        if s.error or key(s) != key(samples[-1]):
             break
         tail = s
     return None if tail is None else _seconds(tail.observed_at, recovered)

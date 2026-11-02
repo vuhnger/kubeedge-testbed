@@ -1,20 +1,19 @@
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
-  name: edge-metrics-collector
+  name: edge-samplers
   namespace: testbed-system
-  labels:
-    testbed.thesis.uio.no/schedules-on: edge
 spec:
   selector:
     matchLabels:
-      app.kubernetes.io/name: edge-metrics-collector
+      app.kubernetes.io/name: edge-samplers
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: edge-metrics-collector
+        app.kubernetes.io/name: edge-samplers
     spec:
       hostNetwork: true
+      dnsPolicy: Default
       nodeSelector:
         testbed.thesis.uio.no/role: edge
       tolerations:
@@ -22,17 +21,17 @@ spec:
           operator: Exists
           effect: NoSchedule
       containers:
-        - name: collector
+        - name: state
           image: ghcr.io/vuhnger/service-probe
           command:
             - service-probe
-            - collect
-          env:
+            - state
+          env: &env
             - name: NODE_NAME
               valueFrom:
                 fieldRef:
                   fieldPath: spec.nodeName
-          resources:
+          resources: &resources
             requests:
               cpu: 10m
               memory: 16Mi
@@ -40,19 +39,32 @@ spec:
               cpu: 100m
               memory: 64Mi
           securityContext:
-            runAsUser: 65532
-            runAsGroup: 65532
+            runAsUser: 0
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
-            capabilities:
+            capabilities: &no-capabilities
               drop:
                 - ALL
-          volumeMounts:
+          volumeMounts: &mounts
             - name: host-proc
               mountPath: /host/proc
               readOnly: true
             - name: spool
               mountPath: /srv/testbed
+        - name: collector
+          image: ghcr.io/vuhnger/service-probe
+          command:
+            - service-probe
+            - collect
+          env: *env
+          resources: *resources
+          securityContext:
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: *no-capabilities
+          volumeMounts: *mounts
       volumes:
         - name: host-proc
           hostPath:

@@ -32,8 +32,9 @@ def pod_spec(document: dict) -> dict:
     return ((spec.get("jobTemplate", {}).get("spec") or spec).get("template") or {}).get("spec") or {}
 
 
-def container(relative: str) -> dict:
-    return pod_spec(load(relative))["containers"][0]
+def container(relative: str, name: str | None = None) -> dict:
+    containers = pod_spec(load(relative))["containers"]
+    return next(item for item in containers if name in (None, item["name"]))
 
 
 EDGE_TASKS = load("infra/ansible/roles/edge_node/tasks/main.yaml")
@@ -218,9 +219,9 @@ def edge_script(name_part: str) -> str:
 
 def test_the_collector_and_the_probe_run_as_the_user_that_owns_the_spool() -> None:
     owner = edge_script("do not run as root write their spools")
-    for name in ("collect", "probe"):
-        user = container(f"workloads/{name}.yaml")["securityContext"]["runAsUser"]
-        assert f"chown {user}:{user}" in owner, name
+    for sampler in (container("workloads/samplers.yaml", "collector"), container("workloads/probe.yaml")):
+        user = sampler["securityContext"]["runAsUser"]
+        assert f"chown {user}:{user}" in owner, sampler["name"]
 
 
 def spool_path(constant: str) -> Path:
@@ -229,7 +230,7 @@ def spool_path(constant: str) -> Path:
 
 
 def test_the_root_state_sampler_has_a_spool_file_it_can_append_to_with_every_capability_dropped() -> None:
-    security = container("workloads/state.yaml")["securityContext"]
+    security = container("workloads/samplers.yaml", "state")["securityContext"]
     path = spool_path("stateSpoolPath")
 
     assert security["runAsUser"] == 0 and security["readOnlyRootFilesystem"] is True

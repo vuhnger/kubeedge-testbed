@@ -22,10 +22,8 @@ import (
 )
 
 type layerResult struct {
-	items     any
-	truncated bool
-	version   string
-	err       error
+	items any
+	err   error
 }
 
 type layer struct {
@@ -40,30 +38,18 @@ type StateRecord struct {
 	NodeName        string    `json:"nodeName"`
 	ObservedAt      time.Time `json:"observedAt"`
 	MonotonicMillis int64     `json:"monotonicMillis"`
-	LatencyMillis   float64   `json:"latencyMillis"`
-	ErrorClass      string    `json:"errorClass"`
 	Error           string    `json:"error"`
-	Service         struct {
-		Namespace string `json:"namespace"`
-		Name      string `json:"name"`
-		Port      int    `json:"port"`
-	} `json:"service"`
-	Version   string `json:"version"`
-	Items     any    `json:"items"`
-	Truncated bool   `json:"truncated"`
+	Items           any       `json:"items"`
 }
 
 func sampleLayer(ctx context.Context, node string, l layer) StateRecord {
 	ctx, cancel := context.WithTimeout(ctx, l.deadline)
 	defer cancel()
-	start := time.Now()
-	record := StateRecord{Kind: "state", Layer: l.name, NodeName: node, ObservedAt: start.UTC(), MonotonicMillis: time.Since(started).Milliseconds()}
-	record.Service.Namespace, record.Service.Name, record.Service.Port = namespace, service, port
+	record := StateRecord{Kind: "state", Layer: l.name, NodeName: node, ObservedAt: time.Now().UTC(), MonotonicMillis: time.Since(started).Milliseconds()}
 	result := l.sample(ctx)
-	record.LatencyMillis = millis(time.Since(start))
-	record.Items, record.Truncated, record.Version = result.items, result.truncated, result.version
+	record.Items = result.items
 	if result.err != nil {
-		record.ErrorClass, record.Error = classifyError(result.err), result.err.Error()
+		record.Error = result.err.Error()
 	}
 	return record
 }
@@ -111,10 +97,9 @@ func dnsLayer(ctx context.Context, resolve func(context.Context, string) ([]stri
 }
 
 type endpoint struct {
-	Address      string `json:"address"`
-	Pod          string `json:"pod"`
-	EndpointNode string `json:"endpointNode"`
-	Ready        bool   `json:"ready"`
+	Address string `json:"address"`
+	Pod     string `json:"pod"`
+	Ready   bool   `json:"ready"`
 }
 
 func endpointsLayer(ctx context.Context, baseURL string) layerResult {
@@ -134,25 +119,23 @@ func endpointsLayer(ctx context.Context, baseURL string) layerResult {
 	}
 	type address struct {
 		IP        string
-		NodeName  string
 		TargetRef struct{ Name string }
 	}
 	var document struct {
-		Metadata struct{ ResourceVersion string }
-		Subsets  []struct{ Addresses, NotReadyAddresses []address }
+		Subsets []struct{ Addresses, NotReadyAddresses []address }
 	}
 	if err := json.NewDecoder(io.LimitReader(response.Body, 4<<20)).Decode(&document); err != nil {
-		return fail(fmt.Errorf("%w: %w", errMalformed, err))
+		return fail(fmt.Errorf("malformed response: %w", err))
 	}
 	for _, subset := range document.Subsets {
 		for ready, addresses := range map[bool][]address{true: subset.Addresses, false: subset.NotReadyAddresses} {
 			for _, a := range addresses {
-				items = append(items, endpoint{a.IP, a.TargetRef.Name, a.NodeName, ready})
+				items = append(items, endpoint{a.IP, a.TargetRef.Name, ready})
 			}
 		}
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].Address < items[j].Address })
-	return layerResult{items: items, version: document.Metadata.ResourceVersion}
+	return layerResult{items: items}
 }
 
 func scanLines(path string, consume func(line string) (more bool, err error)) error {
@@ -172,7 +155,6 @@ func scanLines(path string, consume func(line string) (more bool, err error)) er
 
 type meshPeer struct {
 	Peer         string `json:"peer"`
-	PeerPort     int    `json:"peerPort"`
 	Direction    string `json:"direction"`
 	TxQueueBytes uint64 `json:"txQueueBytes"`
 	RxQueueBytes uint64 `json:"rxQueueBytes"`
@@ -206,13 +188,14 @@ func parseSocket(line string) (peer meshPeer, isTunnel bool, err error) {
 	if err != nil {
 		return peer, false, err
 	}
-	if peer.Peer, peer.PeerPort, err = parseHexSocket(fields[2]); err != nil {
+	var peerPort int
+	if peer.Peer, peerPort, err = parseHexSocket(fields[2]); err != nil {
 		return peer, false, err
 	}
 	switch tunnelPort {
 	case localPort:
 		peer.Direction = "inbound"
-	case peer.PeerPort:
+	case peerPort:
 		peer.Direction = "outbound"
 	default:
 		return peer, false, nil
@@ -253,18 +236,18 @@ type conntrackEntry struct {
 
 func conntrackLayer(root string, maxEntries int) layerResult {
 	entries := []conntrackEntry{}
-	truncated := false
 	err := scanLines(filepath.Join(root, "net/nf_conntrack"), func(line string) (bool, error) {
 		entry, err := parseConntrack(line)
 		if err != nil || !slices.Contains([]int{5001, 5002, 5003}, entry.Original.DestinationPort) {
 			return err == nil, err
 		}
-		if truncated = len(entries) >= maxEntries; !truncated {
-			entries = append(entries, entry)
+		if len(entries) == maxEntries {
+			return false, fmt.Errorf("more than %d conntrack entries on the experiment ports", maxEntries)
 		}
-		return !truncated, nil
+		entries = append(entries, entry)
+		return true, nil
 	})
-	return layerResult{items: entries, truncated: truncated, err: err}
+	return layerResult{items: entries, err: err}
 }
 
 func parseConntrack(line string) (entry conntrackEntry, err error) {
