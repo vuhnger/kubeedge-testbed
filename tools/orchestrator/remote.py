@@ -8,8 +8,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-import yaml
-from testbed.topology import CLOUD_ROLE, EDGE_ROLE, TRAFFIC_ROLE_LABEL
+from testbed.topology import (
+    EDGE_ROLE,
+    SSH_USER_BY_ROLE,
+    TRAFFIC_ROLE_LABEL,
+    cloud_node,
+    read_addresses,
+    read_topology,
+)
 
 from .plan import FULL_LOSS_PERCENT
 
@@ -24,6 +30,7 @@ SSH_OPTIONS = [
     "ControlPath=none",
 ]
 SSH_TRANSPORT_FAILURE = 255
+DATA_INTERFACE = "eth0"
 COMMAND_TIMEOUT = 60
 LOG_COPY_TIMEOUT = 300
 REACHABILITY_TIMEOUT = 300
@@ -108,49 +115,23 @@ class Environment:
 
 
 def load_environment(repository_root: Path, name: str) -> Environment:
-    def read(kind: str) -> dict[str, Any]:
-        path = repository_root / "infra/ansible/inventory" / f"{name}.{kind}.yaml"
-        if not path.exists():
-            raise RunError(f"{path} is missing; run 'uv run testbed generate' and 'terraform apply'")
-        document = yaml.safe_load(path.read_text())
-        if not isinstance(document, dict):
-            raise RunError(f"{path}: expected a mapping at the top level")
-        return document
-
-    static, addresses = read("static"), read("addresses")
-    hosts: dict[str, dict[str, Any]] = {}
-    for group in ((static.get("all") or {}).get("children") or {}).values():
-        hosts.update((group or {}).get("hosts") or {})
-    declared = (addresses.get("all") or {}).get("hosts") or {}
-
-    cloud_nodes = [node for node, values in hosts.items() if values.get("testbed_role") == CLOUD_ROLE]
-    if len(cloud_nodes) != 1:
-        raise RunError(f"the {name} inventory names {len(cloud_nodes)} cloud nodes, expected one")
-
-    address_by_node = {}
-    for node, values in hosts.items():
-        address = (declared.get(node) or {}).get("ansible_host") or values.get("ansible_host")
-        if not address:
-            raise RunError(f"the {name} inventory has no address for '{node}'")
-        address_by_node[node] = address
-
-    labels = {node: values.get("testbed_labels") or {} for node, values in hosts.items()}
+    try:
+        topology = read_topology(repository_root)
+        addresses = read_addresses(repository_root, topology)
+    except ValueError as error:
+        raise RunError(str(error)) from error
+    nodes = topology["nodes"]
+    edge_nodes = sorted(node for node, values in nodes.items() if values["role"] == EDGE_ROLE)
     return Environment(
         name=name,
-        ssh_user_by_node={node: values["ansible_user"] for node, values in hosts.items()},
-        address_by_node=address_by_node,
-        data_interface_by_node={
-            node: values["testbed_data_interface"]
-            for node, values in hosts.items()
-            if values.get("testbed_data_interface")
-        },
+        ssh_user_by_node={node: SSH_USER_BY_ROLE[values["role"]] for node, values in nodes.items()},
+        address_by_node=addresses,
+        data_interface_by_node=dict.fromkeys(edge_nodes, DATA_INTERFACE),
         node_by_traffic_role={
-            labels[node][TRAFFIC_ROLE_LABEL]: node for node in hosts if TRAFFIC_ROLE_LABEL in labels[node]
+            values["traffic"]: node for node, values in nodes.items() if "traffic" in values
         },
-        cloud_node=cloud_nodes[0],
-        edge_nodes=tuple(
-            sorted(node for node, values in hosts.items() if values.get("testbed_role") == EDGE_ROLE)
-        ),
+        cloud_node=cloud_node(topology),
+        edge_nodes=tuple(edge_nodes),
     )
 
 

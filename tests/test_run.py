@@ -21,6 +21,7 @@ from orchestrator.remote import (
     spool_mark,
 )
 from orchestrator.run import churn_disrupt, observe_cluster, only_ready_pod, require_arm, run_experiment
+from testbed.topology import ADDRESSES_FILE
 
 CLOUD, SENDER, RECEIVER = "cloud", "edge-1", "edge-2"
 IMAGE = "ghcr.io/vuhnger/mgen:0.10.0"
@@ -682,29 +683,24 @@ def test_a_node_with_an_empty_spool_refuses_to_pass_as_zero_cost(shell, tmp_path
         spool_collect(an_environment(), "/srv/testbed/metrics.ndjson", {SENDER: 0}, str(tmp_path), True)
 
 
-def write_inventory(directory: Path) -> Path:
-    hosts = (
-        ("unit-cloud-1", "cloud", "debian", None, "10.0.0.1"),
-        ("unit-edge-1", "edge", "root", "sender", "10.0.0.2"),
-        ("unit-edge-2", "edge", "root", "receiver", "10.0.0.3"),
-    )
-    children: dict[str, dict] = {}
-    for name, role, user, traffic_role, _ in hosts:
-        entry = {"ansible_user": user, "testbed_role": role, "testbed_labels": {}}
-        if role == "edge":
-            entry["testbed_data_interface"] = "eth0"
-            entry["testbed_labels"] = {"testbed.thesis.uio.no/traffic-role": traffic_role}
-        children.setdefault(role, {"hosts": {}})["hosts"][name] = entry
-    inventory = directory / "infra/ansible/inventory"
-    inventory.mkdir(parents=True)
-    (inventory / "unit.static.yaml").write_text(yaml.safe_dump({"all": {"children": children}}))
-    addresses = {name: {"ansible_host": address} for name, _, _, _, address in hosts}
-    (inventory / "unit.addresses.yaml").write_text(yaml.safe_dump({"all": {"hosts": addresses}}))
+def write_topology(directory: Path) -> Path:
+    nodes = {
+        "unit-cloud-1": {"role": "cloud", "flavor": "c1.large"},
+        "unit-edge-1": {"role": "edge", "flavor": "c1.medium", "traffic": "sender"},
+        "unit-edge-2": {"role": "edge", "flavor": "c1.medium", "traffic": "receiver"},
+    }
+    (directory / "topology.yaml").write_text(yaml.safe_dump({"network": "unit", "nodes": nodes}))
     return directory
 
 
-def test_the_environment_is_loaded_from_the_generated_inventory(tmp_path: Path) -> None:
-    environment = load_environment(write_inventory(tmp_path), "unit")
+def test_the_environment_is_loaded_from_the_topology_and_the_addresses(tmp_path: Path) -> None:
+    addresses = tmp_path / ADDRESSES_FILE
+    addresses.parent.mkdir(parents=True)
+    addresses.write_text(
+        yaml.safe_dump({"unit-cloud-1": "10.0.0.1", "unit-edge-1": "10.0.0.2", "unit-edge-2": "10.0.0.3"})
+    )
+
+    environment = load_environment(write_topology(tmp_path), "unit")
 
     assert environment.cloud_node == "unit-cloud-1"
     assert environment.edge_nodes == ("unit-edge-1", "unit-edge-2")
@@ -714,8 +710,8 @@ def test_the_environment_is_loaded_from_the_generated_inventory(tmp_path: Path) 
 
 
 def test_an_environment_without_an_address_file_says_what_to_run(tmp_path: Path) -> None:
-    with pytest.raises(RunError, match="testbed generate"):
-        load_environment(tmp_path, "unit")
+    with pytest.raises(RunError, match="testbed addresses"):
+        load_environment(write_topology(tmp_path), "unit")
 
 
 def test_a_missing_traffic_role_names_the_environment() -> None:

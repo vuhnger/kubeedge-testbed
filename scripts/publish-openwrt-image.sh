@@ -24,10 +24,8 @@ else
     -f value -c id
 fi
 
-topology="${REPOSITORY_ROOT}"/topology/exp.yaml
-declared="$(sed -n 's/^  edge_image: //p' "${topology}")"
-if [[ "${declared}" != "${IMAGE_NAME}" ]]; then
-    echo "$(basename "${topology}") declares '${declared}'; set edge_image to '${IMAGE_NAME}'" >&2
+if [[ "${VM_IMAGES_EDGE}" != "${IMAGE_NAME}" ]]; then
+    echo "versions.yaml declares '${VM_IMAGES_EDGE}'; set vm_images.edge to '${IMAGE_NAME}'" >&2
     exit 1
 fi
 

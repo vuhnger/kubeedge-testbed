@@ -15,7 +15,7 @@ the corresponding source must be available on request, which for an unmodified
 ImageBuilder run is satisfied by the release the image was built from, recorded
 as `openwrt.release` in `versions.yaml`.
 
-## edgecore and keadm, baked into the OpenWrt image
+## edgecore, baked into the OpenWrt image
 
 KubeEdge, Apache-2.0, built from the tag recorded as `kubeedge.version` in
 `versions.yaml`.

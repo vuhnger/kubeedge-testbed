@@ -9,7 +9,7 @@ configure_management_on_every_ethernet_port() {
     for device_path in /sys/class/net/*; do
         device="$(basename "${device_path}")"
         case "${device}" in
-            lo|br-*|wlan*|phy*|tun*|tap*|veth*|docker*|cni*|flannel*) continue ;;
+            lo|br-*|wlan*|phy*|tun*|tap*|veth*|cni*|flannel*) continue ;;
         esac
         [ -e "${device_path}/device" ] || continue
 
@@ -62,7 +62,6 @@ set firewall.@zone[-1].forward='ACCEPT'
 add_list firewall.@zone[-1].device='cni0'
 add_list firewall.@zone[-1].device='veth+'
 add_list firewall.@zone[-1].device='edgemesh0'
-add_list firewall.@zone[-1].device='docker0'
 commit firewall
 UCI
 }
