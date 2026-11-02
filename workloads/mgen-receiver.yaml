@@ -33,6 +33,9 @@ spec:
             - /srv/testbed/mgen/receiver.log
             - flush
           resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
             limits:
               cpu: 300m
               memory: 128Mi

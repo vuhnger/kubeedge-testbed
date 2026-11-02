@@ -41,12 +41,28 @@ func (l layer) record(ctx context.Context, node string) StateRecord {
 	ctx, cancel := context.WithTimeout(ctx, l.deadline)
 	defer cancel()
 	record := StateRecord{Kind: "state", Layer: l.name, NodeName: node, ObservedAt: time.Now().UTC(), MonotonicMillis: time.Since(started).Milliseconds()}
-	items, err := l.sample(ctx)
-	record.Items = items
-	if err != nil {
+	var err error
+	if record.Items, err = l.sample(ctx); err != nil {
 		record.Error = err.Error()
 	}
 	return record
+}
+
+func stateLayers(resolve func(context.Context, string) ([]string, error), metaServer, root string, maxEntries int) []layer {
+	return []layer{
+		{"dns", time.Second, func(ctx context.Context) (any, error) {
+			addresses, err := resolve(ctx, service+"."+namespace+".svc.cluster.local.")
+			sort.Strings(addresses)
+			answers := make([]map[string]string, 0, len(addresses))
+			for _, address := range addresses {
+				answers = append(answers, map[string]string{"address": address})
+			}
+			return answers, err
+		}},
+		{"endpoints", 3 * time.Second, func(ctx context.Context) (any, error) { return endpoints(ctx, metaServer) }},
+		{"mesh", time.Second, func(context.Context) (any, error) { return meshPeers(root) }},
+		{"conntrack", time.Second, func(context.Context) (any, error) { return conntrack(root, maxEntries) }},
+	}
 }
 
 func runState(ctx context.Context, logger *slog.Logger, node string) error {
@@ -55,15 +71,8 @@ func runState(ctx context.Context, logger *slog.Logger, node string) error {
 		return err
 	}
 	defer func() { _ = spool.Close() }()
-	host := service + "." + namespace + ".svc.cluster.local"
-	layers := []layer{
-		{"dns", time.Second, func(ctx context.Context) (any, error) { return dnsLayer(ctx, newResolver(dnsServer).LookupHost, host) }},
-		{"endpoints", 3 * time.Second, func(ctx context.Context) (any, error) { return endpointsLayer(ctx, "http://127.0.0.1:10550") }},
-		{"mesh", time.Second, func(context.Context) (any, error) { return meshLayer(procRoot) }},
-		{"conntrack", time.Second, func(context.Context) (any, error) { return conntrackLayer(procRoot, 10000) }},
-	}
 	var running sync.WaitGroup
-	for _, l := range layers {
+	for _, l := range stateLayers(newResolver(dnsServer).LookupHost, "http://127.0.0.1:10550", procRoot, 10000) {
 		running.Go(func() {
 			every(ctx, time.Second, func() {
 				if err := appendRecord(spool, l.record(ctx, node)); err != nil {
@@ -76,23 +85,13 @@ func runState(ctx context.Context, logger *slog.Logger, node string) error {
 	return nil
 }
 
-func dnsLayer(ctx context.Context, resolve func(context.Context, string) ([]string, error), host string) (any, error) {
-	addresses, err := resolve(ctx, host+".")
-	sort.Strings(addresses)
-	answers := make([]map[string]string, 0, len(addresses))
-	for _, address := range addresses {
-		answers = append(answers, map[string]string{"address": address})
-	}
-	return answers, err
-}
-
 type endpoint struct {
 	Address string `json:"address"`
 	Pod     string `json:"pod"`
 	Ready   bool   `json:"ready"`
 }
 
-func endpointsLayer(ctx context.Context, baseURL string) (any, error) {
+func endpoints(ctx context.Context, baseURL string) ([]endpoint, error) {
 	items := []endpoint{}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/api/v1/namespaces/%s/endpoints/%s", baseURL, namespace, service), http.NoBody)
 	if err != nil {
@@ -150,7 +149,7 @@ type meshPeer struct {
 	Retransmits  uint64 `json:"retransmits"`
 }
 
-func meshLayer(root string) (any, error) {
+func meshPeers(root string) ([]meshPeer, error) {
 	peers := []meshPeer{}
 	for _, table := range []string{"net/tcp", "net/tcp6"} {
 		err := scanLines(filepath.Join(root, table), func(line string) (bool, error) {
@@ -194,16 +193,16 @@ func parseSocket(line string) (peer meshPeer, isTunnel bool, err error) {
 }
 
 func parseHexSocket(field string) (string, int, error) {
-	var address string
-	var port int
-	raw, err := hex.DecodeString(strings.Split(field, ":")[0])
-	if _, scanErr := fmt.Sscanf(field[strings.LastIndex(field, ":")+1:], "%x", &port); err != nil || scanErr != nil || (len(raw) != 4 && len(raw) != 16) {
-		return address, 0, fmt.Errorf("socket address %q is not a kernel hex address", field)
+	host, hexPort, _ := strings.Cut(field, ":")
+	raw, err := hex.DecodeString(host)
+	port, portErr := strconv.ParseUint(hexPort, 16, 16)
+	if err != nil || portErr != nil || (len(raw) != 4 && len(raw) != 16) {
+		return "", 0, fmt.Errorf("socket address %q is not a kernel hex address", field)
 	}
 	for word := 0; word < len(raw); word += 4 {
 		slices.Reverse(raw[word : word+4])
 	}
-	return net.IP(raw).String(), port, nil
+	return net.IP(raw).String(), int(port), nil
 }
 
 type conntrackEntry struct {
@@ -216,7 +215,7 @@ type conntrackEntry struct {
 	Unreplied bool `json:"unreplied"`
 }
 
-func conntrackLayer(root string, maxEntries int) (any, error) {
+func conntrack(root string, maxEntries int) ([]conntrackEntry, error) {
 	entries := []conntrackEntry{}
 	err := scanLines(filepath.Join(root, "net/nf_conntrack"), func(line string) (bool, error) {
 		if !strings.Contains(line, "dport=") {
@@ -242,11 +241,12 @@ func parseConntrack(line string) (entry conntrackEntry, err error) {
 			values[key] = value
 		}
 	}
-	entry.Original.Source, entry.Original.Destination = values["src"], values["dst"]
-	entry.Original.SourcePort, _ = strconv.Atoi(values["sport"])
-	entry.Original.DestinationPort, _ = strconv.Atoi(values["dport"])
+	original := &entry.Original
+	original.Source, original.Destination = values["src"], values["dst"]
+	original.SourcePort, _ = strconv.Atoi(values["sport"])
+	original.DestinationPort, _ = strconv.Atoi(values["dport"])
 	entry.Unreplied = strings.Contains(line, "[UNREPLIED]")
-	if entry.Original.Source == "" || entry.Original.Destination == "" || entry.Original.SourcePort == 0 || entry.Original.DestinationPort == 0 {
+	if original.Source == "" || original.Destination == "" || original.SourcePort == 0 || original.DestinationPort == 0 {
 		err = fmt.Errorf("line %q lacks an original src, dst, sport or dport", line)
 	}
 	return entry, err

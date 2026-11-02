@@ -65,10 +65,7 @@ func readOneLine(conn net.Conn) ([]byte, error) {
 }
 
 func runEcho(ctx context.Context, _ *slog.Logger, _ string) error {
-	name, err := os.Hostname()
-	if err != nil {
-		return err
-	}
+	name, _ := os.Hostname()
 	identity := Identity{name, os.Getenv("POD_IP")}
 	if identity.PodIP == "" {
 		return errors.New("environment variable POD_IP must be set")

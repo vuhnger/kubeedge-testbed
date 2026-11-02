@@ -29,20 +29,20 @@ func main() {
 	commands := map[string]func(context.Context, *slog.Logger, string) error{
 		"probe": runProbe, "echo": runEcho, "state": runState, "collect": runCollect,
 	}
-	var command func(context.Context, *slog.Logger, string) error
+	name := ""
 	if len(os.Args) > 1 {
-		command = commands[os.Args[1]]
+		name = os.Args[1]
 	}
-	node := os.Getenv("NODE_NAME")
-	if command == nil || (node == "" && os.Args[1] != "echo") {
+	command, node := commands[name], os.Getenv("NODE_NAME")
+	if command == nil || (node == "" && name != "echo") {
 		logger.Error("usage: service-probe probe|echo|state|collect, with NODE_NAME set except for echo")
 		os.Exit(2)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	err := command(ctx, logger, node)
-	stop()
-	if err != nil {
-		logger.Error(os.Args[1]+" stopped", "error", err)
+	defer stop()
+	if err := command(ctx, logger, node); err != nil {
+		logger.Error(name+" stopped", "error", err)
+		stop()
 		os.Exit(1)
 	}
 }
@@ -76,24 +76,6 @@ func every(ctx context.Context, interval time.Duration, fn func()) {
 			fn()
 		}
 	}
-}
-
-func runCollect(ctx context.Context, logger *slog.Logger, node string) error {
-	spool, err := openSpool(collectSpoolPath)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = spool.Close() }()
-	every(ctx, 5*time.Second, func() {
-		sample, err := takeSample(procRoot, spoolDir, node, time.Now())
-		if err == nil {
-			err = appendRecord(spool, sample)
-		}
-		if err != nil {
-			logger.Error("collecting a sample failed", "error", err)
-		}
-	})
-	return nil
 }
 
 func millis(duration time.Duration) float64 {

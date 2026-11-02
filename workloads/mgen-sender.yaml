@@ -25,6 +25,9 @@ spec:
             - name: mgen
               image: ghcr.io/vuhnger/mgen
               resources:
+                requests:
+                  cpu: 50m
+                  memory: 32Mi
                 limits:
                   cpu: 300m
                   memory: 128Mi
