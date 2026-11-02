@@ -2,7 +2,6 @@ apiVersion: apps/v1
 kind: DaemonSet
 metadata:
   name: edge-samplers
-  namespace: testbed-system
 spec:
   selector:
     matchLabels:
@@ -23,8 +22,7 @@ spec:
       containers:
         - name: state
           image: ghcr.io/vuhnger/service-probe
-          command:
-            - service-probe
+          args:
             - state
           env: &env
             - name: NODE_NAME
@@ -53,14 +51,11 @@ spec:
               mountPath: /srv/testbed
         - name: collector
           image: ghcr.io/vuhnger/service-probe
-          command:
-            - service-probe
+          args:
             - collect
           env: *env
           resources: *resources
           securityContext:
-            runAsUser: 65532
-            runAsGroup: 65532
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: *no-capabilities
