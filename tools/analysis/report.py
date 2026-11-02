@@ -2,8 +2,6 @@ from __future__ import annotations
 
 from .metrics import (
     ENDPOINT_VIEW_MAX_AGE_SECONDS,
-    LARGEST_CREDIBLE_CLOCK_SPREAD_SECONDS,
-    SMALLEST_SAMPLE_WORTH_SUMMARISING,
     STABLE_SUCCESS_RATIO,
     STABLE_WINDOW_SECONDS,
 )
@@ -55,43 +53,14 @@ def as_markdown(analysis):
         f"# {analysis.run_id}",
         f"Plan `{analysis.plan}` on `{analysis.environment}`, arm `{analysis.arm}`, "
         f"traffic `{analysis.protocol or 'none'}`.",
-        _what_was_measured(analysis),
         _delivery_section(analysis),
-        _outage_section(analysis),
-        _delay_section(analysis),
         _cost_section(analysis),
         _memory_breakdown_section(analysis),
         _control_traffic_section(analysis),
-        _shape_section(analysis),
         _correctness_section(analysis),
         _attribution_section(analysis),
-        _caveats(),
     ]
     return "\n\n".join(section for section in sections if section) + "\n"
-
-
-def _what_was_measured(analysis):
-    nodes = sorted({window.target_node for window in analysis.windows})
-    impaired = f", all of them on {', '.join(nodes)}" if nodes else ""
-    return "\n".join(
-        [
-            "## What was measured",
-            "",
-            "A UDP flow runs from a pod on one edge node to a pod on another, addressed through a "
-            "ClusterIP service. Edge nodes in KubeEdge have no kube-proxy, so that service name only "
-            "resolves and only reaches the other pod because the EdgeMesh agent proxies it. The flow "
-            "is therefore a direct test of whether service-level connectivity survives losing the "
-            "link, and every number here is about that one flow.",
-            "",
-            "The link is cut by replacing the root qdisc on the node's data interface with `netem "
-            "loss 100%`, which drops everything in both directions. The node itself owns the deadline "
-            "and restores the qdisc when it expires, because the orchestrator cannot reach a node it "
-            "has just partitioned.",
-            "",
-            f"Packets sent: {analysis.overall.sent}. Delivered: {analysis.overall.delivered}. "
-            f"Impairments: {len(analysis.windows)}{impaired}.",
-        ]
-    )
 
 
 def _delivery_row(scope, delivery):
@@ -108,7 +77,6 @@ def _delivery_section(analysis):
             (f"repetition {window.repetition}, partitioned", window.during),
             (f"repetition {window.repetition}, after", window.after),
         ]
-    bursts = analysis.loss_bursts
     return "\n".join(
         [
             "## Delivery",
@@ -118,67 +86,8 @@ def _delivery_section(analysis):
                 (_delivery_row(scope, delivery) for scope, delivery in deliveries),
                 numeric_from=1,
             ),
-            "",
-            f"Losses arrived in {bursts.count} bursts, the longest {bursts.longest} packets.",
-            _distribution_line("Burst length in packets", bursts.lengths),
         ]
     )
-
-
-def _outage_section(analysis):
-    windows = [
-        (
-            window.repetition,
-            window.target_node,
-            f"{window.injected:.1f}",
-            seconds(window.outage),
-            seconds(window.recovery),
-        )
-        for window in analysis.windows
-    ]
-    unrecovered = sum(1 for window in analysis.windows if window.recovery is None)
-    never = (
-        f", taken over the impairments delivery recovered from; in {unrecovered} of "
-        f"{len(analysis.windows)} it never resumed, and those are not in the median"
-        if unrecovered
-        else ""
-    )
-    return "\n".join(
-        [
-            "## Outage and recovery",
-            "",
-            table(
-                ("repetition", "node", "injected s", "observed outage s", "recovery s"),
-                windows,
-                numeric_from=2,
-            ),
-            "",
-            f"Median observed outage: {seconds(analysis.median_outage)}.",
-            f"Median recovery after the impairment expired: {seconds(analysis.median_recovery)}{never}.",
-        ]
-    )
-
-
-def _delay_section(analysis):
-    variation = analysis.delay_variation
-    lines = [
-        "## Delay",
-        "",
-        f"Matched packets: {variation.matched}.",
-        f"Smallest observed send-to-receive difference: {seconds(variation.offset)}. It carries the "
-        "clock offset between the two nodes and is not a one-way delay.",
-    ]
-    if variation.stepped:
-        lines.append(
-            "No delay is reported for this run. The spread between the earliest and the latest "
-            f"apparent delay exceeds {LARGEST_CREDIBLE_CLOCK_SPREAD_SECONDS:.0f}s, which no path "
-            "in this testbed can produce, so one of the two clocks was stepped while the run was "
-            "in flight. Delivery and outage still hold, because they are decided by sequence "
-            "number rather than by time."
-        )
-    else:
-        lines.append(_distribution_line("Delay above that smallest difference, in seconds", variation.excess))
-    return "\n".join(lines)
 
 
 def _storage_line(cost):
@@ -275,18 +184,6 @@ def _control_traffic_section(analysis):
     )
 
 
-def _shape_section(analysis):
-    if not analysis.windows:
-        return ""
-    rows = ["## Delivered packets per second around each partition", ""]
-    for window in analysis.windows:
-        rows.append(f"### repetition {window.repetition}")
-        rows.append(
-            table(("second relative to the impairment", "delivered"), window.per_second, numeric_from=0)
-        )
-    return "\n".join(rows)
-
-
 def _correctness_section(analysis):
     convergence = analysis.convergence
     if convergence is None:
@@ -365,27 +262,5 @@ def _attribution_section(analysis):
             "proxy's, not an end-to-end path. A layer blanked as "
             "`n/a (clock_stepped_during_the_run)` had its monotonic and wall clocks disagree by more "
             "than a second on that node, which makes every relative time on it untrustworthy.",
-        ]
-    )
-
-
-def _caveats():
-    return "\n".join(
-        [
-            "## How to read this",
-            "",
-            "Packets are matched by flow and sequence number, never by timestamp, because the "
-            "two nodes do not share a clock. Every packet is assigned to a phase by when its "
-            "sender emitted it.",
-            "",
-            f"A distribution is only summarised when it holds at least "
-            f"{SMALLEST_SAMPLE_WORTH_SUMMARISING} values; anything smaller is reported as "
-            f"`{UNDEFINED}` rather than as a number that looks like a result.",
-            "",
-            "Percentiles use the nearest-rank definition. Medians are reported instead of means "
-            "because delay and recovery are heavy-tailed, and a mean hides a bimodal recovery.",
-            "",
-            f"A delivery ratio of `{UNDEFINED}` means nothing was sent in that phase. It does "
-            "not mean nothing arrived.",
         ]
     )

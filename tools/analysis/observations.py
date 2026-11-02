@@ -34,7 +34,7 @@ StateSample = namedtuple(
 )
 RunObservations = namedtuple(
     "RunObservations",
-    "run_id plan environment started_at sent received windows resources interfaces processes attempts "
-    "states arm protocol",
+    "run_id plan environment sent received windows resources interfaces processes attempts states arm "
+    "protocol",
     defaults=((),) * 8 + (DEFAULT_ARM, None),
 )

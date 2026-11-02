@@ -44,9 +44,7 @@ def resource_samples(started_at: datetime, **overrides) -> tuple[ResourceSample,
 
 
 def an_observation(**overrides) -> RunObservations:
-    return RunObservations(
-        **{"run_id": "unit", "plan": "unit", "environment": "unit", "started_at": START, **overrides}
-    )
+    return RunObservations(**{"run_id": "unit", "plan": "unit", "environment": "unit", **overrides})
 
 
 class RecordingCursor:
