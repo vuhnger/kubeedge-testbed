@@ -25,8 +25,8 @@ go:
 
 vm_images:
   cloud: GOLD Debian 12
-  edge: openwrt-25.12.5-x86-64-c7b0726ca48f
+  edge: openwrt-25.12.5-x86-64-2a1d51212f6e
 
 workload_images:
-  mgen: sha-095e0c8
-  service_probe: sha-ff08463
+  mgen: sha-4f4cec6
+  service_probe: sha-1e86aeb
