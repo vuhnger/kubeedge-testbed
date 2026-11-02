@@ -69,7 +69,7 @@ func runState(ctx context.Context, logger *slog.Logger) error {
 		{"dns", time.Second, func(ctx context.Context) layerResult { return dnsLayer(ctx, newResolver(dnsServer).LookupHost, host) }},
 		{"endpoints", 3 * time.Second, func(ctx context.Context) layerResult { return endpointsLayer(ctx, "http://127.0.0.1:10550") }},
 		{"mesh", time.Second, func(context.Context) layerResult { return meshLayer(procRoot) }},
-		{"conntrack", time.Second, func(context.Context) layerResult { return conntrackLayer(procRoot) }},
+		{"conntrack", time.Second, func(context.Context) layerResult { return conntrackLayer(procRoot, 10000) }},
 	}
 	var running sync.WaitGroup
 	for _, l := range layers {
@@ -234,12 +234,15 @@ type conntrackEntry struct {
 	Assured        bool           `json:"assured"`
 }
 
-func conntrackLayer(root string) layerResult {
+func conntrackLayer(root string, maxEntries int) layerResult {
 	entries := []conntrackEntry{}
 	err := scanLines(filepath.Join(root, "net/nf_conntrack"), func(line string) (bool, error) {
 		entry, err := parseConntrack(line)
 		if err != nil || !slices.Contains([]int{5001, 5002, 5003}, entry.Original.DestinationPort) {
 			return err == nil, err
+		}
+		if len(entries) == maxEntries {
+			return false, fmt.Errorf("more than %d conntrack entries on the experiment ports", maxEntries)
 		}
 		entries = append(entries, entry)
 		return true, nil

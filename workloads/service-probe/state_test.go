@@ -95,10 +95,17 @@ func TestMeshPeers(t *testing.T) {
 }
 
 func TestConntrack(t *testing.T) {
-	result := conntrackLayer(fakeProc)
+	result := conntrackLayer(fakeProc, 3)
 	got := result.items.([]conntrackEntry)
 	if result.err != nil || len(got) != 3 || got[0].TimeoutSeconds != 431999 || !got[0].Assured || got[0].State != "ESTABLISHED" ||
 		got[0].Reply.Source != "10.244.1.7" || !got[1].Unreplied || got[1].State != "" || got[1].Protocol != "udp" {
+		t.Fatalf("entries %+v err %v", got, result.err)
+	}
+}
+
+func TestConntrackReportsAnErrorPastTheLimit(t *testing.T) {
+	result := conntrackLayer(fakeProc, 2)
+	if got := result.items.([]conntrackEntry); len(got) != 2 || result.err == nil {
 		t.Fatalf("entries %+v err %v", got, result.err)
 	}
 }
@@ -121,7 +128,7 @@ func TestStateKeys(t *testing.T) {
 		"dns":       {func(ctx context.Context) layerResult { return dnsLayer(ctx, resolve, "echo.test") }, ".items[].address"},
 		"endpoints": {func(ctx context.Context) layerResult { return endpointsLayer(ctx, url) }, ".items[].address .items[].pod .items[].ready"},
 		"mesh":      {func(context.Context) layerResult { return meshLayer(fakeProc) }, ".items[].peer .items[].direction .items[].txQueueBytes .items[].rxQueueBytes .items[].retransmits"},
-		"conntrack": {func(context.Context) layerResult { return conntrackLayer(fakeProc) }, ".items[].protocol .items[].state .items[].timeoutSeconds .items[].original .items[].original.source .items[].original.sourcePort .items[].original.destination .items[].original.destinationPort .items[].reply .items[].reply.source .items[].reply.sourcePort .items[].reply.destination .items[].reply.destinationPort .items[].unreplied .items[].assured"},
+		"conntrack": {func(context.Context) layerResult { return conntrackLayer(fakeProc, 10) }, ".items[].protocol .items[].state .items[].timeoutSeconds .items[].original .items[].original.source .items[].original.sourcePort .items[].original.destination .items[].original.destinationPort .items[].reply .items[].reply.source .items[].reply.sourcePort .items[].reply.destination .items[].reply.destinationPort .items[].unreplied .items[].assured"},
 	}
 	for name, l := range layers {
 		record := sampleLayer(context.Background(), "n", layer{name, time.Second, l.sample})
