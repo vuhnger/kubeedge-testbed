@@ -240,11 +240,11 @@ def test_up_refuses_a_commit_flux_cannot_fetch_before_it_creates_anything(tools,
     assert "terraform" not in calls(tools)
 
 
-def test_up_names_the_tool_that_is_missing(tools, capsys) -> None:
-    (tools / "bin/gh").unlink()
+def test_up_names_the_tool_that_is_missing(tools, capsys, monkeypatch) -> None:
+    monkeypatch.setattr("testbed.__main__.REQUIRED_TOOLS", ("terraform", "not-installed"))
 
     assert main(["up"]) == 1
-    assert "gh" in capsys.readouterr().err
+    assert "not-installed" in capsys.readouterr().err
     assert not (tools / "calls").exists()
 
 
