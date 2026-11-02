@@ -1,68 +1,50 @@
 - name: Require key based authentication on the internet facing node
   ansible.builtin.copy:
     dest: /etc/ssh/sshd_config.d/10-testbed-bastion.conf
-    owner: root
-    group: root
     mode: "0644"
     content: |
       PasswordAuthentication no
       KbdInteractiveAuthentication no
       PermitRootLogin prohibit-password
-      MaxAuthTries 3
-      LoginGraceTime 20
-  register: sshd_config
 
 - name: Reload sshd
   ansible.builtin.systemd_service:
     name: ssh
     state: reloaded
-  when: sshd_config is changed
 
-- name: Check whether k3s is already installed at the pinned version
-  ansible.builtin.command: k3s --version
-  register: installed_k3s
-  changed_when: false
-  failed_when: false
+- name: Create the k3s configuration directory
+  ansible.builtin.file:
+    path: /etc/rancher/k3s
+    state: directory
+    mode: "0755"
+
+- name: Configure k3s so the API server dials KubeEdge stream ports directly
+  ansible.builtin.copy:
+    dest: /etc/rancher/k3s/config.yaml
+    mode: "0600"
+    content: |
+      disable: [traefik, servicelb]
+      write-kubeconfig-mode: "0640"
+      node-label: [testbed.thesis.uio.no/role=cloud]
+      egress-selector-mode: disabled
+      kube-apiserver-arg: [kubelet-certificate-authority=]
 
 - name: Install k3s
   ansible.builtin.shell:
     cmd: >
       set -o pipefail;
-      curl --fail --silent --show-error --location --retry 5 --retry-delay 5 --max-time 300
-      https://get.k3s.io
-      | INSTALL_K3S_VERSION={{ k3s.kubernetes }}+{{ k3s.release }}
-      INSTALL_K3S_EXEC="server --disable traefik --disable servicelb --write-kubeconfig-mode 0640 --node-label testbed.thesis.uio.no/role=cloud"
-      sh -
-  args:
+      curl --fail --silent --show-error --location --retry 5 --max-time 300 https://get.k3s.io
+      | INSTALL_K3S_VERSION={{ k3s.kubernetes }}+{{ k3s.release }} sh -
+    creates: /usr/local/bin/k3s
     executable: /bin/bash
-  when: k3s.kubernetes not in (installed_k3s.stdout | default(''))
-  changed_when: true
-
-- name: Let the API server dial KubeEdge stream ports directly
-  ansible.builtin.copy:
-    dest: /etc/rancher/k3s/config.yaml
-    content: |
-      egress-selector-mode: disabled
-      kube-apiserver-arg:
-        - kubelet-certificate-authority=
-    owner: root
-    group: root
-    mode: "0600"
-  register: k3s_config
-
-- name: Restart k3s to apply its configuration
-  ansible.builtin.systemd_service:
-    name: k3s
-    state: restarted
-  when: k3s_config is changed
 
 - name: Wait for the node to report Ready
   ansible.builtin.command: k3s kubectl wait --for=condition=Ready node/{{ inventory_hostname }} --timeout=120s
-  register: node_ready
+  register: cloud_node_ready
   changed_when: false
-  retries: 3
-  delay: 20
-  until: node_ready.rc == 0
+  retries: 6
+  delay: 10
+  until: cloud_node_ready.rc == 0
 
 - name: Install the Flux CLI at the pinned version
   ansible.builtin.shell:
@@ -70,6 +52,5 @@
       set -o pipefail;
       curl --fail --silent --show-error --location --retry 5 --max-time 300 https://fluxcd.io/install.sh
       | FLUX_VERSION={{ flux.version | regex_replace('^v', '') }} bash -
-  args:
-    executable: /bin/bash
     creates: /usr/local/bin/flux
+    executable: /bin/bash

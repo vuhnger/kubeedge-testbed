@@ -22,10 +22,9 @@
   gather_facts: false
   tasks:
     - name: Apply the labels the topology declares for this node
-      ansible.builtin.command:
-        cmd: >
-          k3s kubectl label node {{ inventory_hostname }}
-          {% for key, value in testbed_labels.items() %}{{ key }}={{ value }} {% endfor %}--overwrite
+      ansible.builtin.command: >
+        k3s kubectl label node {{ inventory_hostname }}
+        {% for key, value in testbed_labels.items() %}{{ key }}={{ value }} {% endfor %}--overwrite
       delegate_to: "{{ groups['cloud'] | first }}"
       become: true
       changed_when: false

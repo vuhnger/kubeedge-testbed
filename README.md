@@ -11,7 +11,13 @@ uv sync
 gh auth login
 ```
 
-Put your NREC credentials in `~/.config/openstack/clouds.yaml` under the cloud name `nrec`. Terraform and `testbed addresses` both read that entry. Working off campus needs the extra step in `infra/terraform/README.md`.
+Put your NREC credentials in `~/.config/openstack/clouds.yaml` under the cloud name `nrec`, with `auth_url: https://api.nrec.no:5000/v3`, `region_name: osl` and the `dataporten` user and project domains. Keep the API password in `~/.config/openstack/secure.yaml` under the same cloud name. Terraform and `testbed addresses` both read that entry.
+
+The cloud node accepts SSH and the Kubernetes API only from `management_source_cidrs`, which defaults to `129.240.0.0/16` and `193.157.0.0/16`. Off campus, set the full list, campus ranges included, in the git-ignored `infra/terraform/terraform.tfvars` and run `uv run testbed up` again. Terraform refuses `0.0.0.0/0`.
+
+```hcl
+management_source_cidrs = ["129.240.0.0/16", "193.157.0.0/16", "198.51.100.7/32"]
+```
 
 ## Commands
 
