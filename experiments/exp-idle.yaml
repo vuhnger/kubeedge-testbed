@@ -1,9 +1,6 @@
 name: exp-idle
 environment: exp
-repetitions: 1
 baseline_seconds: 600
 
 traffic:
   kind: none
-
-cycles: []

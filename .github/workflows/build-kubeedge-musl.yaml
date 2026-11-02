@@ -42,8 +42,6 @@ jobs:
             https://github.com/kubeedge/kubeedge.git "${RUNNER_TEMP}/kubeedge"
 
       - name: build edgecore and keadm against musl with cgo
-        env:
-          KUBEEDGE_VERSION: ${{ steps.versions.outputs.KUBEEDGE_VERSION }}
         run: |
           set -euo pipefail
           mkdir -p out
