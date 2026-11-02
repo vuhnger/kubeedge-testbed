@@ -6,7 +6,6 @@ metadata:
 spec:
   interval: 10m
   retryInterval: 1m
-  timeout: 10m
   prune: true
   wait: true
   sourceRef:
