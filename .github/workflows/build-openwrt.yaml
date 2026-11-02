@@ -13,43 +13,42 @@ permissions:
   contents: read
 
 jobs:
-  kubeedge-musl:
-    uses: ./.github/workflows/build-kubeedge-musl.yaml
-
   build:
-    needs: kubeedge-musl
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-
       - uses: astral-sh/setup-uv@v5
+        with: {version: "0.5.14", enable-cache: true}
+      - run: uv sync --frozen
+      - id: versions
+        run: uv run testbed versions >> "${GITHUB_OUTPUT}"
+      - uses: actions/setup-go@v7
         with:
-          version: "0.5.14"
-          enable-cache: true
-
-      - name: install ImageBuilder dependencies
+          go-version: ${{ steps.versions.outputs.GO_VERSION }}
+      - name: build edgecore against musl with cgo
+        env:
+          KUBEEDGE_VERSION: ${{ steps.versions.outputs.KUBEEDGE_VERSION }}
         run: |
           set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends \
+          sudo apt-get update -qq
+          sudo apt-get install --yes --no-install-recommends musl-tools musl-dev \
             build-essential libncurses-dev zlib1g-dev gawk git gettext \
             libssl-dev xsltproc rsync wget unzip python3 zstd qemu-utils
-
-      - run: uv sync --frozen
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: kubeedge-musl-amd64
-          path: ${{ runner.temp }}/kubeedge-binaries
-
+          git clone --quiet --depth 1 --branch "${KUBEEDGE_VERSION}" \
+            https://github.com/kubeedge/kubeedge.git "${RUNNER_TEMP}/kubeedge"
+          mkdir -p "${RUNNER_TEMP}/kubeedge-binaries"
+          (cd "${RUNNER_TEMP}/kubeedge/edge" \
+            && CGO_ENABLED=1 CC=musl-gcc GOOS=linux GOARCH=amd64 \
+               go build -trimpath -tags sqlite_omit_load_extension \
+               -ldflags '-s -w -linkmode external -extldflags "-static"' \
+               -o "${RUNNER_TEMP}/kubeedge-binaries/edgecore" ./cmd/edgecore)
+          file "${RUNNER_TEMP}/kubeedge-binaries/edgecore" | tee /dev/stderr | grep -q "statically linked"
       - env:
           KUBEEDGE_BINARY_DIR: ${{ runner.temp }}/kubeedge-binaries
         run: images/openwrt/build.sh
-
       - uses: actions/upload-artifact@v7
         with:
           name: openwrt-nrec-vm
-          path: |
-            images/openwrt/out/*
+          path: images/openwrt/out/*
           retention-days: 30
           if-no-files-found: error
