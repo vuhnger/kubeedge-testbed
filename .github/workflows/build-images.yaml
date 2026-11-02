@@ -53,7 +53,7 @@ jobs:
             type=sha,format=short,prefix=sha-
             type=ref,event=branch
 
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@v7
         with:
           context: ${{ matrix.context }}
           platforms: linux/amd64
