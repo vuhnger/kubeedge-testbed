@@ -2,7 +2,9 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -44,6 +46,24 @@ type iface struct {
 	SentDrops       uint64 `json:"sentDrops"`
 }
 
+func runCollect(ctx context.Context, logger *slog.Logger, node string) error {
+	spool, err := openSpool(collectSpoolPath)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = spool.Close() }()
+	every(ctx, 5*time.Second, func() {
+		sample, err := takeSample(procRoot, spoolDir, node, time.Now())
+		if err == nil {
+			err = appendRecord(spool, sample)
+		}
+		if err != nil {
+			logger.Error("collecting a sample failed", "error", err)
+		}
+	})
+	return nil
+}
+
 func takeSample(root, storagePath, node string, now time.Time) (Sample, error) {
 	sample := Sample{NodeName: node, ObservedAt: now.UTC()}
 	stat, err := os.ReadFile(filepath.Join(root, "stat"))
@@ -51,8 +71,7 @@ func takeSample(root, storagePath, node string, now time.Time) (Sample, error) {
 		return sample, err
 	}
 	var j [8]uint64
-	line := strings.SplitN(string(stat), "\n", 2)[0]
-	if _, err := fmt.Sscanf(line, "cpu %d %d %d %d %d %d %d %d", &j[0], &j[1], &j[2], &j[3], &j[4], &j[5], &j[6], &j[7]); err != nil {
+	if _, err := fmt.Sscanf(strings.SplitN(string(stat), "\n", 2)[0], "cpu %d %d %d %d %d %d %d %d", &j[0], &j[1], &j[2], &j[3], &j[4], &j[5], &j[6], &j[7]); err != nil {
 		return sample, fmt.Errorf("%s/stat has no aggregate cpu line: %w", root, err)
 	}
 	for _, value := range j {
@@ -78,8 +97,7 @@ func takeSample(root, storagePath, node string, now time.Time) (Sample, error) {
 	if err := syscall.Statfs(storagePath, &statfs); err != nil {
 		return sample, fmt.Errorf("statfs on %s: %w", storagePath, err)
 	}
-	blockSize := uint64(statfs.Bsize)
-	sample.Storage.TotalBytes, sample.Storage.FreeBytes = statfs.Blocks*blockSize, statfs.Bavail*blockSize
+	sample.Storage.TotalBytes, sample.Storage.FreeBytes = statfs.Blocks*uint64(statfs.Bsize), statfs.Bavail*uint64(statfs.Bsize)
 	if sample.Interfaces, err = readInterfaces(filepath.Join(root, "net/dev")); err != nil {
 		return sample, err
 	}
@@ -97,31 +115,15 @@ func readInterfaces(path string) ([]iface, error) {
 		}
 		var n [16]uint64
 		for i := range n {
-			value, err := strconv.ParseUint(fields[i], 10, 64)
-			if err != nil {
+			var err error
+			if n[i], err = strconv.ParseUint(fields[i], 10, 64); err != nil {
 				return false, fmt.Errorf("interface line %q: %w", line, err)
 			}
-			n[i] = value
 		}
 		interfaces = append(interfaces, iface{strings.TrimSpace(name), n[0], n[1], n[3], n[8], n[9], n[11]})
 		return true, nil
 	})
 	return interfaces, err
-}
-
-func processBytes(dir string) (uint64, string) {
-	raw, _ := os.ReadFile(filepath.Join(dir, "smaps_rollup"))
-	var kilobytes, pages uint64
-	if _, after, ok := strings.Cut(string(raw), "Pss:"); ok {
-		if _, err := fmt.Sscan(after, &kilobytes); err == nil {
-			return kilobytes * 1024, "pss"
-		}
-	}
-	raw, _ = os.ReadFile(filepath.Join(dir, "statm"))
-	if _, err := fmt.Sscan(string(raw), &kilobytes, &pages); err == nil {
-		return pages * uint64(os.Getpagesize()), "rss"
-	}
-	return 0, ""
 }
 
 func readProcesses(root string) ([]processMemory, error) {
@@ -131,24 +133,22 @@ func readProcesses(root string) ([]processMemory, error) {
 	}
 	byName := map[string]*processMemory{}
 	for _, entry := range entries {
-		if _, err := strconv.Atoi(entry.Name()); err != nil {
-			continue
-		}
 		dir := filepath.Join(root, entry.Name())
-		raw, err := os.ReadFile(filepath.Join(dir, "comm"))
-		name := strings.TrimSpace(string(raw))
-		bytes, metric := processBytes(dir)
-		if err != nil || name == "" || bytes == 0 {
+		comm, _ := os.ReadFile(filepath.Join(dir, "comm"))
+		statm, _ := os.ReadFile(filepath.Join(dir, "statm"))
+		var size, pages uint64
+		name := strings.TrimSpace(string(comm))
+		if _, err := fmt.Sscan(string(statm), &size, &pages); err != nil || name == "" || !entry.IsDir() || pages == 0 {
 			continue
 		}
 		if byName[name] == nil {
-			byName[name] = &processMemory{Name: name, Metric: metric}
+			byName[name] = &processMemory{Name: name, Metric: "rss"}
 		}
 		byName[name].ProcessCount++
-		byName[name].MemoryBytes += bytes
+		byName[name].MemoryBytes += pages * uint64(os.Getpagesize())
 	}
 	processes := []processMemory{}
-	smaller := processMemory{Name: "everything smaller", Metric: "pss"}
+	smaller := processMemory{Name: "everything smaller", Metric: "rss"}
 	for _, process := range byName {
 		if process.MemoryBytes >= 1<<20 {
 			processes = append(processes, *process)
@@ -156,9 +156,6 @@ func readProcesses(root string) ([]processMemory, error) {
 		}
 		smaller.ProcessCount += process.ProcessCount
 		smaller.MemoryBytes += process.MemoryBytes
-		if process.Metric == "rss" {
-			smaller.Metric = "rss"
-		}
 	}
 	if smaller.ProcessCount > 0 {
 		processes = append(processes, smaller)

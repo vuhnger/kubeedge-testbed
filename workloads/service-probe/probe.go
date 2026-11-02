@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,21 @@ import (
 	"sync"
 	"time"
 )
+
+type Identity struct {
+	PodName string `json:"podName"`
+	PodIP   string `json:"podIP"`
+}
+
+type EchoRequest struct {
+	RunID    string `json:"runId"`
+	Sequence int64  `json:"sequence"`
+}
+
+type EchoReply struct {
+	Identity
+	Request EchoRequest `json:"request"`
+}
 
 type phaseResult struct {
 	LatencyMillis float64 `json:"latencyMillis"`
@@ -35,50 +51,100 @@ type ProbeRecord struct {
 }
 
 type prober struct {
-	resolve     func(context.Context, string) ([]string, error)
-	host        string
-	port        int
-	runID       string
-	node        string
-	deadline    time.Duration
-	interval    time.Duration
-	maxInFlight int
+	resolve  func(context.Context, string) ([]string, error)
+	host     string
+	port     int
+	runID    string
+	node     string
+	deadline time.Duration
+	interval time.Duration
 }
 
-func (p prober) newRecord() ProbeRecord {
-	return ProbeRecord{Kind: "probe", NodeName: p.node, SentAt: time.Now().UTC(), MonotonicMillis: time.Since(started).Milliseconds()}
+func readOneLine(conn net.Conn) ([]byte, error) {
+	return bufio.NewReaderSize(conn, 4096).ReadSlice('\n')
+}
+
+func runEcho(ctx context.Context, _ *slog.Logger, _ string) error {
+	name, _ := os.Hostname()
+	identity := Identity{name, os.Getenv("POD_IP")}
+	if identity.PodIP == "" {
+		return errors.New("environment variable POD_IP must be set")
+	}
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", fmt.Sprintf(":%d", port))
+	if err != nil {
+		return err
+	}
+	return serveEcho(ctx, listener, identity)
+}
+
+func serveEcho(ctx context.Context, listener net.Listener, identity Identity) error {
+	go func() {
+		<-ctx.Done()
+		_ = listener.Close()
+	}()
+	for {
+		conn, err := listener.Accept()
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			return err
+		}
+		go answer(conn, identity)
+	}
+}
+
+func answer(conn net.Conn, identity Identity) {
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+	line, err := readOneLine(conn)
+	var request EchoRequest
+	if err == nil && json.Unmarshal(line, &request) == nil {
+		reply, _ := json.Marshal(EchoReply{Identity: identity, Request: request})
+		_, _ = conn.Write(append(reply, '\n'))
+	}
 }
 
 func (p prober) attempt(ctx context.Context, sequence int64) ProbeRecord {
 	ctx, cancel := context.WithTimeout(ctx, p.deadline)
 	defer cancel()
-	start := time.Now()
-	record := p.newRecord()
-	fail := func(result *phaseResult, err error) ProbeRecord {
-		result.Error = err.Error()
-		record.Outcome = "failure"
-		return record
+	record := ProbeRecord{Kind: "probe", NodeName: p.node, SentAt: time.Now().UTC(), MonotonicMillis: time.Since(started).Milliseconds()}
+	var addresses []string
+	var conn net.Conn
+	var reply EchoReply
+	defer func() {
+		if conn != nil {
+			_ = conn.Close()
+		}
+	}()
+	phases := []struct {
+		result *phaseResult
+		run    func() error
+	}{
+		{&record.DNS, func() (err error) {
+			if addresses, err = p.resolve(ctx, p.host+"."); err == nil && len(addresses) == 0 {
+				err = errors.New("the resolver answered with no addresses")
+			}
+			return err
+		}},
+		{&record.Connect, func() (err error) {
+			conn, err = (&net.Dialer{}).DialContext(ctx, "tcp", net.JoinHostPort(addresses[0], strconv.Itoa(p.port)))
+			return err
+		}},
+		{&record.Response.phaseResult, func() (err error) {
+			reply, err = p.exchange(ctx, conn, sequence)
+			return err
+		}},
 	}
-	addresses, err := p.resolve(ctx, p.host+".")
-	if err == nil && len(addresses) == 0 {
-		err = errors.New("the resolver answered with no addresses")
-	}
-	record.DNS.LatencyMillis = millis(time.Since(start))
-	if err != nil {
-		return fail(&record.DNS, err)
-	}
-	phaseStart := time.Now()
-	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", net.JoinHostPort(addresses[0], strconv.Itoa(p.port)))
-	record.Connect.LatencyMillis = millis(time.Since(phaseStart))
-	if err != nil {
-		return fail(&record.Connect, err)
-	}
-	defer func() { _ = conn.Close() }()
-	phaseStart = time.Now()
-	reply, err := p.exchange(ctx, conn, sequence)
-	record.Response.LatencyMillis = millis(time.Since(phaseStart))
-	if err != nil {
-		return fail(&record.Response.phaseResult, err)
+	for _, phase := range phases {
+		start := time.Now()
+		err := phase.run()
+		phase.result.LatencyMillis = millis(time.Since(start))
+		if err != nil {
+			phase.result.Error = err.Error()
+			record.Outcome = "failure"
+			return record
+		}
 	}
 	record.Response.Responder = reply.Identity
 	record.Outcome = "success"
@@ -105,72 +171,46 @@ func (p prober) exchange(ctx context.Context, conn net.Conn, sequence int64) (re
 	return reply, nil
 }
 
-func (p prober) run(ctx context.Context, spool *Spool) error {
-	scheduling, stopScheduling := context.WithCancel(ctx)
-	defer stopScheduling()
-	ticker := time.NewTicker(p.interval)
-	defer ticker.Stop()
-	var writeError error
-	var failed sync.Once
-	record := func(record ProbeRecord) {
-		if err := spool.Append(record); err != nil {
-			failed.Do(func() {
-				writeError = fmt.Errorf("writing a probe record: %w", err)
-				stopScheduling()
-			})
-		}
-	}
-	inFlight := make(chan struct{}, p.maxInFlight)
+func (p prober) run(ctx context.Context, spool *os.File) error {
+	scheduling, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
 	var attempts sync.WaitGroup
 	var sequence int64
-	for scheduling.Err() == nil {
-		select {
-		case <-scheduling.Done():
-		case <-ticker.C:
-			sequence++
-			select {
-			case inFlight <- struct{}{}:
-				attempts.Add(1)
-				go func(sequence int64) {
-					defer attempts.Done()
-					defer func() { <-inFlight }()
-					record(p.attempt(context.WithoutCancel(ctx), sequence))
-				}(sequence)
-			default:
-				skipped := p.newRecord()
-				skipped.Outcome = "skipped"
-				record(skipped)
+	every(scheduling, p.interval, func() {
+		sequence++
+		current := sequence
+		attempts.Go(func() {
+			if err := appendRecord(spool, p.attempt(context.WithoutCancel(ctx), current)); err != nil {
+				stop(fmt.Errorf("writing a probe record: %w", err))
 			}
-		}
-	}
+		})
+	})
 	attempts.Wait()
-	return writeError
+	if cause := context.Cause(scheduling); cause != context.Cause(ctx) {
+		return cause
+	}
+	return nil
 }
 
 var safeRunID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
-func runProbe(ctx context.Context, _ *slog.Logger) error {
-	env, err := requireEnv("NODE_NAME")
-	if err != nil {
-		return err
-	}
+func runProbe(ctx context.Context, _ *slog.Logger, node string) error {
 	if len(os.Args) != 3 || !safeRunID.MatchString(os.Args[2]) {
 		return errors.New("usage: service-probe probe <run id>")
 	}
-	spool, err := OpenSpool(filepath.Join(spoolDir, "probe", os.Args[2]+".ndjson"))
+	spool, err := openSpool(filepath.Join(spoolDir, "probe", os.Args[2]+".ndjson"))
 	if err != nil {
 		return err
 	}
-	defer spool.Close()
+	defer func() { _ = spool.Close() }()
 	return prober{
-		resolve:     newResolver(dnsServer).LookupHost,
-		host:        service + "." + namespace + ".svc.cluster.local",
-		port:        port,
-		runID:       os.Args[2],
-		node:        env[0],
-		deadline:    time.Second,
-		interval:    100 * time.Millisecond,
-		maxInFlight: 32,
+		resolve:  newResolver(dnsServer).LookupHost,
+		host:     service + "." + namespace + ".svc.cluster.local",
+		port:     port,
+		runID:    os.Args[2],
+		node:     node,
+		deadline: time.Second,
+		interval: 100 * time.Millisecond,
 	}.run(ctx, spool)
 }
 
