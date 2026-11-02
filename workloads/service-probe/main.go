@@ -2,11 +2,8 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io"
 	"log/slog"
-	"net"
 	"os"
 	"os/signal"
 	"syscall"
@@ -24,10 +21,7 @@ const (
 	collectSpoolPath = "/srv/testbed/metrics.ndjson"
 )
 
-var (
-	errMalformed = errors.New("malformed response")
-	started      = time.Now()
-)
+var started = time.Now()
 
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
@@ -100,25 +94,4 @@ func runCollect(ctx context.Context, logger *slog.Logger) error {
 
 func millis(duration time.Duration) float64 {
 	return float64(duration.Nanoseconds()) / float64(time.Millisecond)
-}
-
-func classifyError(err error) string {
-	var dnsError *net.DNSError
-	var networkError net.Error
-	isDNSError := errors.As(err, &dnsError)
-	switch {
-	case errors.Is(err, errMalformed):
-		return "malformed-response"
-	case isDNSError && dnsError.IsNotFound:
-		return "nxdomain"
-	case errors.As(err, &networkError) && networkError.Timeout():
-		return "timeout"
-	case isDNSError:
-		return "servfail"
-	case errors.Is(err, syscall.ECONNREFUSED):
-		return "refused"
-	case errors.Is(err, io.EOF), errors.Is(err, syscall.ECONNRESET):
-		return "closed-early"
-	}
-	return "other"
 }
