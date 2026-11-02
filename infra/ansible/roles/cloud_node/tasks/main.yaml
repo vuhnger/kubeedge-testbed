@@ -81,34 +81,6 @@
   register: namespace_applied
   changed_when: "'created' in namespace_applied.stdout"
 
-- name: Read which credential secrets already exist
-  ansible.builtin.command:
-    cmd: k3s kubectl get secret --namespace testbed-system --output jsonpath={.items[*].metadata.name}
-  register: existing_secrets
-  changed_when: false
-
-- name: Create the missing credential secrets
-  ansible.builtin.shell:
-    cmd: >
-      k3s kubectl create secret generic {{ item.name }}
-      --namespace testbed-system
-      {% for key, literal in item.literals.items() -%}
-      --from-literal={{ key }}={{ literal or lookup('password', '/dev/null', length=32, chars=['ascii_letters', 'digits']) }}
-      {% endfor %}
-  args:
-    executable: /bin/bash
-  loop: "{{ credentials | rejectattr('name', 'in', existing_secrets.stdout.split()) | list }}"
-  loop_control:
-    label: "{{ item.name }}"
-  vars:
-    credentials:
-      - name: postgres-credentials
-        literals: {username: testbed, password: ''}
-      - name: grafana-credentials
-        literals: {admin-password: ''}
-  no_log: true
-  changed_when: true
-
 - name: Require a GitHub token for the Flux bootstrap
   ansible.builtin.assert:
     that: lookup('env', 'GITHUB_TOKEN') | length > 0

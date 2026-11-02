@@ -7,11 +7,6 @@ dependencies = [
     "pyyaml==6.0.3",
 ]
 
-[project.optional-dependencies]
-orchestrator = [
-    "psycopg[binary]==3.3.6",
-]
-
 [project.scripts]
 testbed = "testbed.__main__:main"
 orchestrator = "orchestrator.__main__:main"

@@ -45,29 +45,3 @@ def resource_samples(started_at: datetime, **overrides) -> tuple[ResourceSample,
 
 def an_observation(**overrides) -> RunObservations:
     return RunObservations(**{"run_id": "unit", "plan": "unit", "environment": "unit", **overrides})
-
-
-class RecordingCursor:
-    def __init__(self) -> None:
-        self.rows: list[tuple[str, tuple]] = []
-
-    def execute(self, statement: str, parameters=()) -> None:
-        self.rows.append((statement, tuple(parameters)))
-
-    def executemany(self, statement: str, parameters) -> None:
-        rows = [tuple(row) for row in parameters]
-        self.rows.extend((statement, row) for row in rows)
-
-
-class AnsweringCursor:
-    def __init__(self, rows_by_query: dict[str, list[tuple]]) -> None:
-        self._rows_by_query = rows_by_query
-        self._last_query = ""
-        self.executed: list[tuple[str, tuple[object, ...]]] = []
-
-    def execute(self, query: str, parameters: tuple[object, ...] = ()) -> None:
-        self._last_query = query
-        self.executed.append((query, parameters))
-
-    def fetchall(self) -> list[tuple]:
-        return self._rows_by_query.get(self._last_query, [])

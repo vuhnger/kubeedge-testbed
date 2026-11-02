@@ -18,13 +18,12 @@ ProcessSample = namedtuple("ProcessSample", "node observed_at process process_co
 InterfaceSample = namedtuple(
     "InterfaceSample", "node interface observed_at received_bytes received_drops sent_bytes sent_drops"
 )
-DnsAnswer = namedtuple("DnsAnswer", "node observed_at address")
-EndpointAddress = namedtuple("EndpointAddress", "node observed_at address pod ready")
-MeshPeer = namedtuple("MeshPeer", "node observed_at peer direction retransmits")
+DnsAnswer = namedtuple("DnsAnswer", "address")
+EndpointAddress = namedtuple("EndpointAddress", "address pod ready")
+MeshPeer = namedtuple("MeshPeer", "peer direction retransmits")
 ConntrackEntry = namedtuple(
     "ConntrackEntry",
-    "node observed_at original_source original_source_port original_destination "
-    "original_destination_port unreplied",
+    "original_source original_source_port original_destination original_destination_port unreplied",
 )
 StateSample = namedtuple(
     "StateSample",
