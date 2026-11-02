@@ -6,6 +6,7 @@ resources:
 
 patches:
   - target:
+      kind: Deployment
       labelSelector: testbed.thesis.uio.no/traffic-endpoint=mgen
     patch: |
       - op: add
@@ -13,4 +14,14 @@ patches:
         value: true
       - op: add
         path: /spec/template/spec/dnsPolicy
+        value: Default
+  - target:
+      kind: CronJob
+      labelSelector: testbed.thesis.uio.no/traffic-endpoint=mgen
+    patch: |
+      - op: add
+        path: /spec/jobTemplate/spec/template/spec/hostNetwork
+        value: true
+      - op: add
+        path: /spec/jobTemplate/spec/template/spec/dnsPolicy
         value: Default

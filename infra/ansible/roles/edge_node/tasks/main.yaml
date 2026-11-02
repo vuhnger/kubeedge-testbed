@@ -57,21 +57,21 @@
     /etc/init.d/cron restart
   changed_when: false
 
-- name: Open the EdgeMesh tunnel port to the other testbed nodes
+- name: Open the EdgeMesh tunnel and the host network MGEN port to the other testbed nodes
   ansible.builtin.raw: |
-    wanted="{{ edgemesh_tunnel_peers | join(' ') }}"
+    wanted="{{ testbed_peers | join(' ') }}"
     if [ -z "${wanted}" ]; then
-      echo "no peer addresses to allow, refusing to open the tunnel port to everyone" >&2
+      echo "no peer addresses to allow, refusing to open {{ item.name }} to everyone" >&2
       exit 1
     fi
-    index=$(uci show firewall | sed -n "s/^firewall\.@rule\[\([0-9]*\)\]\.name='Allow-EdgeMesh-Tunnel'$/\1/p")
+    index=$(uci show firewall | sed -n "s/^firewall\.@rule\[\([0-9]*\)\]\.name='{{ item.name }}'$/\1/p")
     [ -z "${index}" ] || uci -q delete firewall.@rule[${index}]
     uci -q batch <<UCI
     add firewall rule
-    set firewall.@rule[-1].name='Allow-EdgeMesh-Tunnel'
+    set firewall.@rule[-1].name='{{ item.name }}'
     set firewall.@rule[-1].src='wan'
-    set firewall.@rule[-1].proto='tcp'
-    set firewall.@rule[-1].dest_port='20006'
+    set firewall.@rule[-1].proto='{{ item.proto }}'
+    set firewall.@rule[-1].dest_port='{{ item.port }}'
     set firewall.@rule[-1].target='ACCEPT'
     UCI
     for peer in ${wanted}; do
@@ -80,11 +80,14 @@
     uci commit firewall
     /etc/init.d/firewall reload > /dev/null 2>&1
   vars:
-    edgemesh_tunnel_peers: >-
+    testbed_peers: >-
       {{ groups['all']
          | map('extract', hostvars, 'ansible_host')
          | reject('equalto', hostvars[inventory_hostname].ansible_host)
          | list }}
+  loop:
+    - {name: Allow-EdgeMesh-Tunnel, proto: tcp, port: 20006}
+    - {name: Allow-MGEN-Host-Network, proto: udp, port: 5001}
   changed_when: false
 
 - name: Write the edgecore configuration

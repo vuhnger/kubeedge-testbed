@@ -40,7 +40,7 @@ The experiment won't work unless there is a pod on exp-edge-2 and exp-edge-3.
 
 ## Running experiments
 
-`uv run orchestrator run experiments/exp-probe-partition.yaml`
+`uv run testbed run experiments/exp-probe-partition.yaml`
 
 Replace `/experiments/<exp-file-here>` with an experiment file conforming to the experiment template.
 

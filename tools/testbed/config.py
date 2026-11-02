@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import ipaddress
 from pathlib import Path
+from typing import Annotated, Literal
 
 import yaml
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 CLOUD_ROLE = "cloud"
 EDGE_ROLE = "edge"
@@ -12,6 +14,10 @@ TRAFFIC_ROLE_LABEL = "testbed.thesis.uio.no/traffic-role"
 SSH_USER_BY_ROLE = {CLOUD_ROLE: "debian", EDGE_ROLE: "root"}
 TOPOLOGY_FILE = "topology.yaml"
 ADDRESSES_FILE = "infra/ansible/inventory/exp.addresses.yaml"
+DEFAULT_STACK = "edgemesh"
+PROBE_STACKS = ("edgemesh",)
+SHORTEST_HOLD_SECONDS = 15
+LONGEST_HOLD_SECONDS = 600
 
 
 def read_versions(root: Path) -> dict:
@@ -101,3 +107,61 @@ def ansible_inventory(topology: dict, addresses: dict[str, str]) -> dict:
             }
         }
     }
+
+
+class Partition(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: Literal["partition"]
+    node: str
+    hold_seconds: int = Field(ge=SHORTEST_HOLD_SECONDS, le=LONGEST_HOLD_SECONDS)
+    recover_seconds: int = Field(ge=1)
+
+    @property
+    def longest_seconds(self) -> int:
+        return self.hold_seconds + self.recover_seconds
+
+
+class PodChurn(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: Literal["pod-churn"]
+    node: str
+    pods: str
+    ready_timeout_seconds: int = Field(ge=1)
+    recover_seconds: int = Field(ge=1)
+
+    @property
+    def longest_seconds(self) -> int:
+        return self.ready_timeout_seconds + self.recover_seconds
+
+
+class Experiment(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    stack: str
+    traffic: Literal["probe", "mgen", "none"]
+    repetitions: int = Field(default=1, ge=1)
+    baseline_seconds: int = Field(default=0, ge=0)
+    fault: Annotated[Partition | PodChurn, Field(discriminator="kind")] | None = None
+
+    @model_validator(mode="after")
+    def _is_something_a_run_can_measure(self) -> Experiment:
+        if self.traffic == "none":
+            if self.fault or self.repetitions != 1 or self.baseline_seconds < 1:
+                raise ValueError("an idle experiment takes a baseline_seconds and nothing else")
+        elif not self.fault:
+            raise ValueError(f"{self.traffic} traffic needs a fault to measure")
+        if self.traffic == "probe" and self.stack not in PROBE_STACKS:
+            raise ValueError(f"the probe has no definition under stack '{self.stack}'")
+        return self
+
+
+def read_experiment(path: Path, topology: dict) -> Experiment:
+    try:
+        experiment = Experiment.model_validate(yaml.safe_load(path.read_text()))
+    except ValidationError as error:
+        raise ValueError(f"{path}: {error}") from error
+    if experiment.fault and topology["nodes"].get(experiment.fault.node, {}).get("role") != EDGE_ROLE:
+        raise ValueError(f"{path}: fault node '{experiment.fault.node}' is not an edge node")
+    return experiment
