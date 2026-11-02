@@ -1,5 +1,8 @@
-apiVersion: kustomize.config.k8s.io/v1alpha1
-kind: Component
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../../workloads
 
 patches:
   - target:
@@ -20,3 +23,12 @@ patches:
           options:
             - name: ndots
               value: "3"
+  - target:
+      labelSelector: testbed.thesis.uio.no/traffic-endpoint=mgen
+    patch: |
+      - op: add
+        path: /spec/template/spec/hostNetwork
+        value: true
+      - op: add
+        path: /spec/template/spec/dnsPolicy
+        value: Default

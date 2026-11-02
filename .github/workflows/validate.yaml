@@ -47,9 +47,16 @@ jobs:
         working-directory: workloads/service-probe
     steps:
       - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.5.14"
+          enable-cache: true
+      - id: versions
+        working-directory: .
+        run: uv run testbed versions >> "${GITHUB_OUTPUT}"
       - uses: actions/setup-go@v7
         with:
-          go-version: "1.26"
+          go-version: ${{ steps.versions.outputs.GO_VERSION }}
           cache-dependency-path: workloads/service-probe/go.mod
       - run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
       - run: go vet ./...
@@ -75,21 +82,29 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.5.14"
+          enable-cache: true
+      - id: versions
+        working-directory: .
+        run: uv run testbed versions >> "${GITHUB_OUTPUT}"
       - uses: azure/setup-kubectl@v5
         with:
-          version: "v1.32.13"
+          version: ${{ steps.versions.outputs.K3S_KUBERNETES }}
       - name: install kubeconform
         run: |
           set -euo pipefail
           curl --fail --silent --show-error --location --retry 3 \
             https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz \
             | tar --extract --gzip --directory /usr/local/bin kubeconform
-      - name: build and validate every overlay
+      - name: build and validate every stack
         run: |
           set -euo pipefail
-          for overlay in clusters/*/ platform/overlays/*/ workloads/overlays/*/; do
+          kubeconform -strict -ignore-missing-schemas -summary flux.yaml
+          for overlay in stacks/*/*/; do
             echo "validating ${overlay}"
-            kubectl kustomize "${overlay}" \
+            kubectl kustomize --load-restrictor=LoadRestrictionsNone "${overlay}" \
               | kubeconform -strict -ignore-missing-schemas -summary -
           done
 

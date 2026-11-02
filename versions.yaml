@@ -7,15 +7,26 @@ openwrt:
 kubeedge:
   version: v1.23.1
 
+edgemesh:
+  version: v1.17.0
+
 mgen:
   ref: V5.1.1
 
 k3s:
-  version: v1.32.13+k3s1
+  kubernetes: v1.32.13
+  release: k3s1
 
 flux:
   version: v2.9.4
 
+go:
+  version: "1.26"
+
 vm_images:
   cloud: GOLD Debian 12
   edge: openwrt-25.12.5-x86-64-c7b0726ca48f
+
+workload_images:
+  mgen: 0.11.2
+  service_probe: 0.11.2

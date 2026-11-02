@@ -14,6 +14,10 @@ TOPOLOGY_FILE = "topology.yaml"
 ADDRESSES_FILE = "infra/ansible/inventory/exp.addresses.yaml"
 
 
+def read_versions(root: Path) -> dict:
+    return yaml.safe_load((root / "versions.yaml").read_text())
+
+
 def read_topology(root: Path) -> dict:
     topology = yaml.safe_load((root / TOPOLOGY_FILE).read_text())
     nodes = topology["nodes"]
