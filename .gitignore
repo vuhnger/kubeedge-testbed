@@ -15,13 +15,9 @@ terraform.tfvars
 
 infra/ansible/inventory/*.addresses.yaml
 
-experiments/results/
 *.log
 
 clouds.yaml
 secure.yaml
 infra/ansible/kubeconfig/
 results/
-
-CONTEXT.md
-docs/

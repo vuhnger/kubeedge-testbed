@@ -14,29 +14,9 @@ uv run testbed check
 
 ## Deployment flow
 
-1. Push to `main`. CI builds the `mgen` and `service-probe` images and pushes them to GHCR (GitHub Container Registry), tagged `main` and with the commit SHA.
-2. release-please keeps a release PR open. Merging it tags the current `main` images with the release version and opens a PR that points the exp overlay at that version.
-3. Merging that PR deploys the release to exp, because Flux on NREC reconciles `main`.
-
-## Repository settings
-
-The GitHub repository is managed by `infra/terraform/github`, so merge settings,
-workflow permissions and vulnerability alerts are versioned rather than clicked.
-Actions must be allowed to create pull requests or release-please and the promotion
-workflow fail; that is `github_workflow_repository_permissions` in that stack.
-
-```sh
-cd infra/terraform/github
-GITHUB_TOKEN=$(gh auth token) GITHUB_OWNER=vuhnger terraform apply
-```
-
-Terraform state is local and gitignored.
+Push to `main`. CI builds the `mgen` and `service-probe` images and pushes them to GHCR (GitHub Container Registry), tagged `main` and with the commit SHA.
 
 ## Auto-generated files
-
-The following files are auto-generated and should not be edited by hand:
-
-- `version.txt` holds the version release-please manages.
 
 These files are auto-generated from changes to the topology file:
 
@@ -64,10 +44,6 @@ It will tell you whether you forgot to run `uv run testbed generate` after editi
 ## Getting the nodes on an instance
 
 `ssh debian@<instance-ip-here> 'sudo k3s kubectl get nodes'`
-
-## Provisioning resource
-
-`make provision`
 
 ## Fixing pod placements
 
