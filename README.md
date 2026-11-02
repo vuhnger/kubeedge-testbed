@@ -11,9 +11,9 @@ uv sync
 gh auth login
 ```
 
-Put your NREC credentials in `~/.config/openstack/clouds.yaml` under the cloud name `nrec`, with `auth_url: https://api.nrec.no:5000/v3`, `region_name: osl` and the `dataporten` user and project domains. Keep the API password in `~/.config/openstack/secure.yaml` under the same cloud name. Terraform and `testbed addresses` both read that entry.
+Put your NREC credentials in `~/.config/openstack/clouds.yaml` under the cloud name `nrec`, with `auth_url: https://api.nrec.no:5000/v3`, `region_name: osl` and the `dataporten` user and project domains. Keep the API password in `~/.config/openstack/secure.yaml` under the same cloud name. Terraform and `testbed up` both read that entry.
 
-The cloud node accepts SSH and the Kubernetes API only from `management_source_cidrs`, which defaults to `129.240.0.0/16` and `193.157.0.0/16`. Off campus, set the full list, campus ranges included, in the git-ignored `infra/terraform/terraform.tfvars` and run `uv run testbed up` again. Terraform refuses `0.0.0.0/0`.
+The cloud node accepts SSH and the Kubernetes API only from `management_source_cidrs`, which defaults to `129.240.0.0/16` and `193.157.0.0/16`. A machine outside this list must add its IP to the git-ignored `infra/terraform/terraform.tfvars` (full list, campus ranges included) and run `terraform -chdir=infra/terraform apply`, because SSH otherwise times out at the cloud node. Terraform refuses `0.0.0.0/0`.
 
 ```hcl
 management_source_cidrs = ["129.240.0.0/16", "193.157.0.0/16", "198.51.100.7/32"]
@@ -22,13 +22,12 @@ management_source_cidrs = ["129.240.0.0/16", "193.157.0.0/16", "198.51.100.7/32"
 ## Commands
 
 ```sh
-uv run testbed addresses
 uv run testbed up
 uv run testbed run experiments/exp-probe-partition.yaml
 uv run testbed analyse results/<run-id>
 ```
 
-`addresses` writes the node addresses from OpenStack to `infra/ansible/inventory/exp.addresses.yaml`. `up` runs Terraform, Ansible and the first deploy, and you only need it when nodes change.
+`up` runs Terraform, writes the node addresses from OpenStack to `infra/ansible/inventory/exp.addresses.yaml`, runs Ansible and does the first deploy. You only need it when nodes change.
 
 `run` deploys the pushed `HEAD` with the experiment's stack, checks the cluster, runs the experiment, copies the files to `results/<run-id>` and writes the report. It refuses to start on a dirty tree or a commit you have not pushed. With no path it lists `experiments/`.
 
