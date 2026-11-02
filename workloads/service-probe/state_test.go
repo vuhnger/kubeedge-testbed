@@ -1,58 +1,27 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"slices"
 	"strings"
 	"testing"
 	"time"
 )
 
-const (
-	fakeProc    = "testdata/proc"
-	metricsKeys = ".nodeName .observedAt .cpuBusyJiffies .cpuTotalJiffies .memoryTotalBytes .memoryAvailableBytes .storage .storage.totalBytes .storage.freeBytes .processes .processes[].name .processes[].processCount .processes[].memoryBytes .processes[].metric .interfaces .interfaces[].name .interfaces[].receivedBytes .interfaces[].receivedPackets .interfaces[].receivedDrops .interfaces[].sentBytes .interfaces[].sentPackets .interfaces[].sentDrops"
-	stateHead   = ".kind .layer .nodeName .observedAt .monotonicMillis .error .items"
-)
+const fakeProc = "testdata/proc"
 
-func keyPaths(t *testing.T, value any) []string {
+func assertJSON(t *testing.T, value any, want string) {
 	t.Helper()
-	data, err := json.Marshal(value)
+	got, err := json.Marshal(value)
 	if err != nil {
 		t.Fatal(err)
 	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	var paths []string
-	var walk func(path string)
-	walk = func(path string) {
-		token, _ := decoder.Token()
-		if _, isContainer := token.(json.Delim); !isContainer {
-			return
-		}
-		for decoder.More() {
-			child := path + "[]"
-			if token == json.Delim('{') {
-				key, _ := decoder.Token()
-				if child = path + "." + key.(string); !slices.Contains(paths, child) {
-					paths = append(paths, child)
-				}
-			}
-			walk(child)
-		}
-		_, _ = decoder.Token()
-	}
-	walk("")
-	return paths
-}
-
-func assertKeys(t *testing.T, value any, want string) {
-	t.Helper()
-	if got := keyPaths(t, value); !slices.Equal(got, strings.Fields(want)) {
-		t.Fatalf("keys differ\n got %v\nwant %v", got, strings.Fields(want))
+	if string(got) != want {
+		t.Fatalf("json differs\n got %s\nwant %s", got, want)
 	}
 }
 
@@ -67,71 +36,49 @@ func serveFixture(t *testing.T) string {
 	return server.URL
 }
 
-func TestSampleValues(t *testing.T) {
+func TestSampleRecord(t *testing.T) {
 	sample, err := takeSample(fakeProc, t.TempDir(), "node-1", time.Unix(0, 0))
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []processMemory{{"edgecore", 1, 716800 * 1024, "pss"}, {"edgemesh-agent", 1, 40960 * 1024, "pss"}, {"everything smaller", 1, 8 * uint64(os.Getpagesize()), "rss"}}
-	if sample.CPUTotalJiffies != 556 || sample.CPUBusyJiffies != 151 || sample.MemoryTotalBytes != 4028316*1024 || sample.MemoryAvailableBytes != 3500000*1024 ||
-		sample.Interfaces[1] != (iface{"eth0", 5000000, 40000, 7, 2500000, 20000, 3}) || !slices.Equal(sample.Processes, want) {
-		t.Fatalf("sample %+v", sample)
-	}
-	assertKeys(t, sample, metricsKeys)
+	sample.Storage.TotalBytes, sample.Storage.FreeBytes = 1, 1
+	assertJSON(t, sample, fmt.Sprintf(`{"nodeName":"node-1","observedAt":"1970-01-01T00:00:00Z","cpuBusyJiffies":151,"cpuTotalJiffies":556,"memoryTotalBytes":4124995584,"memoryAvailableBytes":3584000000,`+
+		`"storage":{"totalBytes":1,"freeBytes":1},"processes":[{"name":"edgecore","processCount":1,"memoryBytes":734003200,"metric":"pss"},{"name":"edgemesh-agent","processCount":1,"memoryBytes":41943040,"metric":"pss"},{"name":"everything smaller","processCount":1,"memoryBytes":%d,"metric":"rss"}],`+
+		`"interfaces":[{"name":"lo","receivedBytes":1000,"receivedPackets":10,"receivedDrops":0,"sentBytes":1000,"sentPackets":10,"sentDrops":0},{"name":"eth0","receivedBytes":5000000,"receivedPackets":40000,"receivedDrops":7,"sentBytes":2500000,"sentPackets":20000,"sentDrops":3}]}`, 8*os.Getpagesize()))
 	if _, err := takeSample("testdata/absent", t.TempDir(), "n", time.Now()); err == nil {
 		t.Fatal("a missing procfs must fail")
 	}
 }
 
-func TestMeshPeers(t *testing.T) {
-	result := meshLayer(fakeProc)
-	want := []meshPeer{{"10.0.0.3", "inbound", 0, 0, 0}, {"10.0.0.4", "outbound", 16, 0, 3}, {"fd00::3", "outbound", 0, 0, 1}}
-	if result.err != nil || !slices.Equal(result.items.([]meshPeer), want) {
-		t.Fatalf("peers %+v err %v, want %+v", result.items, result.err, want)
+func TestStateRecords(t *testing.T) {
+	url := serveFixture(t)
+	resolve := func(context.Context, string) ([]string, error) { return []string{"10.0.0.2", "10.0.0.1"}, nil }
+	head := `{"kind":"state","layer":"%s","nodeName":"n","observedAt":"0001-01-01T00:00:00Z","monotonicMillis":0,"error":"","items":`
+	layers := []struct {
+		layer
+		items string
+	}{
+		{layer{"dns", time.Second, func(ctx context.Context) (any, error) { return dnsLayer(ctx, resolve, "echo.test") }}, `[{"address":"10.0.0.1"},{"address":"10.0.0.2"}]`},
+		{layer{"endpoints", time.Second, func(ctx context.Context) (any, error) { return endpointsLayer(ctx, url) }}, `[{"address":"10.244.2.5","pod":"echo-7c9d8b6f4-abcde","ready":true},{"address":"10.244.3.10","pod":"echo-7c9d8b6f4-klmno","ready":false},{"address":"10.244.3.9","pod":"echo-7c9d8b6f4-fghij","ready":true}]`},
+		{layer{"mesh", time.Second, func(context.Context) (any, error) { return meshLayer(fakeProc) }}, `[{"peer":"10.0.0.3","direction":"inbound","txQueueBytes":0,"rxQueueBytes":0,"retransmits":0},{"peer":"10.0.0.4","direction":"outbound","txQueueBytes":16,"rxQueueBytes":0,"retransmits":3},{"peer":"fd00::3","direction":"outbound","txQueueBytes":0,"rxQueueBytes":0,"retransmits":1}]`},
+		{layer{"conntrack", time.Second, func(context.Context) (any, error) { return conntrackLayer(fakeProc, 10) }}, `[{"original":{"source":"10.0.0.2","sourcePort":51000,"destination":"10.96.0.5","destinationPort":5003},"unreplied":false},{"original":{"source":"10.0.0.2","sourcePort":40000,"destination":"10.96.0.4","destinationPort":5001},"unreplied":true},{"original":{"source":"10.0.0.3","sourcePort":51001,"destination":"10.96.0.5","destinationPort":5002},"unreplied":false}]`},
 	}
-	if meshLayer("testdata/absent").err == nil {
+	for _, l := range layers {
+		record := l.record(context.Background(), "n")
+		record.ObservedAt, record.MonotonicMillis = time.Time{}, 0
+		assertJSON(t, record, strings.Replace(head, "%s", l.name, 1)+l.items+"}")
+	}
+}
+
+func TestMissingTcpTableFailsTheMeshLayer(t *testing.T) {
+	if _, err := meshLayer("testdata/absent"); err == nil {
 		t.Fatal("a missing tcp table must fail")
 	}
 }
 
-func TestConntrack(t *testing.T) {
-	result := conntrackLayer(fakeProc, 3)
-	got := result.items.([]conntrackEntry)
-	if result.err != nil || len(got) != 3 || got[0].TimeoutSeconds != 431999 || !got[0].Assured || got[0].State != "ESTABLISHED" ||
-		got[0].Reply.Source != "10.244.1.7" || !got[1].Unreplied || got[1].State != "" || got[1].Protocol != "udp" {
-		t.Fatalf("entries %+v err %v", got, result.err)
-	}
-}
-
 func TestConntrackReportsAnErrorPastTheLimit(t *testing.T) {
-	result := conntrackLayer(fakeProc, 2)
-	if got := result.items.([]conntrackEntry); len(got) != 2 || result.err == nil {
-		t.Fatalf("entries %+v err %v", got, result.err)
-	}
-}
-
-func TestEndpoints(t *testing.T) {
-	result := endpointsLayer(context.Background(), serveFixture(t))
-	want := []endpoint{{"10.244.2.5", "echo-7c9d8b6f4-abcde", true}, {"10.244.3.10", "echo-7c9d8b6f4-klmno", false}, {"10.244.3.9", "echo-7c9d8b6f4-fghij", true}}
-	if result.err != nil || !slices.Equal(result.items.([]endpoint), want) {
-		t.Fatalf("endpoints %+v", result)
-	}
-}
-
-func TestStateKeys(t *testing.T) {
-	url := serveFixture(t)
-	resolve := func(context.Context, string) ([]string, error) { return []string{"10.0.0.1"}, nil }
-	layers := map[string]struct {
-		sample func(context.Context) layerResult
-		keys   string
-	}{
-		"dns":       {func(ctx context.Context) layerResult { return dnsLayer(ctx, resolve, "echo.test") }, ".items[].address"},
-		"endpoints": {func(ctx context.Context) layerResult { return endpointsLayer(ctx, url) }, ".items[].address .items[].pod .items[].ready"},
-		"mesh":      {func(context.Context) layerResult { return meshLayer(fakeProc) }, ".items[].peer .items[].direction .items[].txQueueBytes .items[].rxQueueBytes .items[].retransmits"},
-		"conntrack": {func(context.Context) layerResult { return conntrackLayer(fakeProc, 10) }, ".items[].protocol .items[].state .items[].timeoutSeconds .items[].original .items[].original.source .items[].original.sourcePort .items[].original.destination .items[].original.destinationPort .items[].reply .items[].reply.source .items[].reply.sourcePort .items[].reply.destination .items[].reply.destinationPort .items[].unreplied .items[].assured"},
-	}
-	for name, l := range layers {
-		record := sampleLayer(context.Background(), "n", layer{name, time.Second, l.sample})
-		assertKeys(t, record, stateHead+" "+l.keys)
+	items, err := conntrackLayer(fakeProc, 2)
+	if got := items.([]conntrackEntry); len(got) != 2 || err == nil || !strings.Contains(err.Error(), "more than 2 conntrack entries") {
+		t.Fatalf("entries %+v err %v", got, err)
 	}
 }

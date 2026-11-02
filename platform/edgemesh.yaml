@@ -33,9 +33,6 @@ spec:
   install:
     remediation:
       retries: 3
-  upgrade:
-    remediation:
-      retries: 3
   valuesFrom:
     - kind: ConfigMap
       name: cloud-node
@@ -53,8 +50,4 @@ spec:
           server: http://127.0.0.1:10550
       modules:
         edgeDNS:
-          enable: true
-        edgeProxy:
-          enable: true
-        edgeTunnel:
           enable: true

@@ -12,23 +12,22 @@ import (
 	"time"
 )
 
-const probeKeys = ".kind .nodeName .sentAt .monotonicMillis .dns .dns.latencyMillis .dns.error .connect .connect.latencyMillis .connect.error .response .response.latencyMillis .response.error .response.responder .response.responder.podName .response.responder.podIP .response.responder.nodeName .outcome"
-
 func listen(t *testing.T) net.Listener {
 	t.Helper()
 	listener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = listener.Close() })
 	return listener
 }
 
-func startEcho(t *testing.T) (address string) {
+func startEcho(t *testing.T) string {
 	t.Helper()
 	listener := listen(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	go func() { _ = serveEcho(ctx, listener, Identity{"pod-1", "10.1.1.1", "node-1"}) }()
+	go func() { _ = serveEcho(ctx, listener, Identity{"pod-1", "10.1.1.1"}) }()
 	return listener.Addr().String()
 }
 
@@ -41,17 +40,33 @@ func testProber(address string, resolve func(context.Context, string) ([]string,
 	return prober{resolve: resolve, host: "echo.test", port: portNumber, runID: "run-1", node: "node-1", deadline: time.Second}
 }
 
+func runFor(t *testing.T, p prober, duration time.Duration) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "run.ndjson")
+	spool, err := openSpool(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), duration)
+	defer cancel()
+	if err := p.run(ctx, spool); err != nil {
+		t.Fatal(err)
+	}
+	_ = spool.Close()
+	raw, _ := os.ReadFile(path)
+	return string(raw)
+}
+
 func TestAttemptSucceeds(t *testing.T) {
 	record := testProber(startEcho(t), nil).attempt(context.Background(), 7)
-	if record.Outcome != "success" || record.Response.Responder != (Identity{"pod-1", "10.1.1.1", "node-1"}) {
-		t.Fatalf("record %+v", record)
-	}
-	assertKeys(t, record, probeKeys)
+	record.SentAt, record.MonotonicMillis = time.Time{}, 0
+	record.DNS.LatencyMillis, record.Connect.LatencyMillis, record.Response.LatencyMillis = 0, 0, 0
+	assertJSON(t, record, `{"kind":"probe","nodeName":"node-1","sentAt":"0001-01-01T00:00:00Z","monotonicMillis":0,"dns":{"latencyMillis":0,"error":""},"connect":{"latencyMillis":0,"error":""},`+
+		`"response":{"latencyMillis":0,"error":"","responder":{"podName":"pod-1","podIP":"10.1.1.1"}},"outcome":"success"}`)
 }
 
 func TestAttemptRejectsReplyForAnotherSequence(t *testing.T) {
 	listener := listen(t)
-	t.Cleanup(func() { _ = listener.Close() })
 	go func() {
 		conn, err := listener.Accept()
 		if err != nil {
@@ -59,34 +74,11 @@ func TestAttemptRejectsReplyForAnotherSequence(t *testing.T) {
 		}
 		defer func() { _ = conn.Close() }()
 		_, _ = bufio.NewReader(conn).ReadString('\n')
-		_, _ = conn.Write([]byte(`{"podName":"p","podIP":"i","nodeName":"n","request":{"runId":"run-1","sequence":99}}` + "\n"))
+		_, _ = conn.Write([]byte(`{"podName":"p","podIP":"i","request":{"runId":"run-1","sequence":99}}` + "\n"))
 	}()
 	record := testProber(listener.Addr().String(), nil).attempt(context.Background(), 1)
 	if record.Outcome != "failure" || !strings.Contains(record.Response.Error, "malformed response") {
 		t.Fatalf("record %+v", record)
-	}
-}
-
-func TestSkippedTicksAreRecorded(t *testing.T) {
-	p := testProber("127.0.0.1:1", func(ctx context.Context, _ string) ([]string, error) {
-		<-ctx.Done()
-		return nil, ctx.Err()
-	})
-	p.deadline, p.interval, p.maxInFlight = 300*time.Millisecond, 10*time.Millisecond, 1
-	path := filepath.Join(t.TempDir(), "run.ndjson")
-	spool, err := OpenSpool(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
-	if err := p.run(ctx, spool); err != nil {
-		t.Fatal(err)
-	}
-	spool.Close()
-	raw, _ := os.ReadFile(path)
-	if !strings.Contains(string(raw), `"outcome":"skipped"`) {
-		t.Fatalf("spool %q", raw)
 	}
 }
 
@@ -99,20 +91,21 @@ func TestStoppingLetsTheAttemptsInFlightFinishWithTheirRealOutcome(t *testing.T)
 			return []string{"127.0.0.1"}, nil
 		}
 	})
-	p.interval, p.maxInFlight = 10*time.Millisecond, 4
-	path := filepath.Join(t.TempDir(), "run.ndjson")
-	spool, err := OpenSpool(path)
+	p.interval = 10 * time.Millisecond
+	if raw := runFor(t, p, 30*time.Millisecond); !strings.Contains(raw, `"outcome":"success"`) || strings.Contains(raw, "context canceled") {
+		t.Fatalf("spool %q", raw)
+	}
+}
+
+func TestAWriteFailureStopsTheProbeWithAnError(t *testing.T) {
+	spool, err := openSpool(filepath.Join(t.TempDir(), "run.ndjson"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
-	defer cancel()
-	if err := p.run(ctx, spool); err != nil {
-		t.Fatal(err)
-	}
-	spool.Close()
-	raw, _ := os.ReadFile(path)
-	if !strings.Contains(string(raw), `"outcome":"success"`) || strings.Contains(string(raw), "context canceled") {
-		t.Fatalf("spool %q", raw)
+	_ = spool.Close()
+	p := testProber(startEcho(t), nil)
+	p.interval = 10 * time.Millisecond
+	if err := p.run(context.Background(), spool); err == nil || !strings.Contains(err.Error(), "writing a probe record") {
+		t.Fatalf("err %v", err)
 	}
 }
