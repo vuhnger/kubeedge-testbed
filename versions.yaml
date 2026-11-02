@@ -29,4 +29,4 @@ vm_images:
 
 workload_images:
   mgen: sha-4f4cec6
-  service_probe: sha-4f4cec6
+  service_probe: sha-1e86aeb
