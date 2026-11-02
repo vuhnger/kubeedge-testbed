@@ -15,8 +15,8 @@ import (
 
 const (
 	fakeProc    = "testdata/proc"
-	metricsKeys = ".nodeName .observedAt .cpuBusyJiffies .cpuTotalJiffies .memoryTotalBytes .memoryAvailableBytes .storage .storage.path .storage.totalBytes .storage.freeBytes .processes .processes[].name .processes[].processCount .processes[].memoryBytes .processes[].metric .interfaces .interfaces[].name .interfaces[].receivedBytes .interfaces[].receivedPackets .interfaces[].receivedDrops .interfaces[].sentBytes .interfaces[].sentPackets .interfaces[].sentDrops"
-	stateHead   = ".kind .layer .nodeName .observedAt .monotonicMillis .latencyMillis .errorClass .error .service .service.namespace .service.name .service.port .version .items"
+	metricsKeys = ".nodeName .observedAt .cpuBusyJiffies .cpuTotalJiffies .memoryTotalBytes .memoryAvailableBytes .storage .storage.totalBytes .storage.freeBytes .processes .processes[].name .processes[].processCount .processes[].memoryBytes .processes[].metric .interfaces .interfaces[].name .interfaces[].receivedBytes .interfaces[].receivedPackets .interfaces[].receivedDrops .interfaces[].sentBytes .interfaces[].sentPackets .interfaces[].sentDrops"
+	stateHead   = ".kind .layer .nodeName .observedAt .monotonicMillis .error .items"
 )
 
 func keyPaths(t *testing.T, value any) []string {
@@ -85,7 +85,7 @@ func TestSampleValues(t *testing.T) {
 
 func TestMeshPeers(t *testing.T) {
 	result := meshLayer(fakeProc)
-	want := []meshPeer{{"10.0.0.3", 45000, "inbound", 0, 0, 0}, {"10.0.0.4", 20006, "outbound", 16, 0, 3}, {"fd00::3", 20006, "outbound", 0, 0, 1}}
+	want := []meshPeer{{"10.0.0.3", "inbound", 0, 0, 0}, {"10.0.0.4", "outbound", 16, 0, 3}, {"fd00::3", "outbound", 0, 0, 1}}
 	if result.err != nil || !slices.Equal(result.items.([]meshPeer), want) {
 		t.Fatalf("peers %+v err %v, want %+v", result.items, result.err, want)
 	}
@@ -95,21 +95,25 @@ func TestMeshPeers(t *testing.T) {
 }
 
 func TestConntrack(t *testing.T) {
-	result := conntrackLayer(fakeProc, 10)
+	result := conntrackLayer(fakeProc, 3)
 	got := result.items.([]conntrackEntry)
-	if result.err != nil || len(got) != 3 || result.truncated || got[0].TimeoutSeconds != 431999 || !got[0].Assured || got[0].State != "ESTABLISHED" ||
+	if result.err != nil || len(got) != 3 || got[0].TimeoutSeconds != 431999 || !got[0].Assured || got[0].State != "ESTABLISHED" ||
 		got[0].Reply.Source != "10.244.1.7" || !got[1].Unreplied || got[1].State != "" || got[1].Protocol != "udp" {
 		t.Fatalf("entries %+v err %v", got, result.err)
 	}
-	if capped := conntrackLayer(fakeProc, 2); len(capped.items.([]conntrackEntry)) != 2 || !capped.truncated {
-		t.Fatalf("cap not applied: %+v", capped)
+}
+
+func TestConntrackReportsAnErrorPastTheLimit(t *testing.T) {
+	result := conntrackLayer(fakeProc, 2)
+	if got := result.items.([]conntrackEntry); len(got) != 2 || result.err == nil {
+		t.Fatalf("entries %+v err %v", got, result.err)
 	}
 }
 
 func TestEndpoints(t *testing.T) {
 	result := endpointsLayer(context.Background(), serveFixture(t))
-	want := []endpoint{{"10.244.2.5", "echo-7c9d8b6f4-abcde", "exp-edge-2", true}, {"10.244.3.10", "echo-7c9d8b6f4-klmno", "exp-edge-3", false}, {"10.244.3.9", "echo-7c9d8b6f4-fghij", "exp-edge-3", true}}
-	if result.err != nil || result.version != "41872" || !slices.Equal(result.items.([]endpoint), want) {
+	want := []endpoint{{"10.244.2.5", "echo-7c9d8b6f4-abcde", true}, {"10.244.3.10", "echo-7c9d8b6f4-klmno", false}, {"10.244.3.9", "echo-7c9d8b6f4-fghij", true}}
+	if result.err != nil || !slices.Equal(result.items.([]endpoint), want) {
 		t.Fatalf("endpoints %+v", result)
 	}
 }
@@ -122,12 +126,12 @@ func TestStateKeys(t *testing.T) {
 		keys   string
 	}{
 		"dns":       {func(ctx context.Context) layerResult { return dnsLayer(ctx, resolve, "echo.test") }, ".items[].address"},
-		"endpoints": {func(ctx context.Context) layerResult { return endpointsLayer(ctx, url) }, ".items[].address .items[].pod .items[].endpointNode .items[].ready"},
-		"mesh":      {func(context.Context) layerResult { return meshLayer(fakeProc) }, ".items[].peer .items[].peerPort .items[].direction .items[].txQueueBytes .items[].rxQueueBytes .items[].retransmits"},
+		"endpoints": {func(ctx context.Context) layerResult { return endpointsLayer(ctx, url) }, ".items[].address .items[].pod .items[].ready"},
+		"mesh":      {func(context.Context) layerResult { return meshLayer(fakeProc) }, ".items[].peer .items[].direction .items[].txQueueBytes .items[].rxQueueBytes .items[].retransmits"},
 		"conntrack": {func(context.Context) layerResult { return conntrackLayer(fakeProc, 10) }, ".items[].protocol .items[].state .items[].timeoutSeconds .items[].original .items[].original.source .items[].original.sourcePort .items[].original.destination .items[].original.destinationPort .items[].reply .items[].reply.source .items[].reply.sourcePort .items[].reply.destination .items[].reply.destinationPort .items[].unreplied .items[].assured"},
 	}
 	for name, l := range layers {
 		record := sampleLayer(context.Background(), "n", layer{name, time.Second, l.sample})
-		assertKeys(t, record, stateHead+" "+l.keys+" .truncated")
+		assertKeys(t, record, stateHead+" "+l.keys)
 	}
 }

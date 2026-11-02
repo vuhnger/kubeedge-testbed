@@ -32,7 +32,7 @@ ConntrackEntry = namedtuple(
 )
 StateSample = namedtuple(
     "StateSample",
-    "node layer observed_at monotonic_millis error_class dns_answers endpoint_addresses mesh_peers "
+    "node layer observed_at monotonic_millis error dns_answers endpoint_addresses mesh_peers "
     "conntrack_entries",
     defaults=((), (), (), ()),
 )
@@ -269,7 +269,7 @@ def _state_samples(path: Path, inside_run: Callable[[datetime], bool], observed:
                 layer,
                 observed_at,
                 document["monotonicMillis"],
-                document.get("errorClass", ""),
+                document.get("error", ""),
                 **children,
             )
         )

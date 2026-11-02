@@ -15,48 +15,29 @@ import (
 	"time"
 )
 
-type Target struct {
-	Name      string `json:"name"`
-	Port      int    `json:"port"`
-	DNSServer string `json:"dnsServer"`
-}
-
 type phaseResult struct {
 	LatencyMillis float64 `json:"latencyMillis"`
-	ErrorClass    string  `json:"errorClass"`
 	Error         string  `json:"error"`
 }
 
 type ProbeRecord struct {
-	Kind            string    `json:"kind"`
-	RunID           string    `json:"runId"`
-	NodeName        string    `json:"nodeName"`
-	Sequence        int64     `json:"sequence"`
-	SentAt          time.Time `json:"sentAt"`
-	MonotonicMillis int64     `json:"monotonicMillis"`
-	Transport       string    `json:"transport"`
-	Target          Target    `json:"target"`
-	DNS             struct {
-		Addresses []string `json:"addresses"`
-		phaseResult
-	} `json:"dns"`
-	Connect struct {
-		Address string `json:"address"`
-		phaseResult
-	} `json:"connect"`
-	Response struct {
+	Kind            string      `json:"kind"`
+	NodeName        string      `json:"nodeName"`
+	SentAt          time.Time   `json:"sentAt"`
+	MonotonicMillis int64       `json:"monotonicMillis"`
+	DNS             phaseResult `json:"dns"`
+	Connect         phaseResult `json:"connect"`
+	Response        struct {
 		phaseResult
 		Responder Identity `json:"responder"`
 	} `json:"response"`
-	TotalLatencyMillis float64 `json:"totalLatencyMillis"`
-	Outcome            string  `json:"outcome"`
-	FailedPhase        string  `json:"failedPhase"`
-	ErrorClass         string  `json:"errorClass"`
+	Outcome string `json:"outcome"`
 }
 
 type prober struct {
 	resolve     func(context.Context, string) ([]string, error)
-	target      Target
+	host        string
+	port        int
 	runID       string
 	node        string
 	deadline    time.Duration
@@ -64,51 +45,42 @@ type prober struct {
 	maxInFlight int
 }
 
-func (p prober) newRecord(sequence int64) ProbeRecord {
-	record := ProbeRecord{
-		Kind: "probe", RunID: p.runID, NodeName: p.node, Sequence: sequence, SentAt: time.Now().UTC(),
-		MonotonicMillis: time.Since(started).Milliseconds(), Transport: "tcp", Target: p.target,
-	}
-	record.DNS.Addresses = []string{}
-	return record
+func (p prober) newRecord() ProbeRecord {
+	return ProbeRecord{Kind: "probe", NodeName: p.node, SentAt: time.Now().UTC(), MonotonicMillis: time.Since(started).Milliseconds()}
 }
 
 func (p prober) attempt(ctx context.Context, sequence int64) ProbeRecord {
 	ctx, cancel := context.WithTimeout(ctx, p.deadline)
 	defer cancel()
 	start := time.Now()
-	record := p.newRecord(sequence)
-	fail := func(phase string, result *phaseResult, err error) ProbeRecord {
-		result.ErrorClass, result.Error = classifyError(err), err.Error()
-		record.TotalLatencyMillis = millis(time.Since(start))
-		record.Outcome, record.FailedPhase, record.ErrorClass = "failure", phase, result.ErrorClass
+	record := p.newRecord()
+	fail := func(result *phaseResult, err error) ProbeRecord {
+		result.Error = err.Error()
+		record.Outcome = "failure"
 		return record
 	}
-	addresses, err := p.resolve(ctx, p.target.Name+".")
+	addresses, err := p.resolve(ctx, p.host+".")
 	if err == nil && len(addresses) == 0 {
 		err = errors.New("the resolver answered with no addresses")
 	}
 	record.DNS.LatencyMillis = millis(time.Since(start))
 	if err != nil {
-		return fail("dns", &record.DNS.phaseResult, err)
+		return fail(&record.DNS, err)
 	}
-	record.DNS.Addresses = addresses
 	phaseStart := time.Now()
-	record.Connect.Address = net.JoinHostPort(addresses[0], strconv.Itoa(p.target.Port))
-	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", record.Connect.Address)
+	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", net.JoinHostPort(addresses[0], strconv.Itoa(p.port)))
 	record.Connect.LatencyMillis = millis(time.Since(phaseStart))
 	if err != nil {
-		return fail("connect", &record.Connect.phaseResult, err)
+		return fail(&record.Connect, err)
 	}
 	defer func() { _ = conn.Close() }()
 	phaseStart = time.Now()
 	reply, err := p.exchange(ctx, conn, sequence)
 	record.Response.LatencyMillis = millis(time.Since(phaseStart))
 	if err != nil {
-		return fail("response", &record.Response.phaseResult, err)
+		return fail(&record.Response.phaseResult, err)
 	}
 	record.Response.Responder = reply.Identity
-	record.TotalLatencyMillis = millis(time.Since(start))
 	record.Outcome = "success"
 	return record
 }
@@ -125,10 +97,10 @@ func (p prober) exchange(ctx context.Context, conn net.Conn, sequence int64) (re
 		return reply, err
 	}
 	if err = json.Unmarshal(line, &reply); err != nil {
-		return reply, fmt.Errorf("%w: %w", errMalformed, err)
+		return reply, fmt.Errorf("malformed response: %w", err)
 	}
 	if reply.Request.RunID != p.runID || reply.Request.Sequence != sequence {
-		return reply, fmt.Errorf("%w: reply echoes run %q sequence %d", errMalformed, reply.Request.RunID, reply.Request.Sequence)
+		return reply, fmt.Errorf("malformed response: reply echoes run %q sequence %d", reply.Request.RunID, reply.Request.Sequence)
 	}
 	return reply, nil
 }
@@ -143,7 +115,7 @@ func (p prober) run(ctx context.Context, spool *Spool) error {
 	record := func(record ProbeRecord) {
 		if err := spool.Append(record); err != nil {
 			failed.Do(func() {
-				writeError = fmt.Errorf("writing probe record %d: %w", record.Sequence, err)
+				writeError = fmt.Errorf("writing a probe record: %w", err)
 				stopScheduling()
 			})
 		}
@@ -165,8 +137,8 @@ func (p prober) run(ctx context.Context, spool *Spool) error {
 					record(p.attempt(context.WithoutCancel(ctx), sequence))
 				}(sequence)
 			default:
-				skipped := p.newRecord(sequence)
-				skipped.Outcome, skipped.ErrorClass = "skipped", "overloaded"
+				skipped := p.newRecord()
+				skipped.Outcome = "skipped"
 				record(skipped)
 			}
 		}
@@ -192,7 +164,8 @@ func runProbe(ctx context.Context, _ *slog.Logger) error {
 	defer spool.Close()
 	return prober{
 		resolve:     newResolver(dnsServer).LookupHost,
-		target:      Target{Name: service + "." + namespace + ".svc.cluster.local", Port: port, DNSServer: dnsServer},
+		host:        service + "." + namespace + ".svc.cluster.local",
+		port:        port,
 		runID:       os.Args[2],
 		node:        env[0],
 		deadline:    time.Second,

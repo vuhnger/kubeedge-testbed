@@ -3,19 +3,16 @@ package main
 import (
 	"bufio"
 	"context"
-	"encoding/json"
-	"errors"
 	"net"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
 
-const probeKeys = ".kind .runId .nodeName .sequence .sentAt .monotonicMillis .transport .target .target.name .target.port .target.dnsServer .dns .dns.addresses .dns.latencyMillis .dns.errorClass .dns.error .connect .connect.address .connect.latencyMillis .connect.errorClass .connect.error .response .response.latencyMillis .response.errorClass .response.error .response.responder .response.responder.podName .response.responder.podIP .response.responder.nodeName .totalLatencyMillis .outcome .failedPhase .errorClass"
+const probeKeys = ".kind .nodeName .sentAt .monotonicMillis .dns .dns.latencyMillis .dns.error .connect .connect.latencyMillis .connect.error .response .response.latencyMillis .response.error .response.responder .response.responder.podName .response.responder.podIP .response.responder.nodeName .outcome"
 
 func listen(t *testing.T) net.Listener {
 	t.Helper()
@@ -41,7 +38,7 @@ func testProber(address string, resolve func(context.Context, string) ([]string,
 	if resolve == nil {
 		resolve = func(context.Context, string) ([]string, error) { return []string{host}, nil }
 	}
-	return prober{resolve: resolve, target: Target{Name: "echo.test", Port: portNumber}, runID: "run-1", node: "node-1", deadline: time.Second}
+	return prober{resolve: resolve, host: "echo.test", port: portNumber, runID: "run-1", node: "node-1", deadline: time.Second}
 }
 
 func TestAttemptSucceeds(t *testing.T) {
@@ -65,7 +62,7 @@ func TestAttemptRejectsReplyForAnotherSequence(t *testing.T) {
 		_, _ = conn.Write([]byte(`{"podName":"p","podIP":"i","nodeName":"n","request":{"runId":"run-1","sequence":99}}` + "\n"))
 	}()
 	record := testProber(listener.Addr().String(), nil).attempt(context.Background(), 1)
-	if record.FailedPhase != "response" || record.ErrorClass != "malformed-response" {
+	if record.Outcome != "failure" || !strings.Contains(record.Response.Error, "malformed response") {
 		t.Fatalf("record %+v", record)
 	}
 }
@@ -88,30 +85,8 @@ func TestSkippedTicksAreRecorded(t *testing.T) {
 	}
 	spool.Close()
 	raw, _ := os.ReadFile(path)
-	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
-	var highest int64
-	for _, line := range lines {
-		var record ProbeRecord
-		_ = json.Unmarshal([]byte(line), &record)
-		highest = max(highest, record.Sequence)
-	}
-	if !strings.Contains(string(raw), `"outcome":"skipped"`) || int(highest) != len(lines) {
-		t.Fatalf("%d records, highest sequence %d", len(lines), highest)
-	}
-}
-
-func TestClassifyError(t *testing.T) {
-	for want, err := range map[string]error{
-		"malformed-response": errors.Join(errMalformed, errors.New("x")),
-		"nxdomain":           &net.DNSError{IsNotFound: true},
-		"timeout":            context.DeadlineExceeded,
-		"servfail":           &net.DNSError{},
-		"refused":            syscall.ECONNREFUSED,
-		"other":              errors.New("x"),
-	} {
-		if got := classifyError(err); got != want {
-			t.Errorf("%v classified %q, want %q", err, got, want)
-		}
+	if !strings.Contains(string(raw), `"outcome":"skipped"`) {
+		t.Fatalf("spool %q", raw)
 	}
 }
 
