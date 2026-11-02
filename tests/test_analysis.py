@@ -17,8 +17,8 @@ from testbed.report import as_markdown
 from testbed.results import (
     DnsAnswer,
     EndpointAddress,
+    FaultWindow,
     InterfaceSample,
-    PartitionWindow,
     ProbeAttempt,
     ProcessSample,
     ReceivedPacket,
@@ -43,8 +43,8 @@ def delivered(packets, delay_seconds: float = 0.002) -> tuple[ReceivedPacket, ..
     )
 
 
-def partition(impaired: float, recovered: float, repetition: int = 1) -> PartitionWindow:
-    return PartitionWindow(repetition, "edge", at(impaired), at(recovered))
+def partition(impaired: float, recovered: float, repetition: int = 1) -> FaultWindow:
+    return FaultWindow(repetition, "edge", at(impaired), at(recovered))
 
 
 def one_partition(survived, count: int = 300):
@@ -200,7 +200,7 @@ def dns(second: float, answers: tuple[str, ...], millis: int | None = None) -> S
 
 
 def converged(attempts=(), states=()):
-    window = PartitionWindow(1, "target", at(-5), at(0))
+    window = FaultWindow(1, "target", at(-5), at(0))
     return analyse(
         an_observation(windows=(window,), attempts=tuple(attempts), states=tuple(states))
     ).convergence
@@ -258,3 +258,29 @@ def test_a_stepped_clock_blanks_what_it_measured_and_nothing_else() -> None:
     assert {layer.layer: layer.reason for layer in probe.layers}["dns"] is None
     assert state.ladders[0].t_first_success is not None
     assert {layer.layer: layer.reason for layer in state.layers}["dns"] == CLOCK_STEPPED
+
+
+def test_a_repetition_still_failing_when_the_next_fault_starts_has_no_stable_time() -> None:
+    windows = (FaultWindow(1, "target", at(-5), at(0)), FaultWindow(2, "target", at(30), at(35)))
+    attempts = [attempt(s, outcome="failure") for s in range(1, 30)] + [attempt(s) for s in range(31, 70)]
+
+    convergence = analyse(an_observation(windows=windows, attempts=tuple(attempts))).convergence
+
+    assert convergence.ladders[0].t_stable is None
+
+
+def test_a_probe_run_says_so_and_has_no_empty_delivery_table() -> None:
+    report = as_markdown(analyse(an_observation(attempts=(attempt(1),))))
+
+    assert "traffic `probe`" in report
+    assert "## Delivery" not in report
+
+
+@pytest.mark.parametrize(("kind", "label"), [("partition", "partitioned"), ("pod-churn", "pod replaced")])
+def test_a_delivery_row_names_the_fault_the_run_applied(kind: str, label: str) -> None:
+    window = FaultWindow(1, "edge", at(0), at(5), kind)
+    sent = (SentPacket("UDP", 1, 1, at(2)),)
+
+    report = as_markdown(analyse(an_observation(sent=sent, protocol="UDP", windows=(window,))))
+
+    assert f"repetition 1, {label}" in report

@@ -8,6 +8,7 @@ from .metrics import (
 
 UNDEFINED = "n/a"
 BYTES_IN_A_MEBIBYTE = 1024 * 1024
+DURING_THE_FAULT = {"partition": "partitioned", "pod-churn": "pod replaced"}
 
 WHAT_THE_STORAGE_NUMBER_MEANS = (
     "Read the level, not the slope. The traffic generator writes its own packet log to this same "
@@ -51,8 +52,7 @@ def _unmeasured(title, message):
 def as_markdown(analysis):
     sections = [
         f"# {analysis.run_id}",
-        f"Experiment `{analysis.experiment}`, stack `{analysis.stack}`, "
-        f"traffic `{analysis.protocol or 'none'}`.",
+        f"Experiment `{analysis.experiment}`, stack `{analysis.stack}`, traffic `{analysis.traffic}`.",
         _delivery_section(analysis),
         _cost_section(analysis),
         _memory_breakdown_section(analysis),
@@ -70,11 +70,13 @@ def _delivery_row(scope, delivery):
 
 
 def _delivery_section(analysis):
+    if not analysis.overall[0]:
+        return ""
     deliveries = [("whole run", analysis.overall)]
     for window in analysis.windows:
         deliveries += [
             (f"repetition {window.repetition}, before", window.before),
-            (f"repetition {window.repetition}, partitioned", window.during),
+            (f"repetition {window.repetition}, {DURING_THE_FAULT[window.kind]}", window.during),
             (f"repetition {window.repetition}, after", window.after),
         ]
     return "\n".join(
