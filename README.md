@@ -3,54 +3,66 @@
 Testbed for measuring service connectivity, recovery and resource overhead of KubeEdge and
 EdgeMesh on OpenWrt-class edge nodes under repeated network partitions.
 
-## Daily loop
+## First-time setup
 
 ```sh
+brew install terraform openstackclient gh
 uv sync
-uv run pytest -q
+gh auth login
 ```
 
-## Deployment flow
+Put your NREC credentials in `~/.config/openstack/clouds.yaml` under the cloud name `nrec`. Terraform and `testbed addresses` both read that entry. Working off campus needs the extra step in `infra/terraform/README.md`.
 
-Push to `main`. CI builds the `mgen` and `service-probe` images and pushes them to GHCR (GitHub Container Registry), tagged `main` and with the commit SHA.
+## Commands
 
-## Listing active servers in NREC
+```sh
+uv run testbed addresses
+uv run testbed up
+uv run testbed run experiments/exp-probe-partition.yaml
+uv run testbed analyse results/<run-id>
+```
 
-`openstack --os-cloud nrec server list`
+`addresses` writes the node addresses from OpenStack to `infra/ansible/inventory/exp.addresses.yaml`. `up` runs Terraform, Ansible and the first deploy, and you only need it when nodes change.
 
-## Getting the nodes on an instance
+`run` deploys the pushed `HEAD` with the experiment's stack, checks the cluster, runs the experiment, copies the files to `results/<run-id>` and writes the report. It refuses to start on a dirty tree or a commit you have not pushed. With no path it lists `experiments/`.
 
-`ssh debian@<instance-ip-here> 'sudo k3s kubectl get nodes'`
+`analyse` rebuilds the report from the local files, so it needs no cluster.
 
-## Fixing pod placements
+An experiment file is all a run needs:
 
-Sometimes echo pods are placed on the wrong instance. 
+```yaml
+stack: edgemesh
+repetitions: 5
+baseline_seconds: 45
+traffic: probe
+fault: {kind: partition, node: exp-edge-2, hold_seconds: 30, recover_seconds: 60}
+```
 
-Check this with:
+## One file per change
 
-`ssh debian@<instance-ip-here> 'sudo k3s kubectl -n testbed-system get pods -l app.kubernetes.io/name=echo'`
+| You want to | You edit |
+|---|---|
+| Add or change an experiment, including its stack | `experiments/<name>.yaml` |
+| Add, remove or resize nodes | `topology.yaml` |
+| Change the Flux rules | `flux.yaml` |
+| Bump any version | `versions.yaml` |
+| Change what a stack deploys | the `platform` or `workloads` kustomization in `stacks/<stack>/` |
+| Change a workload | its one manifest in `workloads/` |
+| Change CloudCore or EdgeMesh settings | `platform/cloudcore.yaml` or `platform/edgemesh.yaml` |
 
-`ssh debian@<instance-ip-here> 'sudo k3s kubectl -n testbed-system delete pod echo-<hash-here>`
+## Rebuilding a workload image
 
-Re-check, if the listing shows other pod names, delete those pods again.
+`versions.yaml` pins `mgen` and `service_probe` to `sha-<commit>`, the commit the image was built from. `run` refuses a pin when `workloads/mgen` or `workloads/service-probe` changed after that commit.
 
-`ssh debian@<instance-ip-here> 'sudo k3s kubectl -n testbed-system get pods -l app.kubernetes.io/name=echo'`
+1. Run `gh workflow run build-images.yaml --ref <branch>`.
+2. Set the pin to `sha-` and the first 7 characters of the branch commit.
+3. After a squash merge, the branch commit is gone from `main`, so a fresh clone cannot compare it. Pin the tag from the `build-images` run on `main` instead.
 
-The experiment won't work unless there is a pod on exp-edge-2 and exp-edge-3.
+## Watching a run
 
-## Running experiments
-
-`uv run testbed run experiments/exp-probe-partition.yaml`
-
-Replace `/experiments/<exp-file-here>` with an experiment file conforming to the experiment template.
-
-## Watching an experiment run
-
-It might be useful for debugging reasons to watch a run live.
-
-Do this with:
-
-`ssh debian@<instance-ip-here> 'sudo k3s kubectl get node exp-edge-2 -w'`
+```sh
+ssh debian@<cloud-address> 'sudo k3s kubectl get node exp-edge-2 -w'
+```
 
 ## Licence
 
