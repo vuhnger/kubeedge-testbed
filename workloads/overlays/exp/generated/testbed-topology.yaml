@@ -1,9 +1,0 @@
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: testbed-topology
-  namespace: testbed-system
-  annotations:
-    testbed.thesis.uio.no/generated-by: tools/testbed from topology/exp.yaml; do not edit by hand
-data:
-  environment: exp

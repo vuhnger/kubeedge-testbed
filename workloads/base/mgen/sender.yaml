@@ -5,7 +5,6 @@ metadata:
   namespace: testbed-system
   labels:
     testbed.thesis.uio.no/schedules-on: edge
-    app.kubernetes.io/name: mgen-sender
     testbed.thesis.uio.no/traffic-endpoint: mgen
 spec:
   replicas: 1
@@ -31,8 +30,6 @@ spec:
           command:
             - /usr/local/bin/wait-for-experiment
           env:
-            - name: MGEN_INSTANCE
-              value: sender
             - name: MGEN_TARGET_SERVICE
               value: mgen-receiver.testbed-system.svc.cluster.local
           resources:

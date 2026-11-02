@@ -6,7 +6,6 @@ metadata:
 spec:
   interval: 30m
   timeout: 10m
-  releaseName: edgemesh
   dependsOn:
     - name: cloudcore
       namespace: kubeedge
