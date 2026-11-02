@@ -50,7 +50,7 @@ jobs:
           KUBEEDGE_BINARY_DIR: ${{ runner.temp }}/kubeedge-binaries
         run: images/openwrt/build.sh --variant ${{ matrix.variant }}
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: openwrt-${{ matrix.variant }}
           path: |
