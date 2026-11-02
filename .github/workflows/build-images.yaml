@@ -62,6 +62,7 @@ jobs:
           labels: ${{ steps.metadata.outputs.labels }}
           build-args: |
             MGEN_REF=${{ steps.versions.outputs.MGEN_REF }}
+            GO_VERSION=${{ steps.versions.outputs.GO_VERSION }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
           provenance: true
