@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import shlex
+import signal
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -371,6 +372,11 @@ def _a_record(run_id: str, name: str, experiment: Experiment, commit: str, clust
     }
 
 
+def _interrupt_once(_number, _frame) -> None:
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    raise KeyboardInterrupt
+
+
 def run_experiment(root: Path, path: Path) -> Path:
     cluster = load_cluster(root)
     experiment = read_experiment(path, cluster.topology)
@@ -399,17 +405,20 @@ def run_experiment(root: Path, path: Path) -> Path:
     failure = ""
     job_created = False
     problems: list[str] = []
+    signal.signal(signal.SIGINT, _interrupt_once)
     try:
         if experiment.traffic != "none":
             _start_traffic(cluster, experiment, run_id)
             job_created = True
         _measure(cluster, experiment, expected, files, record)
     except KeyboardInterrupt:
+        print("interrupted: stopping the traffic and collecting what was measured", flush=True)
         failure = "interrupted"
         job_created = experiment.traffic != "none"
     except RunError as error:
         failure = str(error)
     finally:
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
         problems += _stop(cluster, experiment, job_created)
 
     problems += _collect(cluster, files, marks, directory)
