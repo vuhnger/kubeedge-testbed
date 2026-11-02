@@ -38,10 +38,8 @@ rm -rf "${OVERLAY_DIRECTORY}"
 cp -r "${IMAGE_DIRECTORY}/files" "${OVERLAY_DIRECTORY}"
 
 if [[ -n "${KUBEEDGE_BINARY_DIR:-}" ]]; then
-  for binary in edgecore keadm; do
-    install -D -m 0755 "${KUBEEDGE_BINARY_DIR}/${binary}" "${OVERLAY_DIRECTORY}/usr/local/bin/${binary}"
-  done
-  echo "baked edgecore and keadm into the image from ${KUBEEDGE_BINARY_DIR}"
+  install -D -m 0755 "${KUBEEDGE_BINARY_DIR}/edgecore" "${OVERLAY_DIRECTORY}/usr/local/bin/edgecore"
+  echo "baked edgecore into the image from ${KUBEEDGE_BINARY_DIR}"
 else
   echo "KUBEEDGE_BINARY_DIR is not set; the image will ship without edgecore" >&2
 fi

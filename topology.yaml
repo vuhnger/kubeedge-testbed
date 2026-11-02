@@ -1,0 +1,8 @@
+key_pair: testbed
+availability_zone: osl-default-1
+network: dualStack
+nodes:
+  exp-cloud-1: {role: cloud, flavor: c1.large}
+  exp-edge-1: {role: edge, flavor: c1.medium, traffic: sender}
+  exp-edge-2: {role: edge, flavor: c1.medium, traffic: receiver}
+  exp-edge-3: {role: edge, flavor: m1.small}

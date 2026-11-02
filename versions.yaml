@@ -9,3 +9,13 @@ kubeedge:
 
 mgen:
   ref: V5.1.1
+
+k3s:
+  version: v1.32.13+k3s1
+
+flux:
+  version: v2.9.4
+
+vm_images:
+  cloud: GOLD Debian 12
+  edge: openwrt-25.12.5-x86-64-c7b0726ca48f

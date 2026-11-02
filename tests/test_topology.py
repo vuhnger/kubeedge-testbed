@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import copy
+import json
 import re
 import subprocess
 from pathlib import Path
@@ -9,10 +9,9 @@ import pytest
 import yaml
 from jinja2 import Environment
 from testbed.__main__ import main
-from testbed.topology import render
+from testbed.topology import addresses_from_servers, ansible_inventory, read_addresses, read_topology
 
 ROOT = Path(__file__).resolve().parents[1]
-TOPOLOGY_FILES = sorted((ROOT / "topology").glob("*.yaml"))
 ROLE = "testbed.thesis.uio.no/traffic-role"
 
 
@@ -25,127 +24,167 @@ def container(relative: str) -> dict:
 
 
 EDGE_TASKS = load("infra/ansible/roles/edge_node/tasks/main.yaml")
-MINIMAL = {
-    "environment": "unit",
-    "ssh": {"key_pair": "test", "user_by_os": {"openwrt": "root", "debian": "debian"}},
-    "nodes": [
-        {"name": "unit-cloud-1", "role": "cloud", "os": "debian", "placement": {"flavor": "c1.large"}},
-        {"name": "unit-edge-1", "role": "edge", "os": "openwrt", "placement": {"flavor": "c1.medium"}},
-    ],
+CLOUD = {"role": "cloud", "flavor": "c1.large"}
+EDGE = {"role": "edge", "flavor": "c1.medium"}
+TOPOLOGY = {
+    "key_pair": "test",
+    "availability_zone": "unit",
+    "network": "dualStack",
+    "nodes": {"unit-cloud-1": CLOUD, "unit-edge-1": EDGE},
 }
+SERVERS = [
+    {
+        "Name": "unit-edge-1",
+        "Networks": {"dualStack": ["158.37.66.204", "2001:700:2:8200::2412"]},
+    },
+    {
+        "Name": "unit-cloud-1",
+        "Networks": {"dualStack": ["2001:700:2:8200::25f1", "158.39.48.141"]},
+    },
+    {"Name": "someone-else", "Networks": {"dualStack": ["158.39.48.1"]}},
+]
+ADDRESSES = {"unit-edge-1": "158.37.66.204", "unit-cloud-1": "158.39.48.141"}
 
 
-def rendered(tmp_path: Path, **changes) -> dict[str, str]:
-    path = tmp_path / "unit.yaml"
-    path.write_text(yaml.safe_dump({**copy.deepcopy(MINIMAL), **changes}))
-    return render(path)[0]
+def repository(tmp_path: Path, **changes) -> Path:
+    (tmp_path / "topology.yaml").write_text(yaml.safe_dump({**TOPOLOGY, **changes}))
+    return tmp_path
 
 
-def clustered(tmp_path: Path, arm: str) -> dict[str, str]:
-    return rendered(tmp_path, cluster={"advertise_address": "10.0.0.1", "arm": arm})
-
-
-@pytest.mark.parametrize("path", TOPOLOGY_FILES, ids=lambda path: path.stem)
-def test_every_committed_topology_renders_to_files_on_disk(path: Path) -> None:
-    for relative, content in render(path.relative_to(ROOT))[0].items():
-        assert (ROOT / relative).read_text() == content, f"{relative} is stale; run 'uv run testbed generate'"
-
-
-def test_check_fails_on_a_stale_or_leftover_generated_file_and_generate_repairs_both(
-    tmp_path, monkeypatch
-) -> None:
-    (tmp_path / "topology").mkdir()
-    cluster = {"advertise_address": "10.0.0.1", "arm": "edgemesh"}
-    (tmp_path / "topology/unit.yaml").write_text(yaml.safe_dump({**MINIMAL, "cluster": cluster}))
-    monkeypatch.chdir(tmp_path)
-    inventory = tmp_path / "infra/ansible/inventory/unit.static.yaml"
-    leftover = tmp_path / "workloads/overlays/unit/generated/traffic-network.yaml"
-
-    assert main(["check"]) == 1
-    assert main(["generate"]) == 0 and main(["check"]) == 0
-    inventory.write_text("edited by hand\n")
-    leftover.write_text("left over from the direct arm\n")
-    assert main(["check"]) == 1
-    assert main(["generate"]) == 0
-    assert main(["check"]) == 0 and not leftover.exists()
-
-
-CLOUD, EDGE = MINIMAL["nodes"]
+def test_the_committed_topology_is_valid_and_the_edge_image_matches_the_openwrt_release() -> None:
+    assert read_topology(ROOT)["nodes"]
+    versions = load("versions.yaml")
+    openwrt = versions["openwrt"]
+    prefix = f"openwrt-{openwrt['release']}-{openwrt['target'].replace('/', '-')}-"
+    assert versions["vm_images"]["edge"].startswith(prefix), "publish a new image, update versions.yaml"
 
 
 @pytest.mark.parametrize(
-    ("changes", "message"),
+    ("nodes", "message"),
     [
-        ({"nodes": [CLOUD, EDGE, EDGE]}, "appears twice"),
-        ({"nodes": [CLOUD]}, "role 'edge'"),
-        ({"nodes": [CLOUD, EDGE, {**CLOUD, "name": "unit-cloud-2"}]}, "exactly one node with role 'cloud'"),
-        ({"nodes": [CLOUD, {**EDGE, "placement": {}}]}, r"placement\.flavor"),
-        ({"ssh": {"user_by_os": {"debian": "debian"}}}, "no ssh user configured"),
-        ({"nodes": [CLOUD, {**EDGE, "labels": {ROLE: "sender"}}]}, "counterpart"),
-        ({"cluster": {"advertise_address": "10.0.0.1", "arm": "mesh-less"}}, r"cluster\.arm 'mesh-less'"),
-        ({"cluster": {"edge_node_limit": 10}}, "advertise_address"),
+        ({"unit-cloud-1": CLOUD}, "role 'edge'"),
+        ({"unit-edge-1": EDGE}, "exactly one node with role 'cloud'"),
+        ({"unit-cloud-1": CLOUD, "unit-cloud-2": CLOUD, "unit-edge-1": EDGE}, "exactly one node"),
+        ({"unit-cloud-1": CLOUD, "unit-edge-1": {"role": "edge"}}, "missing a flavor"),
+        ({"unit-cloud-1": CLOUD, "unit-edge-1": EDGE, "unit-fog-1": {"role": "fog"}}, "unknown role"),
+        ({"unit-cloud-1": CLOUD, "unit-edge-1": {**EDGE, "traffic": "sender"}}, "counterpart"),
     ],
 )
-def test_an_invalid_topology_is_rejected(tmp_path: Path, changes: dict, message: str) -> None:
+def test_an_invalid_topology_is_rejected(tmp_path: Path, nodes: dict, message: str) -> None:
     with pytest.raises(ValueError, match=message):
-        rendered(tmp_path, **changes)
+        read_topology(repository(tmp_path, nodes=nodes))
 
 
-def test_every_node_gets_its_role_as_a_label_next_to_the_labels_it_declares(tmp_path: Path) -> None:
-    files = rendered(
-        tmp_path,
-        nodes=[
-            CLOUD,
-            {**EDGE, "labels": {ROLE: "sender"}},
-            {**EDGE, "name": "unit-edge-2", "labels": {ROLE: "receiver"}},
-        ],
-    )
-    groups = yaml.safe_load(files["infra/ansible/inventory/unit.static.yaml"])["all"]["children"]
+def test_addresses_are_the_ipv4_entry_whichever_order_openstack_lists_them() -> None:
+    assert addresses_from_servers(SERVERS, TOPOLOGY) == ADDRESSES
 
-    assert groups["cloud"]["hosts"]["unit-cloud-1"]["testbed_labels"] == {
-        "testbed.thesis.uio.no/role": "cloud"
+
+@pytest.mark.parametrize(
+    ("servers", "message"),
+    [
+        (SERVERS[:1], "no server named .*unit-cloud-1"),
+        ([*SERVERS, SERVERS[0]], "more than once"),
+        ([SERVERS[0], {"Name": "unit-cloud-1", "Networks": {}}], "no IPv4 address"),
+    ],
+)
+def test_addresses_refuse_a_listing_that_does_not_match_the_topology(servers, message) -> None:
+    with pytest.raises(ValueError, match=message):
+        addresses_from_servers(servers, TOPOLOGY)
+
+
+@pytest.mark.parametrize("written", [None, "all:\n  hosts: {}\n"])
+def test_a_missing_or_old_addresses_file_says_what_to_run(tmp_path: Path, written: str | None) -> None:
+    if written:
+        path = tmp_path / "infra/ansible/inventory/exp.addresses.yaml"
+        path.parent.mkdir(parents=True)
+        path.write_text(written)
+
+    with pytest.raises(ValueError, match="testbed addresses"):
+        read_addresses(tmp_path, TOPOLOGY)
+
+
+def test_the_inventory_gives_each_node_its_address_user_and_labels_and_jumps_through_the_cloud_node() -> None:
+    nodes = {"unit-cloud-1": CLOUD, "unit-edge-1": {**EDGE, "traffic": "sender"}}
+    groups = ansible_inventory({**TOPOLOGY, "nodes": nodes}, ADDRESSES)["all"]["children"]
+
+    assert groups["cloud"]["hosts"]["unit-cloud-1"] == {
+        "ansible_host": "158.39.48.141",
+        "ansible_user": "debian",
+        "testbed_labels": {"testbed.thesis.uio.no/role": "cloud"},
     }
-    assert groups["edge"]["hosts"]["unit-edge-1"]["testbed_labels"] == {
-        "testbed.thesis.uio.no/role": "edge",
-        ROLE: "sender",
+    assert groups["edge"]["hosts"]["unit-edge-1"] == {
+        "ansible_host": "158.37.66.204",
+        "ansible_user": "root",
+        "testbed_labels": {"testbed.thesis.uio.no/role": "edge", ROLE: "sender"},
     }
+    assert "ProxyJump=debian@158.39.48.141" in groups["edge"]["vars"]["ansible_ssh_common_args"]
 
 
-def test_the_arm_decides_which_edgemesh_and_host_network_files_are_rendered(tmp_path: Path) -> None:
-    platform_less = clustered(tmp_path, "platform-less")
-    kustomization = "workloads/overlays/unit/generated/kustomization.yaml"
-    platform = yaml.safe_load(platform_less["platform/overlays/unit/kustomization.yaml"])
+def test_versions_survive_the_eval_in_the_image_scripts(monkeypatch, capsys) -> None:
+    monkeypatch.chdir(ROOT)
 
-    assert "platform/overlays/unit/edgemesh-values.yaml" not in platform_less
-    assert all("edgemesh" not in resource for resource in platform["resources"])
-    assert "components" not in yaml.safe_load(platform_less[kustomization])
+    assert main(["versions"]) == 0
+    script = f'{capsys.readouterr().out}\nprintf %s "$VM_IMAGES_CLOUD"'
+    printed = subprocess.run(["sh", "-c", script], capture_output=True, text=True, check=True).stdout
 
-    direct = clustered(tmp_path, "direct")
-    patch = yaml.safe_load(direct["workloads/overlays/unit/generated/traffic-network.yaml"])
-    selector = yaml.safe_load(direct[kustomization])["patches"][0]["target"]["labelSelector"]
-
-    assert selector == "testbed.thesis.uio.no/traffic-endpoint=mgen"
-    assert {"op": "add", "path": "/spec/template/spec/hostNetwork", "value": True} in patch
-    assert "platform/overlays/unit/edgemesh-values.yaml" in direct
+    assert printed == load("versions.yaml")["vm_images"]["cloud"]
 
 
-@pytest.mark.parametrize("path", TOPOLOGY_FILES, ids=lambda path: path.stem)
-def test_a_committed_topology_has_its_overlays_a_relay_node_and_a_published_edge_image(path) -> None:
-    topology = yaml.safe_load(path.read_text())
-    environment, cluster = topology["environment"], topology.get("cluster")
-    openwrt = load("versions.yaml")["openwrt"]
-    if cluster:
-        for template in ("clusters/{}", "platform/overlays/{}", "workloads/overlays/{}"):
-            assert (ROOT / template.format(environment) / "kustomization.yaml").exists()
-        meshed = cluster.get("arm", "edgemesh") != "platform-less"
-        if meshed:
-            files = render(path.relative_to(ROOT))[0]
-            values = yaml.safe_load(files[f"platform/overlays/{environment}/edgemesh-values.yaml"])
-            assert values["spec"]["values"]["agent"]["relayNodes"][0]["advertiseAddress"]
-        if (ROOT / "workloads/overlays" / environment / "smoke").exists():
-            assert meshed, "the smoke job dials the receiver through EdgeMesh"
-    prefix = f"openwrt-{openwrt['release']}-{openwrt['target'].replace('/', '-')}-"
-    assert topology["openstack"]["edge_image"].startswith(prefix), "publish a new image, update the topology"
+def install_tool(directory: Path, name: str, body: str) -> None:
+    path = directory / name
+    path.write_text(f'#!/bin/sh\necho "{name} $*" >> "$CALLS"\n{body}\n')
+    path.chmod(0o755)
+
+
+@pytest.fixture
+def tools(tmp_path: Path, monkeypatch) -> Path:
+    directory = tmp_path / "bin"
+    directory.mkdir()
+    for name in ("terraform", "ssh-keygen"):
+        install_tool(directory, name, "")
+    (tmp_path / "servers.json").write_text(json.dumps(SERVERS))
+    install_tool(directory, "openstack", f"cat {tmp_path / 'servers.json'}")
+    install_tool(directory, "ansible-playbook", f'cp "$3" {tmp_path / "inventory.json"}')
+    (tmp_path / "infra/ansible").mkdir(parents=True)
+    (tmp_path / "topology.yaml").write_text(yaml.safe_dump(TOPOLOGY))
+    monkeypatch.setenv("PATH", f"{directory}:/usr/bin:/bin")
+    monkeypatch.setenv("CALLS", str(tmp_path / "calls"))
+    monkeypatch.chdir(tmp_path)
+    return tmp_path
+
+
+def test_up_applies_terraform_writes_addresses_and_runs_ansible_on_the_rendered_inventory(tools) -> None:
+    assert main(["up"]) == 0
+
+    calls = (tools / "calls").read_text().splitlines()
+    assert [call.split()[0] for call in calls] == [
+        "terraform",
+        "terraform",
+        "openstack",
+        "ssh-keygen",
+        "ssh-keygen",
+        "ansible-playbook",
+    ]
+    assert calls[1] == "terraform -chdir=infra/terraform apply"
+    assert yaml.safe_load((tools / "infra/ansible/inventory/exp.addresses.yaml").read_text()) == ADDRESSES
+    inventory = json.loads((tools / "inventory.json").read_text())
+    assert inventory == ansible_inventory(TOPOLOGY, ADDRESSES)
+
+
+def test_up_stops_before_ansible_when_terraform_fails(tools, capsys) -> None:
+    install_tool(tools / "bin", "terraform", "exit 1")
+
+    assert main(["up"]) == 1
+    assert "failed" in capsys.readouterr().err
+    assert "ansible-playbook" not in (tools / "calls").read_text()
+
+
+def test_up_names_the_tool_that_is_missing(tools, capsys) -> None:
+    (tools / "bin/terraform").unlink()
+
+    assert main(["up"]) == 1
+    assert "terraform" in capsys.readouterr().err
+    assert not (tools / "calls").exists()
 
 
 @pytest.mark.parametrize(

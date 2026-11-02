@@ -25,8 +25,6 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run pytest -q
-      - name: generated files match the topology
-        run: uv run testbed check
 
   ansible:
     runs-on: ubuntu-24.04
@@ -39,18 +37,8 @@ jobs:
       - run: uv sync --frozen
       - run: uv run ansible-lint --offline
         working-directory: infra/ansible
-      - name: every playbook parses
-        run: |
-          set -euo pipefail
-          cd infra/ansible
-          for environment in inventory/*.static.yaml; do
-            name="$(basename "${environment}" .static.yaml)"
-            echo "checking ${name}"
-            uv run ansible-playbook site.yaml \
-              -i "inventory/${name}.static.yaml" \
-              -i "inventory/${name}.addresses.yaml" \
-              --syntax-check
-          done
+      - run: uv run ansible-playbook site.yaml -i localhost, --syntax-check
+        working-directory: infra/ansible
 
   go:
     runs-on: ubuntu-24.04
@@ -80,15 +68,8 @@ jobs:
         with:
           terraform_version: "1.10.3"
       - run: terraform fmt -check -recursive infra/terraform
-      - name: validate every stack
-        run: |
-          set -euo pipefail
-          for stack in infra/terraform/envs/*/; do
-            [ "$(basename "$stack")" = "_shared" ] && continue
-            echo "validating ${stack}"
-            terraform -chdir="$stack" init -backend=false -input=false
-            terraform -chdir="$stack" validate
-          done
+      - run: terraform -chdir=infra/terraform init -backend=false -input=false
+      - run: terraform -chdir=infra/terraform validate
 
   manifests:
     runs-on: ubuntu-24.04
