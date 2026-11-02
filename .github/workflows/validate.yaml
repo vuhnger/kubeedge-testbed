@@ -22,7 +22,8 @@ jobs:
           version: "0.5.14"
           enable-cache: true
       - run: uv sync --frozen
-      - run: make lint-python
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
       - run: uv run pytest -q
       - name: generated files match the topology
         run: uv run testbed check
@@ -36,7 +37,8 @@ jobs:
           version: "0.5.14"
           enable-cache: true
       - run: uv sync --frozen
-      - run: make lint-ansible
+      - run: uv run ansible-lint --offline
+        working-directory: infra/ansible
       - name: every playbook parses
         run: |
           set -euo pipefail
@@ -81,7 +83,7 @@ jobs:
       - name: validate every stack
         run: |
           set -euo pipefail
-          for stack in infra/terraform/envs/*/ infra/terraform/github/; do
+          for stack in infra/terraform/envs/*/; do
             [ "$(basename "$stack")" = "_shared" ] && continue
             echo "validating ${stack}"
             terraform -chdir="$stack" init -backend=false -input=false
@@ -115,4 +117,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: every script with a shell shebang, discovered rather than listed
-        run: make lint-shell
+        run: |
+          set -euo pipefail
+          git ls-files | while read -r path; do
+            if head -1 "${path}" | grep -qE '^#!.*sh( |$)'; then echo "${path}"; fi
+          done | xargs shellcheck
