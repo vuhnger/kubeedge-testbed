@@ -1,22 +1,22 @@
 [project]
 name = "kubeedge-testbed-tools"
 version = "0.1.0"
-description = "Topology generator and experiment orchestrator for the KubeEdge testbed"
+description = "Install the KubeEdge testbed, run experiments on it and analyse the results"
 requires-python = ">=3.12"
 dependencies = [
+    "pydantic==2.12.5",
     "pyyaml==6.0.3",
 ]
 
 [project.scripts]
 testbed = "testbed.__main__:main"
-orchestrator = "orchestrator.__main__:main"
 
 [build-system]
 requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["tools/testbed", "tools/orchestrator", "tools/analysis"]
+packages = ["tools/testbed"]
 
 [tool.ruff]
 line-length = 110

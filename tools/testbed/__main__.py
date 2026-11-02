@@ -10,22 +10,22 @@ import tempfile
 from pathlib import Path
 
 import yaml
-from orchestrator.remote import RunError, load_environment
 
-from .arms import DEFAULT_ARM
-from .cluster import cloud_config, deploy, flux_documents, install_flux, pushed_head
-from .topology import (
+from .cluster import Cluster, RunError, deploy, install_flux, pushed_head
+from .config import (
     ADDRESSES_FILE,
+    DEFAULT_STACK,
     addresses_from_servers,
     ansible_inventory,
     read_topology,
     read_versions,
 )
+from .results import ResultsError
+from .run import run_experiment, write_report
 
 OPENSTACK_TIMEOUT = 120
 TERRAFORM = ("terraform", "-chdir=infra/terraform")
 REQUIRED_TOOLS = ("terraform", "openstack", "ansible-playbook", "gh")
-ENVIRONMENT = "exp"
 
 
 def _versions(root: Path) -> None:
@@ -57,7 +57,8 @@ def _stream(argv: list[str], cwd: Path | None = None) -> None:
         raise ValueError(f"{shlex.join(argv)} failed")
 
 
-def _up(root: Path, topology: dict) -> None:
+def _up(root: Path) -> None:
+    topology = read_topology(root)
     missing = [tool for tool in REQUIRED_TOOLS if not shutil.which(tool)]
     if missing:
         raise ValueError(
@@ -70,34 +71,50 @@ def _up(root: Path, topology: dict) -> None:
     for address in addresses.values():
         subprocess.run(["ssh-keygen", "-R", address], capture_output=True, check=False)
     versions = read_versions(root)
+    cluster = Cluster(topology, addresses)
     with tempfile.NamedTemporaryFile("w", suffix=".json") as inventory:
         json.dump(ansible_inventory(topology, addresses), inventory)
         inventory.flush()
         playbook = ["ansible-playbook", "site.yaml", "-i", inventory.name, "--limit"]
         _stream([*playbook, "cloud"], cwd=root / "infra/ansible")
-        environment = load_environment(root, ENVIRONMENT)
-        install_flux(environment, root, versions)
-        documents = flux_documents(root, versions, DEFAULT_ARM, commit)
-        deploy(environment, [*cloud_config(topology, addresses), *documents])
+        install_flux(cluster, root, versions)
+        deploy(cluster, root, versions, DEFAULT_STACK, commit)
         _stream([*playbook, "edge"], cwd=root / "infra/ansible")
+
+
+def _run(root: Path, path: Path | None) -> None:
+    if path is None:
+        print(
+            "\n".join(str(item.relative_to(root)) for item in sorted((root / "experiments").glob("*.yaml")))
+        )
+        return
+    print(f"wrote {write_report(run_experiment(root, path))}")
+
+
+def _analyse(path: Path | None) -> None:
+    if path is None:
+        raise ValueError("analyse needs a results directory, such as results/<run-id>")
+    print(f"wrote {write_report(path)}")
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="testbed")
-    parser.add_argument("command", choices=("addresses", "up", "versions"))
-    command = parser.parse_args(argv).command
+    parser.add_argument("command", choices=("addresses", "up", "run", "analyse", "versions"))
+    parser.add_argument("path", nargs="?", type=Path)
+    arguments = parser.parse_args(argv)
     root = Path.cwd()
-
-    if command == "versions":
-        _versions(root)
-        return 0
     try:
-        topology = read_topology(root)
-        if command == "addresses":
-            _write_addresses(root, topology)
+        if arguments.command == "versions":
+            _versions(root)
+        elif arguments.command == "addresses":
+            _write_addresses(root, read_topology(root))
+        elif arguments.command == "up":
+            _up(root)
+        elif arguments.command == "run":
+            _run(root, arguments.path)
         else:
-            _up(root, topology)
-    except (ValueError, RunError) as error:
+            _analyse(arguments.path)
+    except (ValueError, RunError, ResultsError, OSError) as error:
         print(error, file=sys.stderr)
         return 1
     return 0

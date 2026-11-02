@@ -19,7 +19,6 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=build /src/makefiles/mgen /usr/local/bin/mgen
-COPY wait-for-experiment /usr/local/bin/wait-for-experiment
 
 RUN useradd --system --uid 65532 --create-home mgen
 

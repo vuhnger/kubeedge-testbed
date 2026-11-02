@@ -1,15 +1,5 @@
-name: exp-pod-churn
-environment: exp
+stack: edgemesh
 repetitions: 5
 baseline_seconds: 45
-
-traffic:
-  script: constant-udp.mgn
-  protocol: UDP
-  duration_seconds: 600
-
-cycles:
-  - kind: pod-churn
-    target_node: exp-edge-2
-    recover_seconds: 60
-    ready_timeout_seconds: 120
+traffic: mgen
+fault: {kind: pod-churn, node: exp-edge-2, pods: mgen-receiver, ready_timeout_seconds: 120, recover_seconds: 60}

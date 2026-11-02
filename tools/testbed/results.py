@@ -2,26 +2,44 @@ from __future__ import annotations
 
 import json
 import re
+from collections import namedtuple
 from collections.abc import Callable, Iterator
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 
-from testbed.arms import DEFAULT_ARM
+from .config import DEFAULT_STACK
 
-from .observations import (
-    ConntrackEntry,
-    DnsAnswer,
-    EndpointAddress,
-    InterfaceSample,
-    MeshPeer,
-    PartitionWindow,
-    ProbeAttempt,
-    ProcessSample,
-    ReceivedPacket,
-    ResourceSample,
-    RunObservations,
-    SentPacket,
-    StateSample,
+SentPacket = namedtuple("SentPacket", "protocol flow sequence sent_at")
+ReceivedPacket = namedtuple("ReceivedPacket", "protocol flow sequence received_at")
+PartitionWindow = namedtuple("PartitionWindow", "repetition target_node impaired_at recovered_at")
+ProbeAttempt = namedtuple("ProbeAttempt", "node sent_at monotonic_millis outcome responder_pod responder_ip")
+ResourceSample = namedtuple(
+    "ResourceSample",
+    "node observed_at cpu_busy_jiffies cpu_total_jiffies memory_total_bytes memory_available_bytes "
+    "storage_total_bytes storage_free_bytes",
+    defaults=(None, None),
+)
+ProcessSample = namedtuple("ProcessSample", "node observed_at process process_count memory_bytes metric")
+InterfaceSample = namedtuple(
+    "InterfaceSample", "node interface observed_at received_bytes received_drops sent_bytes sent_drops"
+)
+DnsAnswer = namedtuple("DnsAnswer", "address")
+EndpointAddress = namedtuple("EndpointAddress", "address pod ready")
+MeshPeer = namedtuple("MeshPeer", "peer direction retransmits")
+ConntrackEntry = namedtuple(
+    "ConntrackEntry",
+    "original_source original_source_port original_destination original_destination_port unreplied",
+)
+StateSample = namedtuple(
+    "StateSample",
+    "node layer observed_at monotonic_millis error_class dns_answers endpoint_addresses mesh_peers "
+    "conntrack_entries",
+    defaults=((), (), (), ()),
+)
+RunObservations = namedtuple(
+    "RunObservations",
+    "run_id experiment sent received windows resources interfaces processes attempts states stack protocol",
+    defaults=((),) * 8 + (DEFAULT_STACK, None),
 )
 
 PARTS_IN_A_LOG_NAME = 3
@@ -34,7 +52,7 @@ class ResultsError(RuntimeError):
     pass
 
 
-def read_run(directory: Path, protocol: str | None = None) -> RunObservations:
+def read_run(directory: Path) -> RunObservations:
     manifest = directory / "run.json"
     if not manifest.exists():
         raise ResultsError(f"{manifest} is missing, so this directory is not a finished run")
@@ -46,15 +64,14 @@ def read_run(directory: Path, protocol: str | None = None) -> RunObservations:
         return moment >= started_at and (finished_at is None or moment <= finished_at)
 
     flows = [row for path in sorted(directory.glob("*.log")) for row in _flow_rows(path, started_at.date())]
-    if not protocol:
-        protocols = sorted({row[1] for row in flows if row[0] == "SEND" and row[1]})
-        if len(protocols) > 1:
-            raise ResultsError(
-                f"run '{record['run_id']}' carries {protocols} traffic and no protocol was named; "
-                "UDP and TCP packets share flow and sequence numbers, so analysing them together "
-                "would let one protocol's delivery stand in for the other's"
-            )
-        protocol = protocols[0] if protocols else None
+    protocols = sorted({row[1] for row in flows if row[0] == "SEND" and row[1]})
+    if len(protocols) > 1:
+        raise ResultsError(
+            f"run '{record['run_id']}' carries {protocols} traffic; UDP and TCP packets share flow "
+            "and sequence numbers, so analysing them together would let one protocol's delivery "
+            "stand in for the other's"
+        )
+    protocol = protocols[0] if protocols else None
     packets = [row for row in flows if row[1] == protocol and row[3] is not None] if protocol else []
 
     observed: dict[str, list] = {
@@ -76,8 +93,7 @@ def read_run(directory: Path, protocol: str | None = None) -> RunObservations:
 
     return RunObservations(
         run_id=record["run_id"],
-        plan=record["plan"],
-        environment=record["environment"],
+        experiment=record["experiment"]["name"] if "experiment" in record else record["plan"],
         sent=tuple(SentPacket(*row[1:]) for row in packets if row[0] == "SEND"),
         received=tuple(ReceivedPacket(*row[1:]) for row in packets if row[0] == "RECV"),
         windows=tuple(
@@ -89,7 +105,7 @@ def read_run(directory: Path, protocol: str | None = None) -> RunObservations:
             )
             for cycle in record.get("cycles") or ()
         ),
-        arm=record.get("arm") or DEFAULT_ARM,
+        stack=record.get("stack") or record.get("arm") or DEFAULT_STACK,
         protocol=protocol,
         **{field: tuple(rows) for field, rows in observed.items()},
     )

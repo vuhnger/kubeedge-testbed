@@ -25,7 +25,7 @@ LayerMedian = namedtuple("LayerMedian", "layer sender target reason")
 ConvergenceSummary = namedtuple("ConvergenceSummary", "ladders first_success first_correct stable layers")
 RunAnalysis = namedtuple(
     "RunAnalysis",
-    "run_id plan environment arm protocol overall windows node_costs interface_costs memory_breakdowns "
+    "run_id experiment stack protocol overall windows node_costs interface_costs memory_breakdowns "
     "convergence",
 )
 
@@ -99,9 +99,8 @@ def analyse(observations):
     costs = _node_costs(observations.resources)
     return RunAnalysis(
         run_id=observations.run_id,
-        plan=observations.plan,
-        environment=observations.environment,
-        arm=observations.arm,
+        experiment=observations.experiment,
+        stack=observations.stack,
         protocol=observations.protocol,
         overall=_delivery(sent, arrived),
         windows=windows,

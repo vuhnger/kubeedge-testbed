@@ -51,7 +51,7 @@ def _unmeasured(title, message):
 def as_markdown(analysis):
     sections = [
         f"# {analysis.run_id}",
-        f"Plan `{analysis.plan}` on `{analysis.environment}`, arm `{analysis.arm}`, "
+        f"Experiment `{analysis.experiment}`, stack `{analysis.stack}`, "
         f"traffic `{analysis.protocol or 'none'}`.",
         _delivery_section(analysis),
         _cost_section(analysis),

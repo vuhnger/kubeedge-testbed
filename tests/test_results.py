@@ -6,9 +6,8 @@ from datetime import date
 from pathlib import Path
 
 import pytest
-from analysis.observations import DnsAnswer, EndpointAddress, PartitionWindow, SentPacket
-from analysis.results import ResultsError, read_run
 from conftest import write_manifest
+from testbed.results import DnsAnswer, EndpointAddress, PartitionWindow, ResultsError, read_run
 
 SPOOL = Path(__file__).resolve().parents[1] / "workloads" / "service-probe" / "testdata" / "spool"
 
@@ -44,9 +43,9 @@ CYCLE = {
 }
 
 
-def read(directory: Path, protocol: str | None = None, **manifest):
+def read(directory: Path, **manifest):
     write_manifest(directory, **manifest)
-    return read_run(directory, protocol)
+    return read_run(directory)
 
 
 def test_only_send_and_receive_lines_become_packets_and_midnight_moves_forward(tmp_path: Path) -> None:
@@ -87,9 +86,6 @@ def test_a_run_needs_a_protocol_named_only_when_it_carries_two_and_an_idle_run_h
     assert (idle.protocol, idle.sent) == (None, ())
     with pytest.raises(ResultsError, match="\\['TCP', 'UDP'\\]"):
         read_run(tmp_path)
-    chosen = read_run(tmp_path, protocol="TCP")
-    assert (chosen.protocol, [p.protocol for p in chosen.sent]) == ("TCP", ["TCP"])
-    assert isinstance(chosen.sent[0], SentPacket)
 
 
 def test_node_samples_carry_interfaces_and_processes_skip_bad_json_and_stay_inside_the_run(
@@ -115,16 +111,20 @@ def test_node_samples_carry_interfaces_and_processes_skip_bad_json_and_stay_insi
     )
 
 
-def test_a_manifest_names_the_run_and_its_windows_and_an_old_one_without_an_arm_is_edgemesh(
-    tmp_path: Path,
-) -> None:
-    named = read(tmp_path, environment="exp", arm="direct", cycles=[CYCLE])
-    write_manifest(tmp_path, arm=None)
+def test_a_manifest_names_the_run_and_its_windows(tmp_path: Path) -> None:
+    named = read(tmp_path, stack="direct", cycles=[CYCLE])
 
-    assert (named.run_id, named.plan, named.environment, named.arm) == ("unit", "unit", "exp", "direct")
+    assert (named.run_id, named.experiment, named.stack) == ("unit", "unit", "direct")
     assert isinstance(named.windows[0], PartitionWindow)
     assert named.windows[0][:2] == (1, "exp-edge-2")
-    assert read_run(tmp_path).arm == "edgemesh"
+
+
+def test_a_record_from_before_the_rebuild_still_reads(tmp_path: Path) -> None:
+    old = {"plan": "old", "environment": "exp", "experiment": None, "stack": None}
+    path = write_manifest(tmp_path, **old, arm="direct")
+    path.write_text(path.read_text().replace('"experiment": null, ', "").replace('"stack": null, ', ""))
+
+    assert (read_run(tmp_path).experiment, read_run(tmp_path).stack) == ("old", "direct")
 
 
 def test_a_directory_without_a_record_is_refused(tmp_path: Path) -> None:
