@@ -49,12 +49,6 @@ def _parser() -> argparse.ArgumentParser:
     report.add_argument("--protocol", default=None)
     report.set_defaults(handler=_analyse)
 
-    figures = commands.add_parser("figures")
-    figures.add_argument("run_id")
-    figures.add_argument("--into", type=Path, required=True)
-    figures.add_argument("--protocol", default=None)
-    figures.set_defaults(handler=_figures)
-
     return parser
 
 
@@ -89,13 +83,9 @@ def _ingest(arguments: argparse.Namespace) -> int:
     return 0
 
 
-def _analysis_of(arguments: argparse.Namespace):
-    with database_cursor() as cursor:
-        return analyse(read_run(cursor, arguments.run_id, arguments.protocol))
-
-
 def _analyse(arguments: argparse.Namespace) -> int:
-    report = as_markdown(_analysis_of(arguments))
+    with database_cursor() as cursor:
+        report = as_markdown(analyse(read_run(cursor, arguments.run_id, arguments.protocol)))
     if arguments.output is None:
         sys.stdout.write(report)
         return 0
@@ -104,15 +94,3 @@ def _analyse(arguments: argparse.Namespace) -> int:
     arguments.output.write_text(report)
     sys.stdout.write(f"wrote {arguments.output}\n")
     return 0
-
-
-def _figures(arguments: argparse.Namespace) -> int:
-    from analysis.figures import write_figures
-
-    for written in write_figures(_analysis_of(arguments), arguments.into.expanduser()):
-        sys.stdout.write(f"wrote {written}\n")
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

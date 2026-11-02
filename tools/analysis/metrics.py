@@ -7,8 +7,6 @@ from itertools import groupby, pairwise
 from operator import attrgetter
 
 SMALLEST_SAMPLE_WORTH_SUMMARISING = 5
-SECONDS_SHOWN_BEFORE_A_WINDOW = 15
-SECONDS_SHOWN_AFTER_A_WINDOW = 30
 LARGEST_CREDIBLE_CLOCK_SPREAD_SECONDS = 1.0
 STABLE_WINDOW_SECONDS = 10.0
 STABLE_SUCCESS_RATIO = 0.99
@@ -18,14 +16,8 @@ CLOCK_STEPPED = "clock_stepped_during_the_run"
 
 Distribution = namedtuple("Distribution", "count minimum median p95 p99 maximum")
 Delivery = namedtuple("Delivery", "sent delivered")
-LossBursts = namedtuple("LossBursts", "count longest lengths")
-DelayVariation = namedtuple("DelayVariation", "matched offset excess stepped")
-WindowOutcome = namedtuple(
-    "WindowOutcome", "repetition target_node injected before during after outage recovery per_second"
-)
-Series = namedtuple("Series", "seconds values")
-ResourceTimeline = namedtuple("ResourceTimeline", "node cpu memory storage")
-NodeCost = namedtuple("NodeCost", "node intervals cpu memory memory_total storage storage_total")
+WindowOutcome = namedtuple("WindowOutcome", "repetition before during after")
+NodeCost = namedtuple("NodeCost", "node intervals cpu memory storage")
 InterfaceCost = namedtuple("InterfaceCost", "node interface intervals sent received dropped")
 MemoryBreakdown = namedtuple("MemoryBreakdown", "node metric processes node_used attributed unattributed")
 Ladder = namedtuple("Ladder", "repetition target_node t_first_success t_first_correct t_stable wrong unknown")
@@ -33,8 +25,7 @@ LayerMedian = namedtuple("LayerMedian", "layer sender target reason")
 ConvergenceSummary = namedtuple("ConvergenceSummary", "ladders first_success first_correct stable layers")
 RunAnalysis = namedtuple(
     "RunAnalysis",
-    "run_id plan environment arm protocol overall loss_bursts delay_variation windows median_outage "
-    "median_recovery node_costs interface_costs memory_breakdowns resource_timelines impairment_spans "
+    "run_id plan environment arm protocol overall windows node_costs interface_costs memory_breakdowns "
     "convergence",
 )
 
@@ -92,7 +83,7 @@ def _delivery(sent, arrived):
 
 
 def analyse(observations):
-    started_at, sent = observations.started_at, observations.sent
+    sent = observations.sent
     arrived = {}
     for packet in observations.received:
         if packet[:3] not in arrived or packet.received_at < arrived[packet[:3]]:
@@ -105,7 +96,7 @@ def analyse(observations):
         _outcome(window, opened, closed, sent, arrived)
         for window, opened, closed in zip(ordered, opens, closes, strict=False)
     )
-    costs, timelines = _node_costs(observations.resources, started_at)
+    costs = _node_costs(observations.resources)
     return RunAnalysis(
         run_id=observations.run_id,
         plan=observations.plan,
@@ -113,74 +104,29 @@ def analyse(observations):
         arm=observations.arm,
         protocol=observations.protocol,
         overall=_delivery(sent, arrived),
-        loss_bursts=_loss_bursts(sent, arrived),
-        delay_variation=_delay_variation(sent, arrived),
         windows=windows,
-        median_outage=median_of(window.outage for window in windows),
-        median_recovery=median_of(window.recovery for window in windows),
         node_costs=costs,
         interface_costs=_interface_costs(observations.interfaces),
         memory_breakdowns=_memory_breakdowns(observations.processes, costs),
-        resource_timelines=timelines,
-        impairment_spans=tuple(
-            (_seconds(window.impaired_at, started_at), _seconds(window.recovered_at, started_at))
-            for window in ordered
-        ),
         convergence=_convergence(observations, ordered),
     )
 
 
 def _outcome(window, quiet_from, quiet_to, sent, arrived):
-    repetition, target_node, impaired_at, recovered_at = window
+    repetition, _, impaired_at, recovered_at = window
     before = [p for p in sent if p.sent_at < impaired_at and (quiet_from is None or p.sent_at > quiet_from)]
     during = [p for p in sent if impaired_at <= p.sent_at <= recovered_at]
     after = [p for p in sent if p.sent_at > recovered_at and (quiet_to is None or p.sent_at < quiet_to)]
-    last_before = max((p.sent_at for p in before if p[:3] in arrived), default=None)
-    first_after = min((p.sent_at for p in after if p[:3] in arrived), default=None)
-
-    injected = _seconds(recovered_at, impaired_at)
-    per_second = dict.fromkeys(
-        range(-SECONDS_SHOWN_BEFORE_A_WINDOW, int(injected) + SECONDS_SHOWN_AFTER_A_WINDOW + 1), 0
-    )
-    for packet in sent:
-        offset = math.floor((packet.sent_at - impaired_at) / timedelta(seconds=1))
-        if packet[:3] in arrived and offset in per_second:
-            per_second[offset] += 1
-
     return WindowOutcome(
         repetition=repetition,
-        target_node=target_node,
-        injected=injected,
         before=_delivery(before, arrived),
         during=_delivery(during, arrived),
         after=_delivery(after, arrived),
-        outage=None if last_before is None or first_after is None else _seconds(first_after, last_before),
-        recovery=None if first_after is None else _seconds(first_after, recovered_at),
-        per_second=tuple(sorted(per_second.items())),
     )
 
 
-def _loss_bursts(sent, arrived):
-    lengths = [
-        sum(1 for _ in run)
-        for lost, run in groupby(sorted(sent, key=lambda p: p[:3]), key=lambda p: p[:3] not in arrived)
-        if lost
-    ]
-    return LossBursts(len(lengths), max(lengths, default=0), describe(lengths))
-
-
-def _delay_variation(sent, arrived):
-    apparent = [_seconds(arrived[p[:3]], p.sent_at) for p in sent if p[:3] in arrived]
-    if not apparent:
-        return DelayVariation(0, None, None, False)
-    smallest = min(apparent)
-    excess = [delay - smallest for delay in apparent]
-    stepped = max(excess) > LARGEST_CREDIBLE_CLOCK_SPREAD_SECONDS
-    return DelayVariation(len(apparent), smallest, None if stepped else describe(excess), stepped)
-
-
-def _node_costs(resources, started_at):
-    costs, timelines = [], []
+def _node_costs(resources):
+    costs = []
     for node, samples in _by_node(resources):
         cpu = [
             (later.observed_at, (later.cpu_busy_jiffies - earlier.cpu_busy_jiffies) / total)
@@ -200,23 +146,10 @@ def _node_costs(resources, started_at):
                 intervals=max(0, len(samples) - 1),
                 cpu=describe([value for _, value in cpu]),
                 memory=describe([value for _, value in memory]),
-                memory_total=max(s.memory_total_bytes for s in samples),
                 storage=describe([value for _, value in storage]),
-                storage_total=max(
-                    (s.storage_total_bytes for s in samples if s.storage_total_bytes), default=None
-                ),
             )
         )
-        timelines.append(
-            ResourceTimeline(
-                node,
-                *(
-                    Series(tuple(_seconds(at, started_at) for at, _ in points), tuple(v for _, v in points))
-                    for points in (cpu, memory, storage)
-                ),
-            )
-        )
-    return tuple(costs), tuple(timelines)
+    return tuple(costs)
 
 
 def _interface_costs(samples):

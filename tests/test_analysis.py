@@ -3,13 +3,10 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 import pytest
-from analysis import figures
 from analysis.metrics import (
     CLOCK_STEPPED,
     SMALLEST_SAMPLE_WORTH_SUMMARISING,
-    InterfaceCost,
-    MemoryBreakdown,
-    NodeCost,
+    Delivery,
     analyse,
     describe,
     median_of,
@@ -83,17 +80,6 @@ def test_a_packet_is_assigned_to_a_phase_by_when_its_sender_emitted_it() -> None
     assert outcome.after.delivered == outcome.after.sent
 
 
-def test_an_outage_can_outlast_its_impairment_and_no_return_means_no_recovery() -> None:
-    outcome = one_partition(lambda p: p.sent_at < at(10) or p.sent_at >= at(35), count=600).windows[0]
-    never = one_partition(lambda p: p.sent_at < at(10))
-
-    assert outcome.injected == 10.0
-    assert outcome.outage == pytest.approx(25.1, abs=0.2)
-    assert outcome.recovery == pytest.approx(15.0, abs=0.2)
-    assert (never.windows[0].recovery, never.median_recovery) == (None, None)
-    assert "never resumed" in as_markdown(never)
-
-
 def test_a_packet_sent_just_before_a_partition_is_not_inside_it_and_the_phase_before_skips_the_last_one() -> (
     None
 ):
@@ -107,41 +93,12 @@ def test_a_packet_sent_just_before_a_partition_is_not_inside_it_and_the_phase_be
         sent=sent, received=delivered(survived), windows=(partition(10, 20), partition(60, 70, 2))
     )
 
-    per_second = dict(analyse(alone).windows[0].per_second)
+    first = analyse(alone).windows[0]
     second = analyse(twice).windows[1]
 
-    assert (per_second[-1], per_second[0]) == (1, 0)
+    assert (first.before, first.during) == (Delivery(1, 1), Delivery(0, 0))
     assert second.before.sent > 0
     assert second.before.delivered == second.before.sent
-
-
-def test_losses_are_counted_as_bursts_not_as_a_scatter() -> None:
-    sent = sent_every_tenth(20)
-    survived = tuple(p for p in sent if p.sequence not in range(5, 12))
-
-    bursts = analyse(an_observation(sent=sent, received=delivered(survived))).loss_bursts
-
-    assert (bursts.count, bursts.longest) == (1, 7)
-
-
-def test_the_clock_offset_is_reported_apart_from_the_delay_and_a_stepped_clock_reports_no_delay() -> None:
-    sent = sent_every_tenth(10)
-
-    def received(delay):
-        return tuple(
-            ReceivedPacket("UDP", 1, p.sequence, p.sent_at + timedelta(seconds=delay(p))) for p in sent
-        )
-
-    offset = analyse(an_observation(sent=sent, received=received(lambda p: 55 + p.sequence / 1000)))
-    stepped = analyse(
-        an_observation(sent=sent, received=received(lambda p: 0.002 if p.sequence < 5 else 224))
-    )
-
-    assert offset.delay_variation.offset == pytest.approx(55.0, abs=0.001)
-    assert offset.delay_variation.excess.minimum == pytest.approx(0.0, abs=1e-9)
-    assert offset.delay_variation.excess.maximum == pytest.approx(0.009, abs=0.001)
-    assert stepped.delay_variation.stepped
-    assert stepped.delay_variation.excess is None
 
 
 def jiffies(*rows: tuple[float, int, int]) -> tuple[ResourceSample, ...]:
@@ -167,7 +124,7 @@ def test_storage_used_is_the_size_minus_what_is_free() -> None:
 
     cost = analyse(an_observation(resources=samples)).node_costs[0]
 
-    assert (cost.storage.median, cost.storage_total) == (600_000_000, 1_000_000_000)
+    assert cost.storage.median == 600_000_000
 
 
 @pytest.mark.parametrize(
@@ -316,7 +273,7 @@ class FakeCursor:
         return self.rows
 
 
-RUN_ROW = {"FROM experiment_run": [("unit", "exp", START, "edgemesh")]}
+RUN_ROW = {"FROM experiment_run": [("unit", "exp", "edgemesh")]}
 
 
 def test_a_run_needs_a_protocol_named_only_when_it_carries_two_and_an_idle_run_queries_no_packets() -> None:
@@ -350,98 +307,3 @@ def test_rows_become_observations_and_state_children_attach_to_their_sample() ->
 
     assert observations.windows == (partition(1, 2),)
     assert observations.states[0].dns_answers == (DnsAnswer("sender", at(3), "10.0.0.1"),)
-
-
-def one_partition_analysis():
-    sent = sent_every_tenth(200)
-    return analyse(
-        an_observation(
-            run_id="unit-run",
-            sent=sent,
-            received=delivered(sent[:50] + sent[150:]),
-            windows=(partition(5, 15),),
-            resources=resource_samples(
-                START, storage_total_bytes=2 * 10**9, storage_free_bytes=lambda i: 16 * 10**8 - i * 10**6
-            ),
-        )
-    )
-
-
-def numbers_drawn_on(figure) -> list[str]:
-    figure.canvas.draw()
-    drawn = []
-    for axes in figure.axes:
-        labelled = [*axes.texts, *axes.get_xticklabels(), *axes.get_yticklabels()]
-        drawn += [text.get_text().strip() for text in labelled]
-    return [text for text in drawn if text and text.lstrip("<-")[:1].isdigit()]
-
-
-def test_every_number_drawn_on_a_figure_carries_its_unit() -> None:
-    analysis = one_partition_analysis()
-    breakdown = MemoryBreakdown("edge", "pss", (("edgecore", 1, 1_200.0),), 4_000.0, 1_200.0, 2_800.0)
-    drawings = [
-        figures.delivery_timeline(analysis.windows[0]),
-        figures.delivery_ratio_per_phase(analysis),
-        figures.cpu_per_node(analysis.node_costs),
-        figures.memory_per_node(analysis.node_costs),
-        figures.cpu_over_time(analysis),
-        figures.memory_over_time(analysis),
-        figures.storage_over_time(analysis),
-        figures.memory_per_program([breakdown]),
-        figures.traffic_per_interface([InterfaceCost("edge", "eth0", 5, 1_200.0, 1_200.0, 0)]),
-    ]
-
-    for figure in drawings:
-        for number in numbers_drawn_on(figure):
-            assert number.endswith(("%", "MiB", "B/s", "pkt/s", "s")), number
-
-
-def test_a_unit_label_states_a_bound_below_its_precision_and_keeps_its_symbol() -> None:
-    assert figures.unit_label(0.04, figures.MEBIBYTES) == "<0.1 MiB"
-    assert figures.unit_label(0.0, figures.MEBIBYTES) == "0.0 MiB"
-    assert figures.unit_label(23.34, figures.PER_CENT) == "23.3%"
-    assert figures.unit_label(23.34, figures.PER_CENT_WHOLE) == "23%"
-    assert figures.unit_label(23.34, figures.PER_CENT_HUNDREDTHS) == "23.34%"
-
-
-def test_an_empty_count_axis_repeats_no_label_and_an_unmeasured_node_is_not_drawn_as_zero() -> None:
-    sent = sent_every_tenth(200)
-    nothing_arrived = analyse(an_observation(run_id="unit-run", sent=sent, windows=(partition(5, 15),)))
-    timeline = figures.delivery_timeline(nothing_arrived.windows[0])
-    unmeasured = figures.cpu_per_node([NodeCost("edge-3", 2, None, None, 1_000.0, None, None)])
-    timeline.canvas.draw()
-    unmeasured.canvas.draw()
-    labels = [text.get_text() for text in timeline.axes[0].get_yticklabels()]
-    drawn = [text.get_text() for text in unmeasured.axes[0].texts]
-
-    assert labels == sorted(set(labels), key=labels.index)
-    assert not [label for label in labels if label.startswith("-0")]
-    assert "n/a" in drawn
-    assert not [text for text in drawn if text.startswith("0")]
-
-
-def test_every_figure_is_written_beside_the_report_and_nothing_older_survives(tmp_path) -> None:
-    stale = tmp_path / "figures" / "an-earlier-run-delivery-per-phase.png"
-    stale.parent.mkdir(parents=True)
-    stale.write_bytes(b"an earlier run")
-    analysis = one_partition_analysis()
-
-    written = figures.write_figures(analysis, tmp_path / "figures")
-
-    assert [path.name for path in written] == [
-        "unit-run-timeline-repetition-1.png",
-        "unit-run-delivery-per-phase.png",
-        "unit-run-cpu-per-node.png",
-        "unit-run-memory-per-node.png",
-        "unit-run-storage-over-time.png",
-        "unit-run-cpu-over-time.png",
-        "unit-run-memory-over-time.png",
-        "README.md",
-    ]
-    assert all(path.stat().st_size > 0 for path in written)
-    assert written[-1].read_text() == as_markdown(analysis)
-    assert not stale.exists()
-    (tmp_path / "figures" / "notes.txt").write_text("keep")
-    with pytest.raises(figures.DestinationRefused):
-        figures.write_figures(analysis, tmp_path / "figures")
-    assert (tmp_path / "figures" / "notes.txt").read_text() == "keep"

@@ -21,7 +21,7 @@ jobs:
         with:
           version: "0.5.14"
           enable-cache: true
-      - run: uv sync --frozen --extra figures --extra orchestrator
+      - run: uv sync --frozen --extra orchestrator
       - run: make lint-python
       - run: uv run pytest -q
       - name: generated files match the topology
