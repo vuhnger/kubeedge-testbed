@@ -1,6 +1,3 @@
-name: exp-idle
-environment: exp
+stack: edgemesh
 baseline_seconds: 600
-
-traffic:
-  kind: none
+traffic: none

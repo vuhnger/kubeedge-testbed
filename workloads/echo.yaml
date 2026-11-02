@@ -1,12 +1,11 @@
 apiVersion: apps/v1
-kind: Deployment
+kind: DaemonSet
 metadata:
   name: echo
   namespace: testbed-system
   labels:
     testbed.thesis.uio.no/schedules-on: edge
 spec:
-  replicas: 2
   selector:
     matchLabels:
       app.kubernetes.io/name: echo
@@ -26,13 +25,6 @@ spec:
                     operator: NotIn
                     values:
                       - sender
-      topologySpreadConstraints:
-        - maxSkew: 1
-          topologyKey: kubernetes.io/hostname
-          whenUnsatisfiable: DoNotSchedule
-          labelSelector:
-            matchLabels:
-              app.kubernetes.io/name: echo
       tolerations:
         - key: node-role.kubernetes.io/edge
           operator: Exists

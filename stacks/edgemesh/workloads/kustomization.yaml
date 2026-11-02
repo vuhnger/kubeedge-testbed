@@ -6,6 +6,7 @@ resources:
 
 patches:
   - target:
+      kind: Deployment|DaemonSet
       labelSelector: testbed.thesis.uio.no/schedules-on=edge
     patch: |
       - op: replace
@@ -13,6 +14,25 @@ patches:
         value: None
       - op: add
         path: /spec/template/spec/dnsConfig
+        value:
+          nameservers:
+            - 169.254.96.16
+          searches:
+            - testbed-system.svc.cluster.local
+            - svc.cluster.local
+            - cluster.local
+          options:
+            - name: ndots
+              value: "3"
+  - target:
+      kind: CronJob
+      labelSelector: testbed.thesis.uio.no/schedules-on=edge
+    patch: |
+      - op: add
+        path: /spec/jobTemplate/spec/template/spec/dnsPolicy
+        value: None
+      - op: add
+        path: /spec/jobTemplate/spec/template/spec/dnsConfig
         value:
           nameservers:
             - 169.254.96.16

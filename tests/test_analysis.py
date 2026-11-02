@@ -3,7 +3,8 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 import pytest
-from analysis.metrics import (
+from conftest import START, an_observation, resource_samples
+from testbed.metrics import (
     CLOCK_STEPPED,
     SMALLEST_SAMPLE_WORTH_SUMMARISING,
     Delivery,
@@ -12,7 +13,8 @@ from analysis.metrics import (
     median_of,
     percentile,
 )
-from analysis.observations import (
+from testbed.report import as_markdown
+from testbed.results import (
     DnsAnswer,
     EndpointAddress,
     InterfaceSample,
@@ -24,8 +26,6 @@ from analysis.observations import (
     SentPacket,
     StateSample,
 )
-from analysis.report import as_markdown
-from conftest import START, an_observation, resource_samples
 
 
 def at(second: float) -> datetime:

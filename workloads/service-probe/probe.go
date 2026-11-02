@@ -133,8 +133,8 @@ func (p prober) exchange(ctx context.Context, conn net.Conn, sequence int64) (re
 	return reply, nil
 }
 
-func (p prober) run(ctx context.Context, spool *Spool, duration time.Duration) error {
-	scheduling, stopScheduling := context.WithTimeout(ctx, duration)
+func (p prober) run(ctx context.Context, spool *Spool) error {
+	scheduling, stopScheduling := context.WithCancel(ctx)
 	defer stopScheduling()
 	ticker := time.NewTicker(p.interval)
 	defer ticker.Stop()
@@ -162,7 +162,7 @@ func (p prober) run(ctx context.Context, spool *Spool, duration time.Duration) e
 				go func(sequence int64) {
 					defer attempts.Done()
 					defer func() { <-inFlight }()
-					record(p.attempt(ctx, sequence))
+					record(p.attempt(context.WithoutCancel(ctx), sequence))
 				}(sequence)
 			default:
 				skipped := p.newRecord(sequence)
@@ -177,55 +177,28 @@ func (p prober) run(ctx context.Context, spool *Spool, duration time.Duration) e
 
 var safeRunID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
-func parseRequest(content string) (runID string, duration time.Duration, err error) {
-	var profile string
-	var seconds int
-	_, err = fmt.Sscanf(content, "%s\n%s\n%d", &runID, &profile, &seconds)
-	if err != nil || profile != "constant" || seconds <= 0 || !safeRunID.MatchString(runID) {
-		return "", 0, fmt.Errorf("request must be a plain run id, the profile constant and a positive number of seconds: %w", err)
-	}
-	return runID, time.Duration(seconds) * time.Second, nil
-}
-
-func serveRequest(ctx context.Context, p prober, dir string, logger *slog.Logger) error {
-	path := filepath.Join(dir, "request")
-	content, err := os.ReadFile(path)
-	if err != nil {
-		return nil
-	}
-	if err := os.Remove(path); err != nil {
-		return err
-	}
-	runID, duration, err := parseRequest(string(content))
-	if err == nil {
-		var spool *Spool
-		if spool, err = OpenSpool(filepath.Join(dir, runID+".ndjson")); err == nil {
-			defer spool.Close()
-			p.runID = runID
-			logger.Info("starting run", "run", runID, "duration", duration.String())
-			err = p.run(ctx, spool, duration)
-		}
-	}
-	if err != nil {
-		logger.Error("request failed", "error", err)
-	}
-	return nil
-}
-
-func runProbe(ctx context.Context, logger *slog.Logger) error {
+func runProbe(ctx context.Context, _ *slog.Logger) error {
 	env, err := requireEnv("NODE_NAME")
 	if err != nil {
 		return err
 	}
-	p := prober{
+	if len(os.Args) != 3 || !safeRunID.MatchString(os.Args[2]) {
+		return errors.New("usage: service-probe probe <run id>")
+	}
+	spool, err := OpenSpool(filepath.Join(spoolDir, "probe", os.Args[2]+".ndjson"))
+	if err != nil {
+		return err
+	}
+	defer spool.Close()
+	return prober{
 		resolve:     newResolver(dnsServer).LookupHost,
 		target:      Target{Name: service + "." + namespace + ".svc.cluster.local", Port: port, DNSServer: dnsServer},
+		runID:       os.Args[2],
 		node:        env[0],
 		deadline:    time.Second,
 		interval:    100 * time.Millisecond,
 		maxInFlight: 32,
-	}
-	return every(ctx, 2*time.Second, func() error { return serveRequest(ctx, p, spoolDir+"/probe", logger) })
+	}.run(ctx, spool)
 }
 
 func newResolver(server string) *net.Resolver {

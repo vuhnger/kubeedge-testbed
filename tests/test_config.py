@@ -1,22 +1,20 @@
 from __future__ import annotations
 
-import base64
-import json
 import re
-import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 import yaml
+from conftest import ADDRESSES, CLOUD, EDGE, SERVERS, TOPOLOGY
 from jinja2 import Environment
 from testbed.__main__ import main
-from testbed.arms import ARM_SHAPES
-from testbed.cluster import cloud_config, flux_documents
-from testbed.topology import (
+from testbed.cluster import Cluster, cloud_config, flux_documents
+from testbed.config import (
     addresses_from_servers,
     ansible_inventory,
     read_addresses,
+    read_experiment,
     read_topology,
     read_versions,
 )
@@ -29,31 +27,17 @@ def load(relative: str):
     return yaml.safe_load((ROOT / relative).read_text())
 
 
+def pod_spec(document: dict) -> dict:
+    spec = document.get("spec") or {}
+    return ((spec.get("jobTemplate", {}).get("spec") or spec).get("template") or {}).get("spec") or {}
+
+
 def container(relative: str) -> dict:
-    return load(relative)["spec"]["template"]["spec"]["containers"][0]
+    return pod_spec(load(relative))["containers"][0]
 
 
 EDGE_TASKS = load("infra/ansible/roles/edge_node/tasks/main.yaml")
-CLOUD = {"role": "cloud", "flavor": "c1.large"}
-EDGE = {"role": "edge", "flavor": "c1.medium"}
-TOPOLOGY = {
-    "key_pair": "test",
-    "availability_zone": "unit",
-    "network": "dualStack",
-    "nodes": {"unit-cloud-1": CLOUD, "unit-edge-1": EDGE},
-}
-SERVERS = [
-    {
-        "Name": "unit-edge-1",
-        "Networks": {"dualStack": ["158.37.66.204", "2001:700:2:8200::2412"]},
-    },
-    {
-        "Name": "unit-cloud-1",
-        "Networks": {"dualStack": ["2001:700:2:8200::25f1", "158.39.48.141"]},
-    },
-    {"Name": "someone-else", "Networks": {"dualStack": ["158.39.48.1"]}},
-]
-ADDRESSES = {"unit-edge-1": "158.37.66.204", "unit-cloud-1": "158.39.48.141"}
+STACK_SHAPES = {"edgemesh": (True, False), "direct": (True, True), "platform-less": (False, True)}
 
 
 def repository(tmp_path: Path, **changes) -> Path:
@@ -140,115 +124,7 @@ def test_versions_survive_the_eval_in_the_image_scripts(monkeypatch, capsys) -> 
     assert printed == load("versions.yaml")["vm_images"]["cloud"]
 
 
-PUBLIC_KEY = "ssh-ed25519 AAAAtestkey flux"
-
-
-def install_tool(directory: Path, name: str, body: str = "") -> None:
-    path = directory / name
-    path.write_text(f'#!/bin/sh\nprintf "%s\\n" "{name}: $*" >> "$CALLS"\n{body}\n')
-    path.chmod(0o755)
-
-
-@pytest.fixture
-def tools(tmp_path: Path, monkeypatch) -> Path:
-    directory = tmp_path / "bin"
-    directory.mkdir()
-    install_tool(directory, "terraform")
-    install_tool(directory, "ssh-keygen")
-    install_tool(directory, "git", 'case "$3" in rev-parse) echo abc123 ;; branch) echo origin/main ;; esac')
-    (tmp_path / "servers.json").write_text(json.dumps(SERVERS))
-    install_tool(directory, "openstack", f"cat {tmp_path / 'servers.json'}")
-    install_tool(directory, "ansible-playbook", f'cp "$3" {tmp_path / "inventory.json"}')
-    encoded = base64.b64encode(PUBLIC_KEY.encode()).decode()
-    install_tool(directory, "ssh", f'case "$*" in *identity*) echo {encoded} ;; esac')
-    install_tool(
-        directory,
-        "gh",
-        'case "$3" in list) echo "[]" ;; add) cat > ' + str(tmp_path / "deploy-key") + " ;; esac",
-    )
-    (tmp_path / "infra/ansible").mkdir(parents=True)
-    (tmp_path / "stacks/edgemesh").mkdir(parents=True)
-    (tmp_path / "topology.yaml").write_text(yaml.safe_dump(TOPOLOGY))
-    for name in ("flux.yaml", "versions.yaml"):
-        shutil.copy(ROOT / name, tmp_path / name)
-    monkeypatch.setenv("PATH", f"{directory}:/usr/bin:/bin")
-    monkeypatch.setenv("CALLS", str(tmp_path / "calls"))
-    monkeypatch.chdir(tmp_path)
-    return tmp_path
-
-
-def calls(tools: Path) -> str:
-    return (tools / "calls").read_text()
-
-
-def test_up_deploys_the_platform_between_the_cloud_play_and_the_edge_play(tools) -> None:
-    assert main(["up"]) == 0
-
-    log = calls(tools)
-    ordered = [
-        "terraform: -chdir=infra/terraform apply",
-        "openstack: --os-cloud nrec server list",
-        "--limit cloud",
-        "flux install --version=",
-        "flux create secret git flux-system --url=ssh://git@github.com/vuhnger/kubeedge-testbed",
-        "gh: repo deploy-key add - --repo vuhnger/kubeedge-testbed",
-        "kubectl apply -f -",
-        "--limit edge",
-    ]
-    assert [log.index(step) for step in ordered] == sorted(log.index(step) for step in ordered)
-    assert yaml.safe_load((tools / "infra/ansible/inventory/exp.addresses.yaml").read_text()) == ADDRESSES
-    assert json.loads((tools / "inventory.json").read_text()) == ansible_inventory(TOPOLOGY, ADDRESSES)
-    assert (tools / "deploy-key").read_text() == PUBLIC_KEY
-    assert "ref:\n    commit: abc123" in log
-
-
-def test_up_keeps_the_credentials_flux_already_has(tools) -> None:
-    assert main(["up"]) == 0
-
-    assert "get secret flux-system > /dev/null 2>&1 || sudo env" in calls(tools)
-
-
-def test_up_does_not_add_a_deploy_key_github_already_has(tools) -> None:
-    install_tool(tools / "bin", "gh", """echo '[{"key": "ssh-ed25519 AAAAtestkey"}]'""")
-
-    assert main(["up"]) == 0
-
-    assert "deploy-key add" not in calls(tools)
-
-
-def test_up_stops_before_ansible_when_terraform_fails(tools, capsys) -> None:
-    install_tool(tools / "bin", "terraform", "exit 1")
-
-    assert main(["up"]) == 1
-    assert "failed" in capsys.readouterr().err
-    assert "ansible-playbook" not in calls(tools)
-
-
-def test_up_reports_a_failed_flux_install_instead_of_a_traceback(tools, capsys) -> None:
-    install_tool(tools / "bin", "ssh", "echo refused >&2; exit 1")
-
-    assert main(["up"]) == 1
-    assert "refused" in capsys.readouterr().err
-    assert "--limit edge" not in calls(tools)
-
-
-def test_up_refuses_a_commit_flux_cannot_fetch_before_it_creates_anything(tools, capsys) -> None:
-    install_tool(tools / "bin", "git", 'case "$3" in rev-parse) echo abc123 ;; esac')
-
-    assert main(["up"]) == 1
-    assert "not pushed" in capsys.readouterr().err
-    assert "terraform" not in calls(tools)
-
-
-def test_up_names_the_tool_that_is_missing(tools, capsys, monkeypatch) -> None:
-    monkeypatch.setattr("testbed.__main__.REQUIRED_TOOLS", ("terraform", "not-installed"))
-
-    assert main(["up"]) == 1
-    assert "not-installed" in capsys.readouterr().err
-    assert not (tools / "calls").exists()
-
-
-@pytest.mark.parametrize("stack", ARM_SHAPES)
+@pytest.mark.parametrize("stack", STACK_SHAPES)
 def test_flux_deploys_the_stack_at_the_commit_with_the_pinned_versions(stack: str) -> None:
     versions = read_versions(ROOT)
     source, platform, workloads = flux_documents(ROOT, versions, stack, "abc123")
@@ -265,14 +141,16 @@ def test_flux_refuses_a_stack_that_does_not_exist() -> None:
         flux_documents(ROOT, read_versions(ROOT), "mesh-less", "abc123")
 
 
-@pytest.mark.parametrize(("stack", "shape"), ARM_SHAPES.items(), ids=list(ARM_SHAPES))
-def test_a_stack_deploys_the_shape_the_run_expects(stack: str, shape) -> None:
+@pytest.mark.parametrize(("stack", "shape"), STACK_SHAPES.items(), ids=list(STACK_SHAPES))
+def test_a_stack_deploys_the_shape_the_run_expects(stack: str, shape: tuple[bool, bool]) -> None:
+    mesh_deployed, traffic_on_host_network = shape
     platform = load(f"stacks/{stack}/platform/kustomization.yaml")["resources"]
     workloads = (ROOT / f"stacks/{stack}/workloads/kustomization.yaml").read_text()
 
-    assert ("../../../platform/edgemesh.yaml" in platform) is shape.edgemesh_deployed
-    assert ("169.254.96.16" in workloads) is shape.edgemesh_deployed
-    assert ("/spec/template/spec/hostNetwork" in workloads) is shape.traffic_on_host_network
+    assert ("../../../platform/edgemesh.yaml" in platform) is mesh_deployed
+    assert ("169.254.96.16" in workloads) is mesh_deployed
+    assert ("/spec/template/spec/hostNetwork" in workloads) is traffic_on_host_network
+    assert ("/spec/jobTemplate/spec/template/spec/hostNetwork" in workloads) is traffic_on_host_network
 
 
 def platform_documents() -> list[dict]:
@@ -295,7 +173,7 @@ def test_every_version_a_platform_manifest_asks_for_is_substituted() -> None:
 
 
 def test_helm_releases_read_only_what_the_cloud_config_provides() -> None:
-    _, config_map = cloud_config(TOPOLOGY, ADDRESSES)
+    _, config_map = cloud_config(Cluster(TOPOLOGY, ADDRESSES))
     references = [
         reference
         for document in platform_documents()
@@ -325,7 +203,7 @@ def test_every_workload_image_is_pinned_by_flux() -> None:
 )
 def test_workloads_that_schedule_on_edge_nodes_are_labelled_for_edge_dns(path: Path) -> None:
     for document in filter(None, yaml.safe_load_all(path.read_text())):
-        spec = ((document.get("spec") or {}).get("template") or {}).get("spec") or {}
+        spec = pod_spec(document)
         selector = spec.get("nodeSelector") or {}
         if (selector.get("testbed.thesis.uio.no/role") == "edge" or ROLE in selector) and spec.get(
             "dnsPolicy"
@@ -378,9 +256,63 @@ def test_the_role_caps_every_spool_that_a_sampler_appends_to() -> None:
 @pytest.mark.parametrize("path", sorted((ROOT / "workloads").glob("mgen-*.yaml")), ids=lambda p: p.stem)
 def test_every_traffic_deployment_carries_the_traffic_endpoint_label(path: Path) -> None:
     for document in yaml.safe_load_all(path.read_text()):
-        if isinstance(document, dict) and document.get("kind") == "Deployment":
+        if isinstance(document, dict) and document.get("kind") in ("Deployment", "CronJob"):
             labels = document["metadata"].get("labels") or {}
             assert labels.get("testbed.thesis.uio.no/traffic-endpoint") == "mgen"
+
+
+@pytest.mark.parametrize("relative", ["workloads/probe.yaml", "workloads/mgen-sender.yaml"])
+def test_a_traffic_template_starts_only_when_a_run_creates_its_job(relative: str) -> None:
+    template = load(relative)
+    pod = pod_spec(template)
+
+    assert template["spec"]["suspend"] is True
+    assert template["spec"]["jobTemplate"]["spec"]["backoffLimit"] == 0
+    assert pod["restartPolicy"] == "Never"
+    assert pod["terminationGracePeriodSeconds"] == 2
+    assert [volume["hostPath"]["type"] for volume in pod["volumes"]] == ["Directory"]
+
+
+def test_every_committed_experiment_is_valid_and_targets_an_edge_node() -> None:
+    topology = read_topology(ROOT)
+    paths = sorted((ROOT / "experiments").glob("*.yaml"))
+
+    assert paths
+    for path in paths:
+        assert read_experiment(path, topology)
+
+
+PARTITION = {"kind": "partition", "node": "unit-edge-1", "hold_seconds": 30, "recover_seconds": 60}
+
+
+@pytest.mark.parametrize(
+    ("experiment", "message"),
+    [
+        ({"stack": "edgemesh", "traffic": "probe", "fault": PARTITION, "plan": "x"}, "plan"),
+        ({"stack": "edgemesh", "traffic": "none"}, "idle experiment"),
+        ({"stack": "edgemesh", "traffic": "none", "baseline_seconds": 9, "fault": PARTITION}, "idle"),
+        ({"stack": "edgemesh", "traffic": "mgen"}, "needs a fault"),
+        ({"stack": "direct", "traffic": "probe", "fault": PARTITION}, "no definition under stack"),
+        (
+            {"stack": "edgemesh", "traffic": "mgen", "fault": {**PARTITION, "hold_seconds": 601}},
+            "hold_seconds",
+        ),
+        (
+            {"stack": "edgemesh", "traffic": "mgen", "fault": {**PARTITION, "hold_seconds": 14}},
+            "hold_seconds",
+        ),
+        ({"stack": "edgemesh", "traffic": "mgen", "fault": {**PARTITION, "kind": "reboot"}}, "kind"),
+        ({"stack": "edgemesh", "traffic": "mgen", "fault": {**PARTITION, "node": "unit-cloud-1"}}, "edge"),
+    ],
+)
+def test_an_experiment_a_run_cannot_measure_is_refused(
+    tmp_path: Path, experiment: dict, message: str
+) -> None:
+    path = tmp_path / "unit.yaml"
+    path.write_text(yaml.safe_dump(experiment))
+
+    with pytest.raises(ValueError, match=message):
+        read_experiment(path, TOPOLOGY)
 
 
 @pytest.mark.parametrize(
