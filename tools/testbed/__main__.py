@@ -23,15 +23,8 @@ from .config import (
 from .results import ResultsError
 from .run import run_experiment, write_report
 
-OPENSTACK_TIMEOUT = 120
 TERRAFORM = ("terraform", "-chdir=infra/terraform")
 REQUIRED_TOOLS = ("terraform", "openstack", "ansible-playbook", "gh")
-
-
-def _versions(root: Path) -> None:
-    for section, values in read_versions(root).items():
-        for key, value in values.items():
-            print(f"{section}_{key}".upper() + f"={shlex.quote(str(value))}")
 
 
 def _write_addresses(root: Path, topology: dict) -> dict[str, str]:
@@ -39,7 +32,7 @@ def _write_addresses(root: Path, topology: dict) -> dict[str, str]:
         ["openstack", "--os-cloud", "nrec", "server", "list", "-f", "json"],
         capture_output=True,
         text=True,
-        timeout=OPENSTACK_TIMEOUT,
+        timeout=120,
         check=False,
     )
     if listing.returncode != 0:
@@ -70,8 +63,7 @@ def _up(root: Path) -> None:
     addresses = _write_addresses(root, topology)
     for address in addresses.values():
         subprocess.run(["ssh-keygen", "-R", address], capture_output=True, check=False)
-    versions = read_versions(root)
-    cluster = Cluster(topology, addresses)
+    versions, cluster = read_versions(root), Cluster(topology, addresses)
     with tempfile.NamedTemporaryFile("w", suffix=".json") as inventory:
         json.dump(ansible_inventory(topology, addresses), inventory)
         inventory.flush()
@@ -82,38 +74,32 @@ def _up(root: Path) -> None:
         _stream([*playbook, "edge"], cwd=root / "infra/ansible")
 
 
-def _run(root: Path, path: Path | None) -> None:
-    if path is None:
-        print(
-            "\n".join(str(item.relative_to(root)) for item in sorted((root / "experiments").glob("*.yaml")))
-        )
-        return
-    print(f"wrote {write_report(run_experiment(root, path))}")
-
-
-def _analyse(path: Path | None) -> None:
-    if path is None:
-        raise ValueError("analyse needs a results directory, such as results/<run-id>")
-    print(f"wrote {write_report(path)}")
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="testbed")
-    parser.add_argument("command", choices=("addresses", "up", "run", "analyse", "versions"))
+    parser.add_argument("command", choices=("up", "run", "analyse", "versions"))
     parser.add_argument("path", nargs="?", type=Path)
     arguments = parser.parse_args(argv)
-    root = Path.cwd()
+    root, path = Path.cwd(), arguments.path
     try:
-        if arguments.command == "versions":
-            _versions(root)
-        elif arguments.command == "addresses":
-            _write_addresses(root, read_topology(root))
-        elif arguments.command == "up":
-            _up(root)
-        elif arguments.command == "run":
-            _run(root, arguments.path)
-        else:
-            _analyse(arguments.path)
+        match arguments.command:
+            case "versions":
+                for section, values in read_versions(root).items():
+                    for key, value in values.items():
+                        print(f"{section}_{key}".upper() + f"={shlex.quote(str(value))}")
+            case "up":
+                _up(root)
+            case "run" if path is None:
+                print(
+                    "\n".join(
+                        str(item.relative_to(root)) for item in sorted((root / "experiments").glob("*.yaml"))
+                    )
+                )
+            case "run":
+                print(f"wrote {write_report(run_experiment(root, path))}")
+            case _ if path is None:
+                raise ValueError("analyse needs a results directory, such as results/<run-id>")
+            case _:
+                print(f"wrote {write_report(path)}")
     except (ValueError, RunError, ResultsError, OSError) as error:
         print(error, file=sys.stderr)
         return 1

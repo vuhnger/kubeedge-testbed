@@ -7,7 +7,7 @@ from itertools import groupby, pairwise
 from operator import attrgetter
 
 SMALLEST_SAMPLE_WORTH_SUMMARISING = 5
-LARGEST_CREDIBLE_CLOCK_SPREAD_SECONDS = 1.0
+CLOCK_SPREAD_SECONDS = 1.0
 STABLE_WINDOW_SECONDS = 10.0
 STABLE_SUCCESS_RATIO = 0.99
 SMALLEST_WINDOW_WORTH_JUDGING = 20
@@ -25,19 +25,24 @@ LayerMedian = namedtuple("LayerMedian", "layer sender target reason")
 ConvergenceSummary = namedtuple("ConvergenceSummary", "ladders first_success first_correct stable layers")
 RunAnalysis = namedtuple(
     "RunAnalysis",
-    "run_id experiment stack traffic overall windows node_costs interface_costs memory_breakdowns "
-    "convergence",
+    "run_id experiment stack traffic overall windows node_costs interface_costs"
+    " memory_breakdowns convergence",
 )
 
+
+def _flow(item):
+    original = item.get("original") or {}
+    source, destination = original.get("source", ""), original.get("destination", "")
+    return (source, original.get("sourcePort"), destination, original.get("destinationPort"))
+
+
 LAYER_KEYS = {
-    "dns": lambda s: sorted(a.address for a in s.dns_answers if a.address),
-    "endpoints": lambda s: sorted(a.address for a in s.endpoint_addresses if a.ready and a.address),
-    "mesh": lambda s: sorted((p.peer, p.direction) for p in s.mesh_peers if p.retransmits == 0),
-    "conntrack": lambda s: sorted(
-        (e.original_source, e.original_source_port, e.original_destination, e.original_destination_port)
-        for e in s.conntrack_entries
-        if e.unreplied
+    "dns": lambda s: sorted(i["address"] for i in s.items if i.get("address")),
+    "endpoints": lambda s: sorted(i["address"] for i in s.items if i.get("ready") and i.get("address")),
+    "mesh": lambda s: sorted(
+        (i.get("peer", ""), i.get("direction", "")) for i in s.items if i.get("retransmits") == 0
     ),
+    "conntrack": lambda s: sorted(_flow(i) for i in s.items if i.get("unreplied")),
 }
 
 
@@ -48,15 +53,8 @@ def percentile(ordered, fraction):
 def describe(values):
     if len(values) < SMALLEST_SAMPLE_WORTH_SUMMARISING:
         return None
-    ordered = sorted(values)
-    return Distribution(
-        len(ordered),
-        ordered[0],
-        percentile(ordered, 0.50),
-        percentile(ordered, 0.95),
-        percentile(ordered, 0.99),
-        ordered[-1],
-    )
+    o = sorted(values)
+    return Distribution(len(o), o[0], percentile(o, 0.50), percentile(o, 0.95), percentile(o, 0.99), o[-1])
 
 
 def median_of(values):
@@ -88,26 +86,25 @@ def analyse(observations):
     for packet in observations.received:
         if packet[:3] not in arrived or packet.received_at < arrived[packet[:3]]:
             arrived[packet[:3]] = packet.received_at
-
     ordered = sorted(observations.windows, key=attrgetter("impaired_at"))
     opens = [None, *(window.recovered_at for window in ordered)]
     closes = [*(window.impaired_at for window in ordered[1:]), None]
     windows = tuple(
-        _outcome(window, opened, closed, sent, arrived)
-        for window, opened, closed in zip(ordered, opens, closes, strict=False)
+        _outcome(w, opened, closed, sent, arrived)
+        for w, opened, closed in zip(ordered, opens, closes, strict=False)
     )
     costs = _node_costs(observations.resources)
     return RunAnalysis(
-        run_id=observations.run_id,
-        experiment=observations.experiment,
-        stack=observations.stack,
-        traffic=observations.protocol or ("probe" if observations.attempts else "none"),
-        overall=_delivery(sent, arrived),
-        windows=windows,
-        node_costs=costs,
-        interface_costs=_interface_costs(observations.interfaces),
-        memory_breakdowns=_memory_breakdowns(observations.processes, costs),
-        convergence=_convergence(observations, ordered),
+        observations.run_id,
+        observations.experiment,
+        observations.stack,
+        observations.protocol or ("probe" if observations.attempts else "none"),
+        _delivery(sent, arrived),
+        windows,
+        costs,
+        _interface_costs(observations.interfaces),
+        _memory_breakdowns(observations.processes, costs),
+        _convergence(observations, ordered),
     )
 
 
@@ -116,38 +113,27 @@ def _outcome(window, quiet_from, quiet_to, sent, arrived):
     before = [p for p in sent if p.sent_at < impaired_at and (quiet_from is None or p.sent_at > quiet_from)]
     during = [p for p in sent if impaired_at <= p.sent_at <= recovered_at]
     after = [p for p in sent if p.sent_at > recovered_at and (quiet_to is None or p.sent_at < quiet_to)]
-    return WindowOutcome(
-        repetition=window.repetition,
-        kind=window.kind,
-        before=_delivery(before, arrived),
-        during=_delivery(during, arrived),
-        after=_delivery(after, arrived),
-    )
+    phases = (_delivery(phase, arrived) for phase in (before, during, after))
+    return WindowOutcome(window.repetition, window.kind, *phases)
 
 
 def _node_costs(resources):
     costs = []
     for node, samples in _by_node(resources):
         cpu = [
-            (later.observed_at, (later.cpu_busy_jiffies - earlier.cpu_busy_jiffies) / total)
+            (later.cpu_busy_jiffies - earlier.cpu_busy_jiffies) / total
             for earlier, later in pairwise(samples)
             if (total := later.cpu_total_jiffies - earlier.cpu_total_jiffies) > 0
             and later.cpu_busy_jiffies >= earlier.cpu_busy_jiffies
         ]
-        memory = [(s.observed_at, float(s.memory_total_bytes - s.memory_available_bytes)) for s in samples]
+        memory = [float(s.memory_total_bytes - s.memory_available_bytes) for s in samples]
         storage = [
-            (s.observed_at, float(s.storage_total_bytes - s.storage_free_bytes))
+            float(s.storage_total_bytes - s.storage_free_bytes)
             for s in samples
             if s.storage_total_bytes is not None and s.storage_free_bytes is not None
         ]
         costs.append(
-            NodeCost(
-                node=node,
-                intervals=max(0, len(samples) - 1),
-                cpu=describe([value for _, value in cpu]),
-                memory=describe([value for _, value in memory]),
-                storage=describe([value for _, value in storage]),
-            )
+            NodeCost(node, max(0, len(samples) - 1), describe(cpu), describe(memory), describe(storage))
         )
     return tuple(costs)
 
@@ -165,14 +151,15 @@ def _interface_costs(samples):
                 if seconds > 0 and grew >= 0:
                     found.append(grew / seconds)
         drops = [sample.sent_drops + sample.received_drops for sample in rows]
+        dropped = sum(max(0, later - earlier) for earlier, later in pairwise(drops))
         costs.append(
             InterfaceCost(
-                node=node,
-                interface=interface,
-                intervals=max(0, len(rows) - 1),
-                sent=_median(rates["sent_bytes"]),
-                received=_median(rates["received_bytes"]),
-                dropped=sum(max(0, later - earlier) for earlier, later in pairwise(drops)),
+                node,
+                interface,
+                max(0, len(rows) - 1),
+                _median(rates["sent_bytes"]),
+                _median(rates["received_bytes"]),
+                dropped,
             )
         )
     return tuple(costs)
@@ -192,22 +179,15 @@ def _memory_breakdowns(samples, costs):
         metrics = {s.metric for s in on_node}
         used = used_by_node.get(node)
         attributed = sum(median for _, _, median in processes if median is not None)
-        breakdowns.append(
-            MemoryBreakdown(
-                node=node,
-                metric=metrics.pop() if len(metrics) == 1 else "mixed",
-                processes=tuple(processes),
-                node_used=used,
-                attributed=attributed,
-                unattributed=None if used is None else max(0.0, used - attributed),
-            )
-        )
+        unattributed = None if used is None else max(0.0, used - attributed)
+        metric = metrics.pop() if len(metrics) == 1 else "mixed"
+        breakdowns.append(MemoryBreakdown(node, metric, tuple(processes), used, attributed, unattributed))
     return tuple(breakdowns)
 
 
 def _stepped(pairs):
     offsets = [moment.timestamp() - millis / 1000.0 for moment, millis in pairs]
-    return max(offsets, default=0.0) - min(offsets, default=0.0) > LARGEST_CREDIBLE_CLOCK_SPREAD_SECONDS
+    return max(offsets, default=0.0) - min(offsets, default=0.0) > CLOCK_SPREAD_SECONDS
 
 
 def _stable(mine, recovered, closes, status):
@@ -259,7 +239,7 @@ def _convergence(observations, ordered):
     on_sender = sorted(
         (s for s in states if s.layer == "endpoints" and s.node == sender), key=attrgetter("observed_at")
     )
-    ever_listed = {a.pod for s in states if s.layer == "endpoints" for a in s.endpoint_addresses if a.pod}
+    ever_listed = {i["pod"] for s in states if s.layer == "endpoints" for i in s.items if i.get("pod")}
     probe_stepped = _stepped((a.sent_at, a.monotonic_millis) for a in attempts)
     offsets = defaultdict(list)
     for s in states:
@@ -279,7 +259,7 @@ def _convergence(observations, ordered):
             fresh is not None
             and _seconds(attempt.sent_at, fresh.observed_at) <= ENDPOINT_VIEW_MAX_AGE_SECONDS
         ):
-            ready = {a.address for a in fresh.endpoint_addresses if a.ready and a.address}
+            ready = set(LAYER_KEYS["endpoints"](fresh))
         if ready is not None and attempt.responder_ip in ready:
             return "listed"
         return "wrong" if attempt.responder_pod not in ever_listed or ready is not None else "unknown"
@@ -309,9 +289,10 @@ def _convergence(observations, ordered):
             )
         post = [status(a) for a in mine if after(a.sent_at) and a.outcome == "success"]
         rows = {layer: (settle(layer, sender), settle(layer, window.target_node)) for layer in LAYER_KEYS}
-        return Ladder(
+        found = Ladder(
             window.repetition, window.target_node, *times, post.count("wrong"), post.count("unknown")
-        ), rows
+        )
+        return found, rows
 
     last = max([a.sent_at for a in attempts] + [s.observed_at for s in states])
     ends = [*(window.impaired_at for window in ordered[1:]), last]
@@ -326,10 +307,8 @@ def _convergence(observations, ordered):
         )
         for layer in LAYER_KEYS
     )
-    return ConvergenceSummary(
-        ladders,
-        median_of(found.t_first_success for found in ladders),
-        median_of(found.t_first_correct for found in ladders),
-        median_of(found.t_stable for found in ladders),
-        layers,
+    medians = (
+        median_of(getattr(found, field) for found in ladders)
+        for field in ("t_first_success", "t_first_correct", "t_stable")
     )
+    return ConvergenceSummary(ladders, *medians, layers)
