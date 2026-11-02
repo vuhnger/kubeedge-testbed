@@ -1,23 +1,15 @@
 from __future__ import annotations
 
-import ipaddress
 from pathlib import Path
 from typing import Annotated, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-CLOUD_ROLE = "cloud"
-EDGE_ROLE = "edge"
-ROLE_LABEL = "testbed.thesis.uio.no/role"
-TRAFFIC_ROLE_LABEL = "testbed.thesis.uio.no/traffic-role"
-SSH_USER_BY_ROLE = {CLOUD_ROLE: "debian", EDGE_ROLE: "root"}
-TOPOLOGY_FILE = "topology.yaml"
+SSH_USER = {"cloud": "debian", "edge": "root"}
+LABEL = "testbed.thesis.uio.no/"
 ADDRESSES_FILE = "infra/ansible/inventory/exp.addresses.yaml"
 DEFAULT_STACK = "edgemesh"
-PROBE_STACKS = ("edgemesh",)
-SHORTEST_HOLD_SECONDS = 15
-LONGEST_HOLD_SECONDS = 600
 
 
 def read_versions(root: Path) -> dict:
@@ -25,60 +17,37 @@ def read_versions(root: Path) -> dict:
 
 
 def read_topology(root: Path) -> dict:
-    topology = yaml.safe_load((root / TOPOLOGY_FILE).read_text())
-    nodes = topology["nodes"]
-    roles = [node.get("role") for node in nodes.values()]
-    if roles.count(CLOUD_ROLE) != 1:
-        raise ValueError(f"{TOPOLOGY_FILE}: expected exactly one node with role '{CLOUD_ROLE}'")
-    if EDGE_ROLE not in roles:
-        raise ValueError(f"{TOPOLOGY_FILE}: expected at least one node with role '{EDGE_ROLE}'")
-    for name, node in nodes.items():
-        if node.get("role") not in SSH_USER_BY_ROLE:
-            raise ValueError(f"{TOPOLOGY_FILE}: node '{name}' has unknown role '{node.get('role')}'")
-        if "flavor" not in node:
-            raise ValueError(f"{TOPOLOGY_FILE}: node '{name}' is missing a flavor")
-    traffic = {node.get("traffic") for node in nodes.values()}
-    if ("sender" in traffic) != ("receiver" in traffic):
-        raise ValueError(f"{TOPOLOGY_FILE}: 'traffic' has a sender or receiver without a counterpart")
+    topology = yaml.safe_load((root / "topology.yaml").read_text())
+    roles = [node["role"] for node in topology["nodes"].values()]
+    if roles.count("cloud") != 1 or set(roles) - set(SSH_USER):
+        raise ValueError("topology.yaml needs exactly one cloud node and only cloud and edge roles")
     return topology
 
 
 def cloud_node(topology: dict) -> str:
-    return next(name for name, node in topology["nodes"].items() if node["role"] == CLOUD_ROLE)
+    return next(name for name, node in topology["nodes"].items() if node["role"] == "cloud")
 
 
 def addresses_from_servers(servers: list[dict], topology: dict) -> dict[str, str]:
     nodes = topology["nodes"]
-    names = [server["Name"] for server in servers if server["Name"] in nodes]
-    repeated = sorted({name for name in names if names.count(name) > 1})
-    if repeated:
-        raise ValueError(f"OpenStack lists {repeated} more than once; destroy the old stack first")
-    missing = sorted(set(nodes) - set(names))
-    if missing:
-        raise ValueError(f"OpenStack has no server named {missing}; run 'uv run testbed up'")
+    ours = [server for server in servers if server["Name"] in nodes]
+    names = [server["Name"] for server in ours]
+    if len(set(names)) != len(names) or set(names) != set(nodes):
+        raise ValueError(f"OpenStack lists {sorted(names)} for the nodes {sorted(nodes)}; run 'testbed up'")
     addresses = {}
-    for server in servers:
-        if server["Name"] in nodes:
-            listed = server["Networks"].get(topology["network"], [])
-            ipv4 = [
-                address
-                for address in listed
-                if isinstance(ipaddress.ip_address(address), ipaddress.IPv4Address)
-            ]
-            if not ipv4:
-                raise ValueError(f"{server['Name']} has no IPv4 address on {topology['network']}")
-            addresses[server["Name"]] = ipv4[0]
+    for server in ours:
+        ipv4 = [address for address in server["Networks"].get(topology["network"], []) if ":" not in address]
+        if not ipv4:
+            raise ValueError(f"{server['Name']} has no IPv4 address on {topology['network']}")
+        addresses[server["Name"]] = ipv4[0]
     return addresses
 
 
 def read_addresses(root: Path, topology: dict) -> dict[str, str]:
     path = root / ADDRESSES_FILE
-    if not path.exists():
-        raise ValueError(f"{path} is missing; run 'uv run testbed addresses'")
-    addresses = yaml.safe_load(path.read_text()) or {}
-    missing = sorted(set(topology["nodes"]) - set(addresses))
-    if missing:
-        raise ValueError(f"{path} has no address for {missing}; run 'uv run testbed addresses'")
+    addresses = (yaml.safe_load(path.read_text()) if path.exists() else None) or {}
+    if set(topology["nodes"]) - set(addresses):
+        raise ValueError(f"{path} lacks an address for a node; run 'uv run testbed up'")
     return {name: addresses[name] for name in topology["nodes"]}
 
 
@@ -87,34 +56,30 @@ def ansible_inventory(topology: dict, addresses: dict[str, str]) -> dict:
         return {
             name: {
                 "ansible_host": addresses[name],
-                "ansible_user": SSH_USER_BY_ROLE[role],
+                "ansible_user": SSH_USER[role],
                 "testbed_labels": {
-                    ROLE_LABEL: role,
-                    **({TRAFFIC_ROLE_LABEL: node["traffic"]} if "traffic" in node else {}),
+                    LABEL + "role": role,
+                    **({LABEL + "traffic-role": node["traffic"]} if "traffic" in node else {}),
                 },
             }
             for name, node in topology["nodes"].items()
             if node["role"] == role
         }
 
-    jump = f"{SSH_USER_BY_ROLE[CLOUD_ROLE]}@{addresses[cloud_node(topology)]}"
+    jump = f"{SSH_USER['cloud']}@{addresses[cloud_node(topology)]}"
     edge_vars = {"ansible_ssh_common_args": f"-o ProxyJump={jump} -o StrictHostKeyChecking=accept-new"}
-    return {
-        "all": {
-            "children": {
-                CLOUD_ROLE: {"hosts": hosts(CLOUD_ROLE)},
-                EDGE_ROLE: {"hosts": hosts(EDGE_ROLE), "vars": edge_vars},
-            }
-        }
-    }
+    children = {"cloud": {"hosts": hosts("cloud")}, "edge": {"hosts": hosts("edge"), "vars": edge_vars}}
+    return {"all": {"children": children}}
 
 
-class Partition(BaseModel):
+class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+
+class Partition(Strict):
     kind: Literal["partition"]
     node: str
-    hold_seconds: int = Field(ge=SHORTEST_HOLD_SECONDS, le=LONGEST_HOLD_SECONDS)
+    hold_seconds: int = Field(ge=15, le=600)
     recover_seconds: int = Field(ge=1)
 
     @property
@@ -122,9 +87,7 @@ class Partition(BaseModel):
         return self.hold_seconds + self.recover_seconds
 
 
-class PodChurn(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
+class PodChurn(Strict):
     kind: Literal["pod-churn"]
     node: str
     pods: str
@@ -136,9 +99,7 @@ class PodChurn(BaseModel):
         return self.ready_timeout_seconds + self.recover_seconds
 
 
-class Experiment(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
+class Experiment(Strict):
     stack: str
     traffic: Literal["probe", "mgen", "none"]
     repetitions: int = Field(default=1, ge=1)
@@ -152,7 +113,7 @@ class Experiment(BaseModel):
                 raise ValueError("an idle experiment takes a baseline_seconds and nothing else")
         elif not self.fault:
             raise ValueError(f"{self.traffic} traffic needs a fault to measure")
-        if self.traffic == "probe" and self.stack not in PROBE_STACKS:
+        if self.traffic == "probe" and self.stack != DEFAULT_STACK:
             raise ValueError(f"the probe has no definition under stack '{self.stack}'")
         return self
 
@@ -162,6 +123,6 @@ def read_experiment(path: Path, topology: dict) -> Experiment:
         experiment = Experiment.model_validate(yaml.safe_load(path.read_text()))
     except ValidationError as error:
         raise ValueError(f"{path}: {error}") from error
-    if experiment.fault and topology["nodes"].get(experiment.fault.node, {}).get("role") != EDGE_ROLE:
+    if experiment.fault and topology["nodes"].get(experiment.fault.node, {}).get("role") != "edge":
         raise ValueError(f"{path}: fault node '{experiment.fault.node}' is not an edge node")
     return experiment
