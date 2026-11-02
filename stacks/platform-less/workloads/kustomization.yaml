@@ -1,0 +1,16 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../../workloads
+
+patches:
+  - target:
+      labelSelector: testbed.thesis.uio.no/traffic-endpoint=mgen
+    patch: |
+      - op: add
+        path: /spec/template/spec/hostNetwork
+        value: true
+      - op: add
+        path: /spec/template/spec/dnsPolicy
+        value: Default

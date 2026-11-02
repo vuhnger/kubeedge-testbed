@@ -10,15 +10,26 @@ import tempfile
 from pathlib import Path
 
 import yaml
+from orchestrator.remote import RunError, load_environment
 
-from .topology import ADDRESSES_FILE, addresses_from_servers, ansible_inventory, read_topology
+from .arms import DEFAULT_ARM
+from .cluster import cloud_config, deploy, flux_documents, install_flux, pushed_head
+from .topology import (
+    ADDRESSES_FILE,
+    addresses_from_servers,
+    ansible_inventory,
+    read_topology,
+    read_versions,
+)
 
 OPENSTACK_TIMEOUT = 120
 TERRAFORM = ("terraform", "-chdir=infra/terraform")
+REQUIRED_TOOLS = ("terraform", "openstack", "ansible-playbook", "gh")
+ENVIRONMENT = "exp"
 
 
 def _versions(root: Path) -> None:
-    for section, values in yaml.safe_load((root / "versions.yaml").read_text()).items():
+    for section, values in read_versions(root).items():
         for key, value in values.items():
             print(f"{section}_{key}".upper() + f"={shlex.quote(str(value))}")
 
@@ -47,18 +58,28 @@ def _stream(argv: list[str], cwd: Path | None = None) -> None:
 
 
 def _up(root: Path, topology: dict) -> None:
-    missing = [tool for tool in ("terraform", "openstack", "ansible-playbook") if not shutil.which(tool)]
+    missing = [tool for tool in REQUIRED_TOOLS if not shutil.which(tool)]
     if missing:
-        raise ValueError(f"{missing} not found; run 'brew install terraform openstackclient' and 'uv sync'")
+        raise ValueError(
+            f"{missing} not found; run 'brew install terraform openstackclient gh' and 'uv sync'"
+        )
+    commit = pushed_head(root)
     _stream([*TERRAFORM, "init", "-input=false"])
     _stream([*TERRAFORM, "apply"])
     addresses = _write_addresses(root, topology)
     for address in addresses.values():
         subprocess.run(["ssh-keygen", "-R", address], capture_output=True, check=False)
+    versions = read_versions(root)
     with tempfile.NamedTemporaryFile("w", suffix=".json") as inventory:
         json.dump(ansible_inventory(topology, addresses), inventory)
         inventory.flush()
-        _stream(["ansible-playbook", "site.yaml", "-i", inventory.name], cwd=root / "infra/ansible")
+        playbook = ["ansible-playbook", "site.yaml", "-i", inventory.name, "--limit"]
+        _stream([*playbook, "cloud"], cwd=root / "infra/ansible")
+        environment = load_environment(root, ENVIRONMENT)
+        install_flux(environment, root, versions)
+        documents = flux_documents(root, versions, DEFAULT_ARM, commit)
+        deploy(environment, [*cloud_config(topology, addresses), *documents])
+        _stream([*playbook, "edge"], cwd=root / "infra/ansible")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -76,7 +97,7 @@ def main(argv: list[str] | None = None) -> int:
             _write_addresses(root, topology)
         else:
             _up(root, topology)
-    except ValueError as error:
+    except (ValueError, RunError) as error:
         print(error, file=sys.stderr)
         return 1
     return 0

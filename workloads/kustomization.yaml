@@ -1,0 +1,19 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - namespace.yaml
+  - mgen-receiver.yaml
+  - mgen-sender.yaml
+  - collect.yaml
+  - echo.yaml
+  - probe.yaml
+  - state.yaml
+
+configMapGenerator:
+  - name: mgen-scripts
+    namespace: testbed-system
+    files:
+      - mgen-scripts/constant-udp.mgn
+      - mgen-scripts/constant-tcp.mgn
+      - mgen-scripts/receiver.mgn

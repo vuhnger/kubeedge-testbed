@@ -30,12 +30,12 @@
       set -o pipefail;
       curl --fail --silent --show-error --location --retry 5 --retry-delay 5 --max-time 300
       https://get.k3s.io
-      | INSTALL_K3S_VERSION={{ k3s.version }}
+      | INSTALL_K3S_VERSION={{ k3s.kubernetes }}+{{ k3s.release }}
       INSTALL_K3S_EXEC="server --disable traefik --disable servicelb --write-kubeconfig-mode 0640 --node-label testbed.thesis.uio.no/role=cloud"
       sh -
   args:
     executable: /bin/bash
-  when: k3s.version not in (installed_k3s.stdout | default(''))
+  when: k3s.kubernetes not in (installed_k3s.stdout | default(''))
   changed_when: true
 
 - name: Let the API server dial KubeEdge stream ports directly
@@ -64,22 +64,6 @@
   delay: 20
   until: node_ready.rc == 0
 
-- name: Ensure the workload namespace exists
-  ansible.builtin.shell:
-    cmd: >
-      set -o pipefail;
-      k3s kubectl create namespace testbed-system --dry-run=client --output=yaml
-      | k3s kubectl apply --filename -
-  args:
-    executable: /bin/bash
-  register: namespace_applied
-  changed_when: "'created' in namespace_applied.stdout"
-
-- name: Require a GitHub token for the Flux bootstrap
-  ansible.builtin.assert:
-    that: lookup('env', 'GITHUB_TOKEN') | length > 0
-    fail_msg: Export GITHUB_TOKEN before running this playbook, for example GITHUB_TOKEN=$(gh auth token).
-
 - name: Install the Flux CLI at the pinned version
   ansible.builtin.shell:
     cmd: >
@@ -89,28 +73,3 @@
   args:
     executable: /bin/bash
     creates: /usr/local/bin/flux
-
-- name: Check whether Flux is already reconciling this repository
-  ansible.builtin.command:
-    cmd: k3s kubectl wait gitrepository/flux-system --namespace flux-system --for=condition=Ready --timeout=5s
-  register: flux_source_ready
-  changed_when: false
-  failed_when: false
-
-- name: Bootstrap Flux against the environment directory
-  when: flux_source_ready.rc != 0
-  ansible.builtin.command:
-    cmd: >
-      flux bootstrap github
-      --owner={{ flux_github_owner }}
-      --repository={{ flux_github_repository }}
-      --branch=main
-      --path=clusters/exp
-      --personal
-      --timeout=10m
-  environment:
-    GITHUB_TOKEN: "{{ lookup('env', 'GITHUB_TOKEN') }}"
-    KUBECONFIG: /etc/rancher/k3s/k3s.yaml
-  register: bootstrap
-  changed_when: "'components are up to date' not in bootstrap.stdout"
-  no_log: true

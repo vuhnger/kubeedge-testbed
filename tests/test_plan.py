@@ -8,7 +8,7 @@ from orchestrator.plan import PlanError, load_plan
 
 ROOT = Path(__file__).resolve().parents[1]
 EXPERIMENT_FILES = sorted((ROOT / "experiments").glob("*.yaml"))
-MGEN_DIRECTORY = ROOT / "workloads" / "base" / "mgen"
+WORKLOADS = ROOT / "workloads"
 
 CYCLE = {"target_node": "exp-edge-2", "hold_seconds": 5, "recover_seconds": 5}
 PLAN = {
@@ -76,11 +76,11 @@ def test_a_committed_plan_loads_and_uses_a_script_of_its_own_protocol(path: Path
     if traffic["kind"] != "mgen":
         return
 
-    generators = yaml.safe_load((MGEN_DIRECTORY / "kustomization.yaml").read_text())["configMapGenerator"]
+    generators = yaml.safe_load((WORKLOADS / "kustomization.yaml").read_text())["configMapGenerator"]
     shipped = {
         Path(file).name for entry in generators if entry["name"] == "mgen-scripts" for file in entry["files"]
     }
     assert traffic["script"] in shipped
-    lines = (MGEN_DIRECTORY / "scripts" / traffic["script"]).read_text().splitlines()
+    lines = (WORKLOADS / "mgen-scripts" / traffic["script"]).read_text().splitlines()
     declared = next(words[3] for words in map(str.split, lines) if len(words) > 3 and words[1] == "ON")
     assert declared == traffic["protocol"]
