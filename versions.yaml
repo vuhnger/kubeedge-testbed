@@ -28,5 +28,5 @@ vm_images:
   edge: openwrt-25.12.5-x86-64-2a1d51212f6e
 
 workload_images:
-  mgen: sha-4f4cec6
-  service_probe: sha-1e86aeb
+  mgen: sha-302c50f
+  service_probe: sha-302c50f
