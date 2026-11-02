@@ -7,16 +7,11 @@ modules:
     enable: true
     heartbeat: 15
     httpServer: https://{{ cloudhub_address }}:10002
-    token: {{ join_token }}
+    token: {{ edge_node_join_token.stdout | trim }}
     tlsCaFile: /etc/kubeedge/ca/rootCA.crt
     tlsCertFile: /etc/kubeedge/certs/server.crt
     tlsPrivateKeyFile: /etc/kubeedge/certs/server.key
-    websocket:
-      enable: true
-      handshakeTimeout: 30
-      readDeadline: 15
-      server: {{ cloudhub_address }}:10000
-      writeDeadline: 15
+    websocket: {enable: true, handshakeTimeout: 30, readDeadline: 15, writeDeadline: 15, server: "{{ cloudhub_address }}:10000"}
   edged:
     enable: true
     hostnameOverride: {{ inventory_hostname }}
@@ -28,15 +23,10 @@ modules:
     enable: true
     handshakeTimeout: 30
     readDeadline: 15
+    writeDeadline: 15
     server: {{ cloudhub_address }}:10004
     tlsTunnelCAFile: /etc/kubeedge/ca/rootCA.crt
     tlsTunnelCertFile: /etc/kubeedge/certs/server.crt
     tlsTunnelPrivateKeyFile: /etc/kubeedge/certs/server.key
-    writeDeadline: 15
-  metaManager:
-    enable: true
-    metaServer:
-      enable: true
-  eventBus:
-    enable: true
-    mqttMode: 2
+  metaManager: {enable: true, metaServer: {enable: true}}
+  eventBus: {enable: true, mqttMode: 2}

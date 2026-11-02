@@ -4,50 +4,33 @@
       set -o pipefail;
       k3s kubectl get secret tokensecret --namespace kubeedge
       --output jsonpath='{.data.tokendata}' | base64 -d
-  args:
     executable: /bin/bash
   delegate_to: "{{ groups['cloud'] | first }}"
   become: true
-  register: join_token
+  register: edge_node_join_token
   changed_when: false
   run_once: true
   no_log: true
-  failed_when: false
-  until: join_token.stdout | default('') | length > 20
+  until: edge_node_join_token.stdout | length > 20
   retries: 30
   delay: 10
 
-- name: Fail when CloudCore has not issued a token yet
-  ansible.builtin.assert:
-    that: join_token.stdout | default('') | length > 20
-    fail_msg: CloudCore issued no tokensecret within 300s, check that the platform kustomization reconciled.
-
-- name: Point the container runtime at the OpenWrt CNI plugin directory
-  ansible.builtin.raw: mkdir -p /opt/cni /etc/cni/net.d; [ -e /opt/cni/bin ] || ln -s /usr/lib/cni /opt/cni/bin
-  changed_when: false
-
-- name: Give the node a non loopback resolver so EdgeDNS can build its corefile
+- name: Prepare the CNI directory, resolver, spool directories and spool file
   ansible.builtin.raw: |
+    mkdir -p /opt/cni /etc/cni/net.d
+    [ -e /opt/cni/bin ] || ln -s /usr/lib/cni /opt/cni/bin
     upstream=$(sed -n 's/^nameserver \(.*\)$/\1/p' /tmp/resolv.conf.d/resolv.conf.auto | grep -vE '^(127\.|::1)' | head -2)
     [ -n "${upstream}" ] || { echo "no upstream resolver on this node" >&2; exit 1; }
     rm -f /etc/resolv.conf
     for server in ${upstream}; do echo "nameserver ${server}" >> /etc/resolv.conf; done
-  changed_when: false
-
-- name: Let the workloads that do not run as root write their spools
-  ansible.builtin.raw: |
     for directory in /srv/testbed /srv/testbed/mgen /srv/testbed/probe; do
       mkdir -p "${directory}" && chown 65532:65532 "${directory}"
     done
-  changed_when: false
-
-- name: Give the samplers that run as root a spool file they can append to without DAC_OVERRIDE
-  ansible.builtin.raw: touch /srv/testbed/convergence.ndjson && chown 0:0 /srv/testbed/convergence.ndjson && chmod 0644 /srv/testbed/convergence.ndjson
+    touch /srv/testbed/convergence.ndjson && chown 0:0 /srv/testbed/convergence.ndjson && chmod 0644 /srv/testbed/convergence.ndjson
   changed_when: false
 
 - name: Empty a spool that outgrows 200 MiB so the samplers never fill the root filesystem
   ansible.builtin.raw: |
-    set -e
     mkdir -p /etc/crontabs
     printf '%s %s %s\n' '*/10 * * * *' \
       'for spool in /srv/testbed/*.ndjson; do { [ "$(readlink /proc/$$/fd/3)" != "$spool" ] ||' \
@@ -60,121 +43,71 @@
 - name: Open the EdgeMesh tunnel and the host network MGEN port to the other testbed nodes
   ansible.builtin.raw: |
     wanted="{{ testbed_peers | join(' ') }}"
-    if [ -z "${wanted}" ]; then
-      echo "no peer addresses to allow, refusing to open {{ item.name }} to everyone" >&2
-      exit 1
-    fi
+    [ -n "${wanted}" ] || { echo "no peer addresses, refusing to open {{ item.name }} to everyone" >&2; exit 1; }
     index=$(uci show firewall | sed -n "s/^firewall\.@rule\[\([0-9]*\)\]\.name='{{ item.name }}'$/\1/p")
     [ -z "${index}" ] || uci -q delete firewall.@rule[${index}]
-    uci -q batch <<UCI
-    add firewall rule
-    set firewall.@rule[-1].name='{{ item.name }}'
-    set firewall.@rule[-1].src='wan'
-    set firewall.@rule[-1].proto='{{ item.proto }}'
-    set firewall.@rule[-1].dest_port='{{ item.port }}'
-    set firewall.@rule[-1].target='ACCEPT'
-    UCI
-    for peer in ${wanted}; do
-      uci add_list firewall.@rule[-1].src_ip="${peer}"
-    done
+    uci add firewall rule
+    uci set firewall.@rule[-1].name='{{ item.name }}'
+    uci set firewall.@rule[-1].src='wan'
+    uci set firewall.@rule[-1].proto='{{ item.proto }}'
+    uci set firewall.@rule[-1].dest_port='{{ item.port }}'
+    uci set firewall.@rule[-1].target='ACCEPT'
+    for peer in ${wanted}; do uci add_list firewall.@rule[-1].src_ip="${peer}"; done
     uci commit firewall
     /etc/init.d/firewall reload > /dev/null 2>&1
   vars:
     testbed_peers: >-
       {{ groups['all']
          | map('extract', hostvars, 'ansible_host')
-         | reject('equalto', hostvars[inventory_hostname].ansible_host)
+         | reject('equalto', ansible_host)
          | list }}
   loop:
     - {name: Allow-EdgeMesh-Tunnel, proto: tcp, port: 20006}
     - {name: Allow-MGEN-Host-Network, proto: udp, port: 5001}
   changed_when: false
 
-- name: Write the edgecore configuration
-  vars:
-    cloudhub_address: "{{ hostvars[groups['cloud'] | first].ansible_host }}"
+- name: Write the edgecore configuration and start edgecore
   ansible.builtin.raw: |
     mkdir -p /etc/kubeedge/config
-    cat > /etc/kubeedge/config/edgecore.yaml.new <<'EDGECORE'
-    {{ lookup('template', 'edgecore.yaml.j2', template_vars={'cloudhub_address': cloudhub_address, 'join_token': join_token.stdout | trim}) }}
+    cat > /etc/kubeedge/config/edgecore.yaml <<'EDGECORE'
+    {{ lookup('template', 'edgecore.yaml.j2') }}
     EDGECORE
-    grep -v '^    token: ' /etc/kubeedge/config/edgecore.yaml.new > /etc/kubeedge/config/edgecore.yaml.rendered.new
-    if [ -f /etc/kubeedge/config/edgecore.yaml ] && cmp -s /etc/kubeedge/config/edgecore.yaml.rendered.new /etc/kubeedge/config/edgecore.yaml.rendered; then
-      rm /etc/kubeedge/config/edgecore.yaml.new /etc/kubeedge/config/edgecore.yaml.rendered.new
-      echo unchanged
-    else
-      mv /etc/kubeedge/config/edgecore.yaml.new /etc/kubeedge/config/edgecore.yaml
-      mv /etc/kubeedge/config/edgecore.yaml.rendered.new /etc/kubeedge/config/edgecore.yaml.rendered
-      echo written
-    fi
-  register: edgecore_config
-  changed_when: "'written' in edgecore_config.stdout"
+    /etc/init.d/edgecore enable
+    pidof edgecore > /dev/null || /etc/init.d/edgecore start
+  vars:
+    cloudhub_address: "{{ hostvars[groups['cloud'] | first].ansible_host }}"
+  changed_when: false
   no_log: true
-
-- name: Enable and start edgecore
-  ansible.builtin.raw: /etc/init.d/edgecore enable; pidof edgecore > /dev/null || /etc/init.d/edgecore start
-  changed_when: false
-
-- name: Wait for the node to appear in the cluster
-  ansible.builtin.command:
-    cmd: k3s kubectl get node {{ inventory_hostname }} --output name
-  delegate_to: "{{ groups['cloud'] | first }}"
-  become: true
-  register: node_registered
-  changed_when: false
-  retries: 12
-  delay: 10
-  until: node_registered.rc == 0
 
 - name: Read the pod CIDR the control plane assigned
   ansible.builtin.command:
     cmd: k3s kubectl get node {{ inventory_hostname }} --output jsonpath={.spec.podCIDR}
   delegate_to: "{{ groups['cloud'] | first }}"
   become: true
-  register: assigned_pod_cidr
+  register: edge_node_pod_cidr
   changed_when: false
-  failed_when: assigned_pod_cidr.stdout | length == 0
+  until: edge_node_pod_cidr.rc == 0 and edge_node_pod_cidr.stdout | length > 0
+  retries: 12
+  delay: 10
 
 - name: Bind dnsmasq only to the management networks
   ansible.builtin.raw: |
-    wanted=$(uci show network | sed -n "s/^network\.\(mgmt[0-9]*\)=interface$/\1/p" | tr '\n' ' ')
-    if [ -z "${wanted}" ]; then
-      echo "no mgmt network found, refusing to leave dnsmasq bound to everything" >&2
-      exit 1
-    fi
-    current=$(uci -q get dhcp.@dnsmasq[0].interface | tr '\n' ' ')
-    if [ "${current}" = "${wanted}" ]; then
-      echo unchanged
-      exit 0
-    fi
+    wanted=$(uci show network | sed -n "s/^network\.\(mgmt[0-9]*\)=interface$/\1/p")
+    [ -n "${wanted}" ] || { echo "no mgmt network found, refusing to leave dnsmasq bound to everything" >&2; exit 1; }
     uci -q delete dhcp.@dnsmasq[0].interface
-    for network in ${wanted}; do
-      uci add_list dhcp.@dnsmasq[0].interface="${network}"
-    done
+    for network in ${wanted}; do uci add_list dhcp.@dnsmasq[0].interface="${network}"; done
     uci set dhcp.@dnsmasq[0].nonwildcard='1'
     uci commit dhcp
     /etc/init.d/dnsmasq restart
-    echo changed
-  register: dnsmasq_scope
-  changed_when: "'changed' in dnsmasq_scope.stdout_lines"
+  changed_when: false
 
-- name: Write the CNI configuration
+- name: Write the CNI configuration and restart edgecore to load it
   ansible.builtin.raw: |
-    mkdir -p /etc/cni/net.d
-    cat > /etc/cni/net.d/10-testbed-bridge.conflist.new <<'CNI'
-    {{ lookup('template', 'cni-bridge.conflist.j2', template_vars={'pod_cidr': assigned_pod_cidr.stdout}) }}
+    cat > /etc/cni/net.d/10-testbed-bridge.conflist <<'CNI'
+    {"cniVersion": "1.0.0", "name": "testbed", "plugins": [
+      {"type": "bridge", "bridge": "cni0", "isDefaultGateway": true, "forceAddress": false, "ipMasq": false,
+       "hairpinMode": true, "ipam": {"type": "host-local", "ranges": [[{"subnet": "{{ edge_node_pod_cidr.stdout }}"}]]}},
+      {"type": "portmap", "capabilities": {"portMappings": true}}]}
     CNI
-    if cmp -s /etc/cni/net.d/10-testbed-bridge.conflist.new /etc/cni/net.d/10-testbed-bridge.conflist; then
-      rm /etc/cni/net.d/10-testbed-bridge.conflist.new
-      echo unchanged
-    else
-      mv /etc/cni/net.d/10-testbed-bridge.conflist.new /etc/cni/net.d/10-testbed-bridge.conflist
-      echo written
-    fi
-  register: cni_written
-  changed_when: "'written' in cni_written.stdout"
-
-- name: Restart edgecore so it picks up the CNI configuration
-  ansible.builtin.raw: /etc/init.d/edgecore restart
-  when: cni_written.changed or edgecore_config.changed
-  changed_when: true
+    /etc/init.d/edgecore restart
+  changed_when: false
