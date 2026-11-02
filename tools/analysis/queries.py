@@ -33,7 +33,7 @@ class MixedProtocols(ValueError):
         )
 
 
-RUN = "SELECT plan, environment, started_at, arm FROM experiment_run WHERE run_id = %s"
+RUN = "SELECT plan, environment, arm FROM experiment_run WHERE run_id = %s"
 
 PROTOCOLS = """
 SELECT DISTINCT protocol FROM flow_sample
@@ -68,7 +68,7 @@ def read_run(cursor, run_id: str, protocol: str | None = None) -> RunObservation
     described = cursor.fetchall()
     if not described:
         raise UnknownRun(run_id)
-    plan, environment, started_at, arm = described[0]
+    plan, environment, arm = described[0]
 
     if not protocol:
         cursor.execute(PROTOCOLS, (run_id,))
@@ -96,7 +96,6 @@ def read_run(cursor, run_id: str, protocol: str | None = None) -> RunObservation
         run_id=run_id,
         plan=plan,
         environment=environment,
-        started_at=started_at,
         sent=packets[0],
         received=packets[1],
         windows=_read(cursor, PartitionWindow, "run_window", "impaired_at", run_id),
