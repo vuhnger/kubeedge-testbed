@@ -3,7 +3,9 @@ from __future__ import annotations
 import contextlib
 import json
 import shutil
+import signal
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -68,6 +70,7 @@ class World:
         self.partitioned = False
         self.size = 0
         self.interrupt_on = ""
+        self.signal_on: tuple[str, ...] = ()
         self.not_ready_after_fault = False
         self.probe_outcomes = (SPOOL / "probe.ndjson").read_text()
         self.received = "".join(RECEIVED.format(i, i) for i in range(10))
@@ -99,6 +102,8 @@ class World:
         node = self.nodes_by_address[argv[-2].split("@")[1]]
         command = argv[-1]
         self.seen.append((node, command))
+        if any(text in command for text in self.signal_on):
+            signal.raise_signal(signal.SIGINT)
         if self.interrupt_on and self.interrupt_on in command:
             self.interrupt_on = ""
             with contextlib.suppress(CommandFailed):
@@ -154,10 +159,12 @@ class World:
 
 
 @pytest.fixture
-def world(monkeypatch, clock) -> World:
+def world(monkeypatch, clock) -> Iterator[World]:
     fake = World()
     monkeypatch.setattr(cluster, "run_command", fake)
-    return fake
+    handler = signal.getsignal(signal.SIGINT)
+    yield fake
+    signal.signal(signal.SIGINT, handler)
 
 
 @pytest.fixture
@@ -250,6 +257,20 @@ def test_pressing_ctrl_c_while_the_job_is_being_created_still_deletes_it(world, 
         run_experiment(repository, an_experiment(repository, PROBE_RUN))
 
     assert world.created is None
+
+
+def test_the_second_signal_uv_sends_for_one_ctrl_c_cannot_stop_the_cleanup(world, repository) -> None:
+    world.signal_on = ("netem-hold", "delete job", "cat /srv/testbed/probe")
+
+    try:
+        with pytest.raises(RunError, match="interrupted"):
+            run_experiment(repository, an_experiment(repository, PROBE_RUN))
+    except KeyboardInterrupt:
+        pytest.fail("a later SIGINT interrupted the cleanup")
+
+    assert the_record(repository)["finished_at"]
+    assert world.created is None
+    assert "edge-1.probe.ndjson" in collected(repository)
 
 
 def test_a_cluster_that_does_not_recover_fails_the_run_and_collects_it(world, repository) -> None:
