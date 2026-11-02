@@ -1,4 +1,4 @@
-.PHONY: generate check lint lint-python lint-shell lint-ansible lint-terraform lint-go fmt openwrt-publish provision schema ingest
+.PHONY: generate check lint lint-python lint-shell lint-ansible lint-terraform lint-go fmt openwrt-publish provision
 
 GO_MODULES := workloads/service-probe
 
@@ -48,12 +48,3 @@ provision:
 		-i inventory/$(ENV).addresses.yaml \
 		-e flux_github_owner=vuhnger \
 		-e flux_github_repository=kubeedge-testbed
-
-schema:
-	@test -n "$(ENV)" || (echo "usage: make schema ENV=exp" >&2; exit 1)
-	TESTBED_ENVIRONMENT=$(ENV) scripts/with-database.sh uv run orchestrator schema
-
-ingest:
-	@test -n "$(ENV)" || (echo "usage: make ingest ENV=exp RUN=results/<run-id>" >&2; exit 1)
-	@test -n "$(RUN)" || (echo "usage: make ingest ENV=exp RUN=results/<run-id>" >&2; exit 1)
-	TESTBED_ENVIRONMENT=$(ENV) scripts/with-database.sh uv run orchestrator ingest "$(RUN)"

@@ -7,16 +7,15 @@ import sys
 from pathlib import Path
 
 from analysis.metrics import analyse
-from analysis.queries import MixedProtocols, UnknownRun, read_run
 from analysis.report import as_markdown
+from analysis.results import ResultsError, read_run
 
 from . import remote
 from .plan import PlanError, load_plan
 from .remote import RunError, load_environment
 from .run import run_experiment
-from .store import StoreError, apply_schema, database_cursor, store_run
 
-EXPECTED_FAILURES = (PlanError, OSError, RunError, StoreError, UnknownRun, MixedProtocols)
+EXPECTED_FAILURES = (PlanError, OSError, RunError, ResultsError)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -37,14 +36,8 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("experiment", type=Path)
     run.set_defaults(handler=_run)
 
-    commands.add_parser("schema").set_defaults(handler=_apply_schema)
-
-    ingest = commands.add_parser("ingest")
-    ingest.add_argument("results_directory", type=Path)
-    ingest.set_defaults(handler=_ingest)
-
     report = commands.add_parser("analyse")
-    report.add_argument("run_id")
+    report.add_argument("results_directory", type=Path)
     report.add_argument("--output", type=Path, default=None)
     report.add_argument("--protocol", default=None)
     report.set_defaults(handler=_analyse)
@@ -67,25 +60,8 @@ def _run(arguments: argparse.Namespace) -> int:
     return 0
 
 
-def _apply_schema(_arguments: argparse.Namespace) -> int:
-    with database_cursor() as cursor:
-        apply_schema(cursor, Path.cwd())
-
-    sys.stdout.write("schema applied\n")
-    return 0
-
-
-def _ingest(arguments: argparse.Namespace) -> int:
-    with database_cursor() as cursor:
-        run_id = store_run(cursor, arguments.results_directory)
-
-    sys.stdout.write(f"stored {run_id}\n")
-    return 0
-
-
 def _analyse(arguments: argparse.Namespace) -> int:
-    with database_cursor() as cursor:
-        report = as_markdown(analyse(read_run(cursor, arguments.run_id, arguments.protocol)))
+    report = as_markdown(analyse(read_run(arguments.results_directory, arguments.protocol)))
     if arguments.output is None:
         sys.stdout.write(report)
         return 0
