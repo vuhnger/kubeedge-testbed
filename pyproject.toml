@@ -28,7 +28,6 @@ packages = ["tools/testbed", "tools/orchestrator", "tools/analysis"]
 
 [tool.ruff]
 line-length = 110
-target-version = "py312"
 
 [tool.ruff.lint]
 select = [
@@ -59,7 +58,7 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/*" = ["ARG", "PLC0415", "PLR2004"]
+"tests/*" = ["ARG", "PLR2004"]
 "tools/orchestrator/__main__.py" = ["PLC0415"]
 
 [dependency-groups]

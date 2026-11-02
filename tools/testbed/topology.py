@@ -106,14 +106,15 @@ def render(source: Path) -> tuple[dict[str, str], list[str]]:
     jump = f"{ssh['user_by_os'][cloud['os']]}@{{{{ hostvars['{cloud['name']}'].ansible_host }}}}"
     edge_vars = {"ansible_ssh_common_args": f"-o ProxyJump={jump} -o StrictHostKeyChecking=accept-new"}
     files = {
-        f"infra/ansible/inventory/{environment}.static.yaml": _dump(
+        f"infra/ansible/inventory/{environment}.static.yaml": marker
+        + _dump(
             {
                 "all": {
                     "children": {
                         CLOUD_ROLE: {"hosts": hosts(CLOUD_ROLE)},
                         EDGE_ROLE: {"hosts": hosts(EDGE_ROLE), "vars": edge_vars},
                     },
-                    "vars": {"testbed_generated_by": generated_by, "testbed_environment": environment},
+                    "vars": {"testbed_environment": environment},
                 }
             }
         )

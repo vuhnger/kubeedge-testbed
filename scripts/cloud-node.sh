@@ -1,5 +1,5 @@
 REPOSITORY_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-NAMESPACE="${TESTBED_NAMESPACE:-testbed-system}"
+NAMESPACE="testbed-system"
 
 cloud_address="$(cd "${REPOSITORY_ROOT}" && uv run python -c "
 from pathlib import Path

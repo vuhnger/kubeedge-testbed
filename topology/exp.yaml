@@ -7,7 +7,6 @@ ssh:
     debian: debian
 
 openstack:
-  region: osl
   availability_zone: osl-default-1
   network: dualStack
   cloud_image: GOLD Debian 12
@@ -15,7 +14,6 @@ openstack:
 
 cluster:
   advertise_address: 158.39.48.141
-  edge_node_limit: 10
   arm: edgemesh
 
 nodes:

@@ -3,7 +3,7 @@ set -euo pipefail
 
 REPOSITORY_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 QCOW2_PATH="${1:?usage: publish-openwrt-image.sh path/to/image.qcow2}"
-CLOUD="${OPENSTACK_CLOUD:-nrec}"
+CLOUD="nrec"
 
 eval "$(cd "${REPOSITORY_ROOT}" && uv run python -m testbed versions)"
 
