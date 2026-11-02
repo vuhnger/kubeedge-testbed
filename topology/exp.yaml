@@ -1,5 +1,4 @@
 environment: exp
-provider: openstack
 
 ssh:
   key_pair: testbed
