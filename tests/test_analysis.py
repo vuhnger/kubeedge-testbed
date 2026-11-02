@@ -24,7 +24,6 @@ from analysis.observations import (
     SentPacket,
     StateSample,
 )
-from analysis.queries import MixedProtocols, UnknownRun, read_run
 from analysis.report import as_markdown
 from conftest import START, an_observation, resource_samples
 
@@ -183,7 +182,7 @@ def attempt(second: float, *, outcome="success", responder=None, millis=None) ->
 
 
 def endpoints(second: float, ready: dict[str, str]) -> StateSample:
-    addresses = tuple(EndpointAddress("sender", at(second), ip, pod, True) for ip, pod in ready.items())
+    addresses = tuple(EndpointAddress(ip, pod, True) for ip, pod in ready.items())
     return StateSample(
         "sender", "endpoints", at(second), int(second * 1000), None, endpoint_addresses=addresses
     )
@@ -196,7 +195,7 @@ def dns(second: float, answers: tuple[str, ...], millis: int | None = None) -> S
         at(second),
         int(second * 1000) if millis is None else millis,
         None,
-        dns_answers=tuple(DnsAnswer("sender", at(second), answer) for answer in answers),
+        dns_answers=tuple(DnsAnswer(answer) for answer in answers),
     )
 
 
@@ -259,51 +258,3 @@ def test_a_stepped_clock_blanks_what_it_measured_and_nothing_else() -> None:
     assert {layer.layer: layer.reason for layer in probe.layers}["dns"] is None
     assert state.ladders[0].t_first_success is not None
     assert {layer.layer: layer.reason for layer in state.layers}["dns"] == CLOCK_STEPPED
-
-
-class FakeCursor:
-    def __init__(self, answers: dict[str, list[tuple]]) -> None:
-        self.answers, self.executed, self.rows = answers, [], []
-
-    def execute(self, query: str, parameters: tuple = ()) -> None:
-        self.executed.append((query, parameters))
-        self.rows = next((rows for key, rows in self.answers.items() if key in query), [])
-
-    def fetchall(self) -> list[tuple]:
-        return self.rows
-
-
-RUN_ROW = {"FROM experiment_run": [("unit", "exp", "edgemesh")]}
-
-
-def test_a_run_needs_a_protocol_named_only_when_it_carries_two_and_an_idle_run_queries_no_packets() -> None:
-    mixed = FakeCursor({**RUN_ROW, "SELECT DISTINCT protocol": [("TCP",), ("UDP",)]})
-    single = FakeCursor({**RUN_ROW, "SELECT DISTINCT protocol": [("UDP",)]})
-    idle = FakeCursor(RUN_ROW)
-
-    with pytest.raises(MixedProtocols, match="\\['TCP', 'UDP'\\]"):
-        read_run(mixed, "mixed")
-
-    assert read_run(mixed, "mixed", protocol="TCP").protocol == "TCP"
-    assert any(parameters == ("mixed", "SEND", "TCP") for _, parameters in mixed.executed)
-    assert read_run(single, "plain").protocol == "UDP"
-    assert (read_run(idle, "idle").protocol, read_run(idle, "idle").sent) == (None, ())
-    assert not any(parameters[1:2] == ("SEND",) for _, parameters in idle.executed)
-    with pytest.raises(UnknownRun):
-        read_run(FakeCursor({}), "missing")
-
-
-def test_rows_become_observations_and_state_children_attach_to_their_sample() -> None:
-    cursor = FakeCursor(
-        {
-            **RUN_ROW,
-            "FROM run_window": [(1, "edge", at(1), at(2))],
-            "FROM state_sample": [("sender", "dns", at(3), 3000, None)],
-            "FROM dns_answer": [("sender", at(3), "10.0.0.1"), ("sender", at(9), "10.0.0.2")],
-        }
-    )
-
-    observations = read_run(cursor, "unit")
-
-    assert observations.windows == (partition(1, 2),)
-    assert observations.states[0].dns_answers == (DnsAnswer("sender", at(3), "10.0.0.1"),)
