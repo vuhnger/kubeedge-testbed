@@ -237,6 +237,9 @@ type conntrackEntry struct {
 func conntrackLayer(root string, maxEntries int) layerResult {
 	entries := []conntrackEntry{}
 	err := scanLines(filepath.Join(root, "net/nf_conntrack"), func(line string) (bool, error) {
+		if !strings.Contains(line, "dport=") {
+			return true, nil
+		}
 		entry, err := parseConntrack(line)
 		if err != nil || !slices.Contains([]int{5001, 5002, 5003}, entry.Original.DestinationPort) {
 			return err == nil, err
