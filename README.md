@@ -8,34 +8,11 @@ EdgeMesh on OpenWrt-class edge nodes under repeated network partitions.
 ```sh
 uv sync
 uv run pytest -q
-uv run testbed generate     
-uv run testbed check       
 ```
 
 ## Deployment flow
 
 Push to `main`. CI builds the `mgen` and `service-probe` images and pushes them to GHCR (GitHub Container Registry), tagged `main` and with the commit SHA.
-
-## Auto-generated files
-
-These files are auto-generated from changes to the topology file:
-
-- `infra/terraform/envs/*/topology.auto.tfvars.json`
-- `infra/ansible/inventory/*.static.yaml`
-- `platform/overlays/*/cloudcore-values.yaml`
-- `workloads/overlays/*/generated/`
-
-## Generating topology files
-
-Both CI and the code reads auto-generated files, run this command after making changes to topology files:
-
-`uv run testbed generate`
-
-To ensure what's deployed is in sync with the topology, run this command:
-
-`uv run testbed check`
-
-It will tell you whether you forgot to run `uv run testbed generate` after editing the topology.
 
 ## Listing active servers in NREC
 

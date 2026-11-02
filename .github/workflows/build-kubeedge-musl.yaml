@@ -41,7 +41,7 @@ jobs:
           git clone --quiet --depth 1 --branch "${KUBEEDGE_VERSION}" \
             https://github.com/kubeedge/kubeedge.git "${RUNNER_TEMP}/kubeedge"
 
-      - name: build edgecore and keadm against musl with cgo
+      - name: build edgecore against musl with cgo
         run: |
           set -euo pipefail
           mkdir -p out
@@ -55,25 +55,23 @@ jobs:
                  -o "${GITHUB_WORKSPACE}/out/${binary}" "${package}" )
           }
           build edge ./cmd/edgecore edgecore
-          build keadm ./cmd/keadm keadm
 
-      - name: verify the binaries are statically linked
+      - name: verify edgecore is statically linked
         run: |
           set -euo pipefail
-          for binary in out/edgecore out/keadm; do
-            description="$(file "${binary}")"
-            echo "${description}"
-            case "${description}" in
-              *"statically linked"*) ;;
-              *) echo "${binary} is not statically linked" >&2; exit 1 ;;
-            esac
+          binary=out/edgecore
+          description="$(file "${binary}")"
+          echo "${description}"
+          case "${description}" in
+            *"statically linked"*) ;;
+            *) echo "${binary} is not statically linked" >&2; exit 1 ;;
+          esac
 
-            linkage="$(ldd "${binary}" 2>&1 || true)"
-            case "${linkage}" in
-              *"not a dynamic executable"*|*"statically linked"*) ;;
-              *) echo "${binary} still has dynamic dependencies: ${linkage}" >&2; exit 1 ;;
-            esac
-          done
+          linkage="$(ldd "${binary}" 2>&1 || true)"
+          case "${linkage}" in
+            *"not a dynamic executable"*|*"statically linked"*) ;;
+            *) echo "${binary} still has dynamic dependencies: ${linkage}" >&2; exit 1 ;;
+          esac
           sha256sum out/* > out/SHA256SUMS
           cat out/SHA256SUMS
 

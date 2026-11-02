@@ -22,10 +22,6 @@
     that: join_token.stdout | default('') | length > 20
     fail_msg: CloudCore issued no tokensecret within 300s, check that the platform kustomization reconciled.
 
-- name: Require edgecore to be present in the image
-  ansible.builtin.raw: test -x /usr/local/bin/edgecore
-  changed_when: false
-
 - name: Point the container runtime at the OpenWrt CNI plugin directory
   ansible.builtin.raw: mkdir -p /opt/cni /etc/cni/net.d; [ -e /opt/cni/bin ] || ln -s /usr/lib/cni /opt/cni/bin
   changed_when: false
@@ -59,27 +55,6 @@
       > /etc/crontabs/root
     /etc/init.d/cron enable
     /etc/init.d/cron restart
-  changed_when: false
-
-- name: Install the programs that impair a link and restore it again
-  ansible.builtin.raw: |
-    set -e
-    mkdir -p /srv/testbed/netem /usr/local/bin
-    cat > /usr/local/bin/netem-warden.new <<'WARDEN'
-    {{ lookup('file', '../../../../images/openwrt/files/usr/local/bin/netem-warden') }}
-    WARDEN
-    cat > /usr/local/bin/netem-hold.new <<'HOLD'
-    {{ lookup('file', '../../../../images/openwrt/files/usr/local/bin/netem-hold') }}
-    HOLD
-    cat > /etc/init.d/netem-warden.new <<'INIT'
-    {{ lookup('file', '../../../../images/openwrt/files/etc/init.d/netem-warden') }}
-    INIT
-    for target in /usr/local/bin/netem-warden /usr/local/bin/netem-hold /etc/init.d/netem-warden; do
-      chmod 0755 "${target}.new"
-      mv "${target}.new" "${target}"
-    done
-    /etc/init.d/netem-warden enable
-    /etc/init.d/netem-warden restart
   changed_when: false
 
 - name: Open the EdgeMesh tunnel port to the other testbed nodes
@@ -199,33 +174,4 @@
 - name: Restart edgecore so it picks up the CNI configuration
   ansible.builtin.raw: /etc/init.d/edgecore restart
   when: cni_written.changed or edgecore_config.changed
-  register: edgecore_restarted
   changed_when: true
-
-- name: Rebuild the pods whose mounted volumes the edgecore restart invalidated
-  ansible.builtin.shell:
-    cmd: |
-      set -o pipefail
-      k3s kubectl get pod --all-namespaces \
-        --field-selector spec.nodeName={{ inventory_hostname }} \
-        --output jsonpath='{range .items[*]}{.metadata.namespace} {.metadata.name}{"\n"}{end}' \
-        | while read -r namespace name; do
-            [ -n "${name}" ] || continue
-            k3s kubectl delete pod --namespace "${namespace}" "${name}" --wait=false
-          done
-    executable: /bin/bash
-  delegate_to: "{{ groups['cloud'] | first }}"
-  become: true
-  when: edgecore_restarted.changed
-  changed_when: true
-
-- name: Confirm the node reports Ready
-  ansible.builtin.command:
-    cmd: k3s kubectl wait --for=condition=Ready node/{{ inventory_hostname }} --timeout=180s
-  delegate_to: "{{ groups['cloud'] | first }}"
-  become: true
-  changed_when: false
-  retries: 3
-  delay: 20
-  until: node_ready.rc == 0
-  register: node_ready

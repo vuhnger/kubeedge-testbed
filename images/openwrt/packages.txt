@@ -1,5 +1,3 @@
-block-mount
-blockd
 ca-bundle
 chrony
 cni-plugins
@@ -36,7 +34,6 @@ kmod-sched
 kmod-sched-core
 kmod-tun
 kmod-veth
-losetup
 openssh-sftp-server
 runc
 socat
