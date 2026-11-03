@@ -22,7 +22,7 @@ management_source_cidrs = ["129.240.0.0/16", "193.157.0.0/16", "198.51.100.7/32"
 ## Commands
 
 ```sh
-uv run testbed up
+uv run testbed up # ! Only when nodes change or first time init
 uv run testbed run experiments/exp-probe-partition.yaml
 uv run testbed analyse results/<run-id>
 ```
