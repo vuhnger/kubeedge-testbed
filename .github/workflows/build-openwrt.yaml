@@ -15,6 +15,10 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [nrec-vm, router]
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v5
@@ -45,10 +49,10 @@ jobs:
           file "${RUNNER_TEMP}/kubeedge-binaries/edgecore" | tee /dev/stderr | grep -q "statically linked"
       - env:
           KUBEEDGE_BINARY_DIR: ${{ runner.temp }}/kubeedge-binaries
-        run: images/openwrt/build.sh
+        run: images/openwrt/build.sh --variant ${{ matrix.variant }}
       - uses: actions/upload-artifact@v7
         with:
-          name: openwrt-nrec-vm
+          name: openwrt-${{ matrix.variant }}
           path: images/openwrt/out/*
           retention-days: 30
           if-no-files-found: error
