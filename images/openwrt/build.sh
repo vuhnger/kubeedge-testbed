@@ -6,10 +6,27 @@ IMAGE_DIRECTORY="${REPOSITORY_ROOT}/images/openwrt"
 WORK_DIRECTORY="${IMAGE_DIRECTORY}/.build"
 OUTPUT_DIRECTORY="${IMAGE_DIRECTORY}/out"
 
+usage() {
+  echo "usage: build.sh --variant <nrec-vm|router>" >&2
+  exit 2
+}
+
+[[ "${1:-}" == "--variant" && -n "${2:-}" ]] || usage
+VARIANT="$2"
+
 eval "$(cd "${REPOSITORY_ROOT}" && uv run python -m testbed versions)"
 
-IMAGEBUILDER_OUTPUT="openwrt-${OPENWRT_RELEASE}-x86-64-generic-ext4-combined-efi.img.gz"
-PUBLISHED_ARTIFACT="openwrt-${OPENWRT_RELEASE}-x86-64-nrec.qcow2"
+case "${VARIANT}" in
+  nrec-vm)
+    IMAGEBUILDER_OUTPUT="openwrt-${OPENWRT_RELEASE}-x86-64-generic-ext4-combined-efi.img.gz"
+    PUBLISHED_ARTIFACT="openwrt-${OPENWRT_RELEASE}-x86-64-nrec.qcow2"
+    ;;
+  router)
+    IMAGEBUILDER_OUTPUT="openwrt-${OPENWRT_RELEASE}-x86-64-generic-ext4-combined.img.gz"
+    PUBLISHED_ARTIFACT="openwrt-${OPENWRT_RELEASE}-x86-64-router.img.gz"
+    ;;
+  *) usage ;;
+esac
 
 RELEASE_BASE_URL="https://downloads.openwrt.org/releases/${OPENWRT_RELEASE}/targets/${OPENWRT_TARGET}"
 ARCHIVE_PATH="${WORK_DIRECTORY}/${OPENWRT_IMAGEBUILDER_ARCHIVE}"
@@ -52,10 +69,14 @@ make --directory "${IMAGEBUILDER_DIRECTORY}" image \
   BIN_DIR="${WORK_DIRECTORY}/bin"
 
 BUILT_IMAGE="${WORK_DIRECTORY}/bin/${IMAGEBUILDER_OUTPUT}"
-RAW_IMAGE="${WORK_DIRECTORY}/${PUBLISHED_ARTIFACT%.qcow2}.img"
-gunzip --stdout "${BUILT_IMAGE}" > "${RAW_IMAGE}"
-qemu-img convert -f raw -O qcow2 "${RAW_IMAGE}" "${OUTPUT_DIRECTORY}/${PUBLISHED_ARTIFACT}"
-rm -f "${RAW_IMAGE}"
+if [[ "${VARIANT}" == "nrec-vm" ]]; then
+  RAW_IMAGE="${WORK_DIRECTORY}/${PUBLISHED_ARTIFACT%.qcow2}.img"
+  gunzip --stdout "${BUILT_IMAGE}" > "${RAW_IMAGE}"
+  qemu-img convert -f raw -O qcow2 "${RAW_IMAGE}" "${OUTPUT_DIRECTORY}/${PUBLISHED_ARTIFACT}"
+  rm -f "${RAW_IMAGE}"
+else
+  cp "${BUILT_IMAGE}" "${OUTPUT_DIRECTORY}/${PUBLISHED_ARTIFACT}"
+fi
 
 sha256sum "${OUTPUT_DIRECTORY}/${PUBLISHED_ARTIFACT}" > "${OUTPUT_DIRECTORY}/${PUBLISHED_ARTIFACT}.sha256"
 echo "built ${OUTPUT_DIRECTORY}/${PUBLISHED_ARTIFACT}"
