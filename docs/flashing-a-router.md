@@ -81,7 +81,7 @@ umount /mnt/ssd
 
 ### Rename the router
 
-Run this, then type `exit` and press Enter. When running from the stick, the name is saved on the stick and follows it to the next board.
+The routers are `replicator01`, `replicator04` and `replicator05`. Run this with the router's own name, then type `exit` and press Enter. When running from the stick, the name is saved on the stick, so set it again after moving the stick to another router.
 
 ```sh
 uci set system.@system[0].hostname='<name>' && uci commit system && /etc/init.d/system reload
