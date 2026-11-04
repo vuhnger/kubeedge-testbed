@@ -69,6 +69,16 @@ fault: {kind: partition, node: exp-edge-2, hold_seconds: 30, recover_seconds: 60
 ssh debian@<cloud-address> 'sudo k3s kubectl get node exp-edge-2 -w'
 ```
 
+## Opening a console via a serial cable
+
+Use [Screen](https://www.gnu.org/software/screen/):
+
+`screen /dev/cu.usbserial-2120 115200`
+
+At the prompt, check the release with `cat /etc/openwrt_release`.
+
+Check the disks with `cat /proc/partitions`.
+
 ## Licence
 
 MIT, see `LICENSE`. The artefacts this repository builds bundle software under
