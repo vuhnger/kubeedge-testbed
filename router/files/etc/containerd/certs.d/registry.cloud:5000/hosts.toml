@@ -1,0 +1,4 @@
+server = "http://registry.cloud:5000"
+
+[host."http://registry.cloud:5000"]
+  capabilities = ["pull", "resolve"]
