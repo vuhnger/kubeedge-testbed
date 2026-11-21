@@ -1,5 +1,0 @@
-stack: edgemesh
-repetitions: 5
-baseline_seconds: 45
-traffic: probe
-fault: {kind: partition, node: exp-edge-2, hold_seconds: 30, recover_seconds: 60}
