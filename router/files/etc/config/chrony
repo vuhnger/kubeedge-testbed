@@ -1,0 +1,9 @@
+config server
+	option hostname '10.10.0.10'
+	option minpoll '4'
+	option maxpoll '4'
+	option iburst '1'
+
+config makestep 'makestep'
+	option threshold '1.0'
+	option limit '3'

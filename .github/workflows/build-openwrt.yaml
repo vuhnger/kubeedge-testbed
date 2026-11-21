@@ -1,0 +1,61 @@
+name: build-openwrt
+
+on:
+  push:
+    branches: [main]
+    paths: [router/**, .github/workflows/build-openwrt.yaml]
+  pull_request:
+    paths: [router/**, .github/workflows/build-openwrt.yaml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  OPENWRT_RELEASE: 25.12.6
+  IMAGEBUILDER_SHA256: a792e29bd2233cda67a0823030bfb53c0b61fbb3836b2063e88adf89730d563b
+  KUBEEDGE_VERSION: v1.23.1
+  CRICTL_VERSION: v1.32.0
+  CRICTL_SHA256: f050b71d3a73a91a4e0990b90143ed04dcd100cc66f953736fcb6a2730e283c4
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: git clone --quiet --depth 1 --branch "${KUBEEDGE_VERSION}" https://github.com/kubeedge/kubeedge.git kubeedge
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: kubeedge/go.mod
+          cache: false
+      - run: sudo apt-get update -qq && sudo apt-get install --yes --no-install-recommends musl-tools gawk gettext libncurses-dev xsltproc zstd
+      - name: build edgecore for musl
+        working-directory: kubeedge/edge
+        run: |
+          CGO_ENABLED=1 CC=musl-gcc go build -trimpath -tags sqlite_omit_load_extension \
+            -ldflags "-s -w -linkmode external -extldflags -static -X github.com/kubeedge/kubeedge/pkg/version.gitVersion=${KUBEEDGE_VERSION}" \
+            -o "${GITHUB_WORKSPACE}/router/files/usr/local/bin/edgecore" ./cmd/edgecore
+      - name: add crictl
+        run: |
+          curl -sfL -o crictl.tar.gz "https://github.com/kubernetes-sigs/cri-tools/releases/download/${CRICTL_VERSION}/crictl-${CRICTL_VERSION}-linux-amd64.tar.gz"
+          echo "${CRICTL_SHA256}  crictl.tar.gz" | sha256sum --check
+          tar -xzf crictl.tar.gz -C router/files/usr/local/bin crictl
+      - name: build image
+        run: |
+          IMAGEBUILDER="openwrt-imagebuilder-${OPENWRT_RELEASE}-x86-64.Linux-x86_64"
+          curl -sfL -o imagebuilder.tar.zst "https://downloads.openwrt.org/releases/${OPENWRT_RELEASE}/targets/x86/64/${IMAGEBUILDER}.tar.zst"
+          echo "${IMAGEBUILDER_SHA256}  imagebuilder.tar.zst" | sha256sum --check
+          tar --zstd -xf imagebuilder.tar.zst
+          make -C "${IMAGEBUILDER}" image PROFILE=generic ROOTFS_PARTSIZE=2048 \
+            PACKAGES="$(tr '\n' ' ' < router/packages.txt)" \
+            FILES="${GITHUB_WORKSPACE}/router/files" BIN_DIR="${GITHUB_WORKSPACE}/out"
+          cd out
+          mv "openwrt-${OPENWRT_RELEASE}-x86-64-generic-ext4-combined.img.gz" "openwrt-${OPENWRT_RELEASE}-router.img.gz"
+          sha256sum "openwrt-${OPENWRT_RELEASE}-router.img.gz" > "openwrt-${OPENWRT_RELEASE}-router.img.gz.sha256"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: openwrt-router
+          path: |
+            out/openwrt-*-router.img.gz*
+            out/*.manifest
+          if-no-files-found: error
