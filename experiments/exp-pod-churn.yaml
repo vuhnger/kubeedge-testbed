@@ -1,5 +1,0 @@
-stack: edgemesh
-repetitions: 5
-baseline_seconds: 45
-traffic: mgen
-fault: {kind: pod-churn, node: exp-edge-2, pods: mgen-receiver, ready_timeout_seconds: 120, recover_seconds: 60}
