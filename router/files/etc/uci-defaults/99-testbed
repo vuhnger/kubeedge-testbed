@@ -1,0 +1,52 @@
+#!/bin/sh
+
+uci -q delete network.lan
+uci -q delete network.wan
+uci -q delete network.wan6
+uci -q delete firewall.@zone[1].network
+
+index=0
+for device_path in /sys/class/net/*; do
+	device="$(basename "${device_path}")"
+	[ -e "${device_path}/device" ] || continue
+	[ -e "${device_path}/wireless" ] && continue
+	uci -q batch <<UCI
+set network.mgmt${index}=interface
+set network.mgmt${index}.device='${device}'
+set network.mgmt${index}.proto='dhcp'
+add_list firewall.@zone[1].network='mgmt${index}'
+UCI
+	index=$((index + 1))
+done
+
+uci -q batch <<UCI
+add firewall rule
+set firewall.@rule[-1].name='Allow-SSH-Management'
+set firewall.@rule[-1].src='wan'
+set firewall.@rule[-1].proto='tcp'
+set firewall.@rule[-1].dest_port='22'
+set firewall.@rule[-1].target='ACCEPT'
+add firewall zone
+set firewall.@zone[-1].name='testbed'
+set firewall.@zone[-1].input='ACCEPT'
+set firewall.@zone[-1].output='ACCEPT'
+set firewall.@zone[-1].forward='ACCEPT'
+add_list firewall.@zone[-1].network='testbed'
+add_list firewall.@zone[-1].device='cni0'
+add_list firewall.@zone[-1].device='veth+'
+add_list firewall.@zone[-1].device='edgemesh0'
+set dropbear.@dropbear[0].PasswordAuth='off'
+set dropbear.@dropbear[0].RootPasswordAuth='off'
+set system.ntp.enabled='0'
+commit
+UCI
+
+rm -f /etc/localtime
+cp /usr/share/zoneinfo/UTC /etc/localtime
+
+/etc/init.d/sysntpd disable
+for service in containerd chronyd edgecore; do
+	/etc/init.d/${service} enable
+done
+
+exit 0
