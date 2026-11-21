@@ -10,6 +10,7 @@ channel="$2"
 wifi_key="$3"
 token="$4"
 
+uci -q delete wireless.default_radio0 || true
 uci -q batch <<UCI
 set system.@system[0].hostname='${node_name}'
 set network.testbed=interface
@@ -21,7 +22,6 @@ set wireless.radio0.channel='${channel}'
 set wireless.radio0.htmode='HT20'
 set wireless.radio0.country='NO'
 set wireless.radio0.disabled='0'
-delete wireless.default_radio0
 set wireless.sta0=wifi-iface
 set wireless.sta0.device='radio0'
 set wireless.sta0.mode='sta'
@@ -59,6 +59,10 @@ cat > /etc/kubeedge/config/edgecore.yaml <<EDGECORE
 apiVersion: edgecore.config.kubeedge.io/v1alpha2
 kind: EdgeCore
 modules:
+  deviceTwin:
+    enable: false
+  eventBus:
+    enable: false
   edgeHub:
     httpServer: https://10.10.0.10:10002
     token: ${token}

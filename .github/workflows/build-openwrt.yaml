@@ -34,12 +34,12 @@ jobs:
         run: |
           CGO_ENABLED=1 CC=musl-gcc go build -trimpath -tags sqlite_omit_load_extension \
             -ldflags "-s -w -linkmode external -extldflags -static -X github.com/kubeedge/kubeedge/pkg/version.gitVersion=${KUBEEDGE_VERSION}" \
-            -o "${GITHUB_WORKSPACE}/router/files/usr/local/bin/edgecore" ./cmd/edgecore
+            -o "${GITHUB_WORKSPACE}/router/files/usr/bin/edgecore" ./cmd/edgecore
       - name: add crictl
         run: |
           curl -sfL -o crictl.tar.gz "https://github.com/kubernetes-sigs/cri-tools/releases/download/${CRICTL_VERSION}/crictl-${CRICTL_VERSION}-linux-amd64.tar.gz"
           echo "${CRICTL_SHA256}  crictl.tar.gz" | sha256sum --check
-          tar -xzf crictl.tar.gz -C router/files/usr/local/bin crictl
+          tar -xzf crictl.tar.gz -C router/files/usr/bin crictl
       - name: build image
         run: |
           IMAGEBUILDER="openwrt-imagebuilder-${OPENWRT_RELEASE}-x86-64.Linux-x86_64"
