@@ -1,0 +1,65 @@
+#!/bin/sh
+set -eu
+
+fail() { echo "$*" >&2; exit 1; }
+
+is_usb_disk() {
+	case "$(readlink -f "/sys/block/$1")" in
+	*/usb*) return 0 ;;
+	*) return 1 ;;
+	esac
+}
+
+partition_name() {
+	case "$1" in
+	mmcblk*|nvme*) echo "$1p$2" ;;
+	*) echo "$1$2" ;;
+	esac
+}
+
+[ $# -le 1 ] || fail "usage: install-to-disk [target disk]"
+
+usb_disks=""
+usb_disk_count=0
+internal_disks=""
+internal_disk_count=0
+for disk_path in /sys/block/sd* /sys/block/mmcblk* /sys/block/nvme*; do
+	[ -e "${disk_path}" ] || continue
+	disk="$(basename "${disk_path}")"
+	case "${disk}" in *boot*|*rpmb) continue ;; esac
+	if is_usb_disk "${disk}"; then
+		usb_disks="${usb_disks} ${disk}"
+		usb_disk_count=$((usb_disk_count + 1))
+		source="${disk}"
+	else
+		internal_disks="${internal_disks} ${disk}"
+		internal_disk_count=$((internal_disk_count + 1))
+		target="${disk}"
+	fi
+done
+
+if [ $# -eq 1 ]; then
+	target="$1"
+	[ -e "/sys/block/${target}" ] || fail "no disk named ${target}"
+	is_usb_disk "${target}" && fail "${target} is a USB disk"
+else
+	[ "${internal_disk_count}" -eq 1 ] || fail "expected one internal disk, found:${internal_disks:- none}; run install-to-disk <disk>"
+fi
+
+[ "${usb_disk_count}" -eq 1 ] || fail "expected one USB stick, found:${usb_disks:- none}"
+
+root_partition="$(partition_name "${source}" 2)"
+root_end_sector=$(( $(cat "/sys/class/block/${root_partition}/start") + $(cat "/sys/class/block/${root_partition}/size") ))
+copy_megabytes=$(( (root_end_sector + 2047) / 2048 ))
+
+echo "copying ${copy_megabytes} MB from /dev/${source} to /dev/${target}, erasing /dev/${target}"
+for service in edgecore containerd chronyd; do
+	/etc/init.d/${service} stop 2>/dev/null || true
+done
+rm -f /etc/dropbear/dropbear_*_host_key
+sync
+mount -o remount,ro / || fail "could not make / read-only, nothing was written"
+dd if="/dev/${source}" of="/dev/${target}" bs=1M count="${copy_megabytes}" conv=fsync
+
+echo "done: the router powers off now, pull the USB stick before powering it on again"
+poweroff
