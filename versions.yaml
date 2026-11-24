@@ -1,0 +1,18 @@
+openwrt:
+  release: 25.12.6
+  imagebuilder_sha256: a792e29bd2233cda67a0823030bfb53c0b61fbb3836b2063e88adf89730d563b
+  packages:
+    containerd: 2.2.5-r1
+    runc: 1.3.6-r1
+    chrony: 4.8-r3
+    cni-plugins: 1.1.1-r2
+kubeedge: v1.23.1
+crictl:
+  version: v1.32.0
+  sha256: f050b71d3a73a91a4e0990b90143ed04dcd100cc66f953736fcb6a2730e283c4
+k3s: v1.32.13+k3s1
+edgemesh: v1.17.0
+registry: 3.1.2
+images:
+  pause: "3.6"
+  edgemesh-agent: v1.17.0
