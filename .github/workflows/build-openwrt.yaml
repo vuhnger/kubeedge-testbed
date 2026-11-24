@@ -4,8 +4,6 @@ on:
   push:
     branches: [main]
     paths: [router/**, .github/workflows/build-openwrt.yaml]
-  pull_request:
-    paths: [router/**, .github/workflows/build-openwrt.yaml]
   workflow_dispatch:
 
 permissions:
