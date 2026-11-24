@@ -56,15 +56,10 @@ echo "copying ${copy_megabytes} MB from /dev/${source} to /dev/${target}, erasin
 for service in edgecore containerd chronyd; do
 	/etc/init.d/${service} stop 2>/dev/null || true
 done
+rm -f /etc/dropbear/dropbear_*_host_key
 sync
 mount -o remount,ro / || fail "could not make / read-only, nothing was written"
 dd if="/dev/${source}" of="/dev/${target}" bs=1M count="${copy_megabytes}" conv=fsync
-mount -o remount,rw /
 
-mount_point="$(mktemp -d)"
-mount "/dev/$(partition_name "${target}" 2)" "${mount_point}"
-rm -f "${mount_point}"/etc/dropbear/dropbear_*_host_key
-umount "${mount_point}"
-rmdir "${mount_point}"
-
-echo "done: pull the USB stick, then run reboot"
+echo "done: the router powers off now, pull the USB stick before powering it on again"
+poweroff
