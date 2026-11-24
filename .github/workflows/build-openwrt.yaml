@@ -4,12 +4,10 @@ on:
   push:
     branches: [main]
     paths: [router/**, .github/workflows/build-openwrt.yaml]
-  pull_request:
-    paths: [router/**, .github/workflows/build-openwrt.yaml]
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 env:
   OPENWRT_RELEASE: 25.12.6
@@ -23,13 +21,21 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - run: git clone --quiet --depth 1 --branch "${KUBEEDGE_VERSION}" https://github.com/kubeedge/kubeedge.git kubeedge
-      - uses: actions/setup-go@v7
+      - id: edgecore-cache
+        uses: actions/cache@v6
+        with:
+          path: router/files/usr/bin/edgecore
+          key: edgecore-${{ env.KUBEEDGE_VERSION }}-musl-static
+      - if: steps.edgecore-cache.outputs.cache-hit != 'true'
+        run: git clone --quiet --depth 1 --branch "${KUBEEDGE_VERSION}" https://github.com/kubeedge/kubeedge.git kubeedge
+      - if: steps.edgecore-cache.outputs.cache-hit != 'true'
+        uses: actions/setup-go@v7
         with:
           go-version-file: kubeedge/go.mod
           cache: false
       - run: sudo apt-get update -qq && sudo apt-get install --yes --no-install-recommends musl-tools gawk gettext libncurses-dev xsltproc zstd
       - name: build edgecore for musl
+        if: steps.edgecore-cache.outputs.cache-hit != 'true'
         working-directory: kubeedge/edge
         run: |
           CGO_ENABLED=1 CC=musl-gcc go build -trimpath -tags sqlite_omit_load_extension \
@@ -46,6 +52,7 @@ jobs:
           curl -sfL -o imagebuilder.tar.zst "https://downloads.openwrt.org/releases/${OPENWRT_RELEASE}/targets/x86/64/${IMAGEBUILDER}.tar.zst"
           echo "${IMAGEBUILDER_SHA256}  imagebuilder.tar.zst" | sha256sum --check
           tar --zstd -xf imagebuilder.tar.zst
+          sed -i -E 's/^(CONFIG_TARGET_ROOTFS_SQUASHFS|CONFIG_TARGET_ROOTFS_TARGZ|CONFIG_GRUB_EFI_IMAGES)=y$/\1=n/' "${IMAGEBUILDER}/.config"
           make -C "${IMAGEBUILDER}" image PROFILE=generic ROOTFS_PARTSIZE=2048 \
             PACKAGES="$(tr '\n' ' ' < router/packages.txt)" \
             FILES="${GITHUB_WORKSPACE}/router/files" BIN_DIR="${GITHUB_WORKSPACE}/out"
@@ -59,3 +66,10 @@ jobs:
             out/openwrt-*-router.img.gz*
             out/*.manifest
           if-no-files-found: error
+      - name: publish release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "router-${OPENWRT_RELEASE}-${GITHUB_SHA::7}" out/openwrt-*-router.img.gz* \
+            --target "${GITHUB_SHA}" --title "Router image ${OPENWRT_RELEASE} (${GITHUB_SHA::7})" --notes "" --latest=false
