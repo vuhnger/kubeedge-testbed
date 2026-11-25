@@ -14,7 +14,7 @@ for device_path in /sys/class/net/*; do
 set network.mgmt${index}=interface
 set network.mgmt${index}.device='${device}'
 set network.mgmt${index}.proto='dhcp'
-add_list firewall.@zone[1].network='mgmt${index}'
+add_list firewall.@zone[1].device='${device}'
 UCI
 	index=$((index + 1))
 done
