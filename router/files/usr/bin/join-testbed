@@ -15,7 +15,7 @@ channel="$2"
 wifi_key="$3"
 token="$4"
 
-uci -q delete wireless.default_radio0 || true
+while uci -q delete wireless.@wifi-iface[0]; do :; done
 uci -q batch <<UCI
 set system.@system[0].hostname='${node_name}'
 set network.testbed=interface

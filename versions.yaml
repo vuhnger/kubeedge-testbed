@@ -8,6 +8,9 @@ openwrt:
     cni-plugins: 1.1.1-r2
     iptables-mod-extra: 1.8.10-r3
   iptables_mod_extra_sha256: b3dc53c83a230a81dcc68062a399b1abaa693620b139c14632f67a57f368b2a7
+debian:
+  build: 20261130-2678
+  sha512: cb7b8eeebba4ba932fbae212e4753d01ea6df1886d896ce8aee90200744bae7ef9b737de117ac9c3fd89b65a1c282f0fbaf3143769d00c619390c9c3117c052f
 kubeedge: v1.23.1
 keadm:
   sha512:
