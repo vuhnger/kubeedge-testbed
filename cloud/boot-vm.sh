@@ -55,7 +55,7 @@ fi
 	-drive if=pflash,format=raw,file=firmware-vars.fd \
 	-drive if=virtio,format=qcow2,file=disk.qcow2 \
 	-drive if=virtio,format=raw,readonly=on,file=seed.iso \
-	-netdev user,id=nat,hostfwd=tcp:127.0.0.1:2200-:22 \
+	-netdev user,id=nat,hostfwd=tcp:127.0.0.1:2200-:22,hostfwd=tcp:127.0.0.1:3300-:3000 \
 	-device virtio-net-pci,netdev=nat,mac=52:54:00:00:00:01 \
 	-device virtio-net-pci,netdev=testbed,mac=52:54:00:00:00:02 \
 	-display none -serial none -monitor none -daemonize
