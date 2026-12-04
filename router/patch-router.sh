@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-[ "$#" -ge 1 ] || { echo "usage: router/patch-board.sh [ssh options] <board>" >&2; exit 2; }
+[ "$#" -ge 1 ] || { echo "usage: router/patch-router.sh [ssh options] <router>" >&2; exit 2; }
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 release="$(yq '.openwrt.release' "${repo}/versions.yaml")"
