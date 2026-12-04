@@ -45,7 +45,7 @@ EOF
 fi
 
 if [ "$#" -eq 1 ]; then
-	set -- sudo qemu-system-aarch64 -netdev "vmnet-bridged,id=testbed,ifname=$1"
+	set -- sudo env OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES qemu-system-aarch64 -netdev "vmnet-bridged,id=testbed,ifname=$1"
 else
 	set -- qemu-system-aarch64 -netdev hubport,id=testbed,hubid=0
 fi
