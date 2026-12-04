@@ -73,6 +73,28 @@ The routers reach the access point over Wi-Fi and need only power once they have
 
 `ssh -p 2200 root@127.0.0.1 poweroff` stops the cloud node, and `cloud/boot-vm.sh en7` starts it again with the cluster as it was.
 
+## Soak log
+
+`router/soak/start.sh` starts a logger on each router that runs until the end time, with or without the cloud node. It writes to `/root/soak` on the router's disk and starts again after a power cycle.
+
+```sh
+router/soak/start.sh 2026-12-07T06:00:00Z
+```
+
+| File | Interval | Content |
+| --- | --- | --- |
+| `link.csv` | 1 s | Round-trip time of one ping to each of the other two routers, empty when the reply is lost |
+| `node.csv` | 5 s | CPU counters from `/proc/stat`, `MemTotal` and `MemAvailable` |
+| `process.csv` | 5 s | CPU time and RSS of `edgecore`, `containerd`, `edgemesh-agent`, `web` and the logger |
+| `service.csv` | 10 s | One request to `web` through EdgeMesh from the Pod network, with the node that answered |
+| `wifi.csv` | 10 s | Signal, bitrates, retries and failures of the link to the access point |
+
+`router/soak/collect.sh` copies the logs and EdgeCore's log from each router to `soak/edge-1` to `soak/edge-3` on the cloud node.
+
+```sh
+router/soak/collect.sh
+```
+
 ## Dashboard
 
 ```sh
