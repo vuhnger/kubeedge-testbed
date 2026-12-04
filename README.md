@@ -15,9 +15,15 @@ ssh -p 2200 root@127.0.0.1 poweroff
 
 ## In the lab
 
-The routers reach the access point over Wi-Fi. The only cable is the one from the Mac's USB Ethernet adapter, and the steps say where it goes.
+The routers reach the access point over Wi-Fi and need only power once they have joined. Two cables are used. One goes from the Mac's USB Ethernet adapter to a LAN port of the access point and stays there. The other goes from the second LAN port of the access point to each router in turn.
 
-1. Power the access point and the three routers. Plug the adapter into the Mac and cable it to a LAN port of the access point. Open the access point's admin page, whose address and password are on its label, and set SSID `testbed` with WPA2, channel 48 at 20 MHz and the key that this command prints. Turn off its client isolation and, last, its DHCP server.
+1. Power the access point and the three routers. Plug the adapter into the Mac and cable it to a LAN port of the access point. Give the adapter a fixed address without a gateway, because the Mac otherwise takes its default route from the access point and loses internet.
+
+   ```sh
+   networksetup -setmanual "USB 10/100/1000 LAN" 192.168.1.50 255.255.255.0
+   ```
+
+   Open the access point's admin page, whose address and password are on its label. Under the WiFi settings, untick the shared settings for 2.4 GHz and 5 GHz, select the 5 GHz band and set SSID `testbed` with WPA2-PSK, channel 48 at 20 MHz and the key that this command prints. Last, disable the DHCP server under Home Networking. The main network of the Zyxel FWA505v2 has no client isolation setting, so there is none to turn off.
 
    ```sh
    security find-generic-password -s testbed-wifi -a testbed -w
@@ -36,28 +42,28 @@ The routers reach the access point over Wi-Fi. The only cable is the one from th
    token="$(ssh -p 2200 root@127.0.0.1 keadm gettoken --kube-config=/etc/rancher/k3s/k3s.yaml)"
    ```
 
-4. Move the cable from the access point to the rightmost port of `replicator02`, then patch and join it. `router/patch-router.sh` downloads one package, so the Mac needs internet over Wi-Fi here. A router flashed from `router-25.12.6-39a833d` or older needs the patch, a newer one does not.
+4. Cable the second LAN port of the access point to the rightmost port of `replicator02`, then patch and join it. `router/patch-router.sh` downloads one package, so the Mac needs internet over Wi-Fi here. A router flashed from `router-25.12.6-39a833d` or older needs the patch, a newer one does not.
 
    ```sh
    router/patch-router.sh replicator02
    ssh replicator02 "join-testbed 1 48 '${key}' '${token}'"
    ```
 
-   Move the cable to the rightmost port of `replicator04`.
+   Move that cable to the rightmost port of `replicator04`.
 
    ```sh
    router/patch-router.sh replicator04
    ssh replicator04 "join-testbed 2 48 '${key}' '${token}'"
    ```
 
-   Move the cable to the rightmost port of `replicator05`.
+   Move that cable to the rightmost port of `replicator05`.
 
    ```sh
    router/patch-router.sh replicator05
    ssh replicator05 "join-testbed 3 48 '${key}' '${token}'"
    ```
 
-5. Move the cable back to a LAN port of the access point. The routers reach the cloud node from then on.
+5. Unplug the cable from `replicator05`. The routers reach the cloud node over Wi-Fi from then on and rejoin by themselves after a power cycle.
 6. Check that all four nodes are Ready, then roll `web` out.
 
    ```sh
