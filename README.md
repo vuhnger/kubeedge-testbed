@@ -96,7 +96,13 @@ router/soak/collect.sh
 sqlite3 ~/.local/share/kubeedge-testbed/soak/soak.db 'SELECT host, process, AVG(cpu_percent), AVG(rss_mib) FROM footprint GROUP BY host, process'
 ```
 
-The notebook `results/footprint.ipynb` draws the CPU use and memory of each component from `soak.db` and writes the figure as PDF and PNG with its table to the folder that `OUT_DIR` names. Open it in Jupyter and run all cells, or run it from the shell. It needs `pandas` and `matplotlib`.
+The notebook `results/footprint.ipynb` draws the CPU use and memory of each component from `soak.db` and writes the figure as PDF and PNG with its table to the folder that `OUT_DIR` names. It needs `pandas` and `matplotlib`. Open it in Jupyter and choose Run All Cells in the Run menu.
+
+```sh
+jupyter lab results/footprint.ipynb
+```
+
+This runs it from the shell without opening it.
 
 ```sh
 jupyter nbconvert --to notebook --execute --inplace results/footprint.ipynb
