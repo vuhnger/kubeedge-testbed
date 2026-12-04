@@ -85,7 +85,7 @@ router/soak/start.sh 2026-12-07T06:00:00Z
 | --- | --- | --- |
 | `link.csv` | 1 s | Round-trip time of one ping to each of the other two routers, empty when the reply is lost |
 | `node.csv` | 5 s | CPU counters from `/proc/stat`, `MemTotal` and `MemAvailable` |
-| `process.csv` | 5 s | CPU time and RSS of `edgecore`, `containerd`, `edgemesh-agent`, `web` and the logger |
+| `process.csv` | 5 s | CPU time and RSS of each `edgecore`, `containerd`, `containerd-shim-runc-v2`, `edgemesh-agent`, `web`, `node_exporter` and logger process |
 | `service.csv` | 10 s | One request to `web` through EdgeMesh from the Pod network, with the node that answered |
 | `wifi.csv` | 10 s | Signal, bitrates, retries and failures of the link to the access point |
 
