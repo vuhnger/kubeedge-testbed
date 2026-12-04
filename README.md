@@ -29,7 +29,7 @@ ssh -p 2200 root@127.0.0.1 poweroff
    token="$(ssh -p 2200 root@127.0.0.1 keadm gettoken --kube-config=/etc/rancher/k3s/k3s.yaml)"
    ```
 
-4. Cable the adapter to the rightmost port of each board in turn and join it. `replicator02` is edge node 1, `replicator04` is 2 and `replicator05` is 3. `router/patch-board.sh` downloads one package, so the Mac needs internet over Wi-Fi here. A board flashed from `router-25.12.6-39f5d6d` or older needs the patch, a newer one does not.
+4. Cable the adapter to the rightmost port of each board in turn and join it. `replicator02` is edge node 1, `replicator04` is 2 and `replicator05` is 3. `router/patch-board.sh` downloads one package, so the Mac needs internet over Wi-Fi here. A board flashed from `router-25.12.6-39a833d` or older needs the patch, a newer one does not.
 
    ```sh
    router/patch-board.sh replicator02
