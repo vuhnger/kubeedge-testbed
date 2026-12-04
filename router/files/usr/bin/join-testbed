@@ -63,6 +63,8 @@ CNI
 cat > /etc/kubeedge/config/edgecore.yaml <<EDGECORE
 apiVersion: edgecore.config.kubeedge.io/v1alpha2
 kind: EdgeCore
+database:
+  dataSource: /etc/kubeedge/edgecore.db
 modules:
   deviceTwin:
     enable: false
