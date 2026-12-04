@@ -1,0 +1,26 @@
+name: check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: web/go.mod
+          cache: false
+      - run: shellcheck cloud/install cloud/rollout router/files/usr/bin/join-testbed router/files/usr/bin/install-to-disk router/files/etc/uci-defaults/99-testbed router/write-stick.sh
+      - run: test -z "$(gofmt -l .)"
+        working-directory: web
+      - run: go vet ./...
+        working-directory: web
+      - run: go test ./...
+        working-directory: web
