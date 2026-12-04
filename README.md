@@ -89,10 +89,11 @@ router/soak/start.sh 2026-12-07T06:00:00Z
 | `service.csv` | 10 s | One request to `web` through EdgeMesh from the Pod network, with the node that answered |
 | `wifi.csv` | 10 s | Signal, bitrates, retries and failures of the link to the access point |
 
-`router/soak/collect.sh` copies the logs and EdgeCore's log from each router to `soak/edge-1` to `soak/edge-3` on the cloud node.
+`router/soak/collect.sh` copies the logs and EdgeCore's log from each router to `soak/edge-1` to `soak/edge-3` on the cloud node and to `~/.local/share/kubeedge-testbed/soak` on the Mac. It then builds the SQLite database `soak.db` in that folder, with one table per file and a `host` column that names the router. The view `footprint` gives the CPU use in percent of one core and the RSS in MiB of each process per sample.
 
 ```sh
 router/soak/collect.sh
+sqlite3 ~/.local/share/kubeedge-testbed/soak/soak.db 'SELECT host, process, AVG(cpu_percent), AVG(rss_mib) FROM footprint GROUP BY host, process'
 ```
 
 ## Dashboard
