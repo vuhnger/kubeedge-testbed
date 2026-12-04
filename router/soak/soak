@@ -26,7 +26,7 @@ peers="$(for last in 11 12 13; do [ "10.10.0.${last}" = "${own_address}" ] || ec
 echo "$(date +%s),$(cat /proc/sys/kernel/hostname),${own_address},${service},${end_time}" >> starts.csv
 
 process_fields() {
-	if [ -z "$1" ] || [ ! -r "/proc/$1/stat" ]; then
+	if [ ! -r "/proc/$1/stat" ]; then
 		echo ",,,"
 		return
 	fi
@@ -52,8 +52,10 @@ while [ "$(date +%s)" -lt "${end_time}" ]; do
 		mem_total="$(sed -n 's/^MemTotal:[[:space:]]*\([0-9]*\) kB/\1/p' /proc/meminfo)"
 		mem_available="$(sed -n 's/^MemAvailable:[[:space:]]*\([0-9]*\) kB/\1/p' /proc/meminfo)"
 		echo "${now},${uptime},${cpu},${mem_total},${mem_available}" >> node.csv
-		for name in edgecore containerd edgemesh-agent web; do
-			echo "${now},${uptime},${name},$(process_fields "$(pidof "${name}" | cut -d' ' -f1)")" >> process.csv
+		for name in edgecore containerd containerd-shim-runc-v2 edgemesh-agent web node_exporter; do
+			for pid in $(pidof "${name}"); do
+				echo "${now},${uptime},${name},$(process_fields "${pid}")" >> process.csv
+			done
 		done
 		echo "${now},${uptime},soak,$(process_fields "$$")" >> process.csv
 	fi
