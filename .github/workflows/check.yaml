@@ -17,7 +17,8 @@ jobs:
         with:
           go-version-file: web/go.mod
           cache: false
-      - run: shellcheck cloud/install cloud/rollout cloud/boot-vm.sh router/files/usr/bin/join-testbed router/files/usr/bin/install-to-disk router/files/etc/uci-defaults/99-testbed router/write-stick.sh router/patch-board.sh
+      - run: shellcheck cloud/install cloud/rollout cloud/dashboard cloud/boot-vm.sh router/files/usr/bin/join-testbed router/files/usr/bin/install-to-disk router/files/etc/uci-defaults/99-testbed router/write-stick.sh router/patch-board.sh
+      - run: kubectl kustomize manifests/dashboard > /dev/null
       - run: test -z "$(gofmt -l .)"
         working-directory: web
       - run: go vet ./...

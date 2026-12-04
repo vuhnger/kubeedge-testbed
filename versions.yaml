@@ -29,3 +29,6 @@ registry:
 images:
   pause: "3.6"
   edgemesh-agent: v1.17.0
+  node-exporter: v1.13.1
+  prometheus: v3.16.0
+  grafana: 13.3.2

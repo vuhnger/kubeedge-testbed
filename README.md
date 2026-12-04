@@ -45,3 +45,15 @@ ssh -p 2200 root@127.0.0.1 poweroff
    ```
 
 `ssh -p 2200 root@127.0.0.1 poweroff` stops the cloud node, and `cloud/boot-vm.sh en7` starts it again with the cluster as it was.
+
+## Dashboard
+
+```sh
+ssh -p 2200 root@127.0.0.1 kubeedge-testbed/cloud/dashboard up
+```
+
+Grafana then shows CPU, memory, network and disk for the four nodes at http://localhost:3300. The first `up` downloads three images, so run it once before the lab. Every node runs a node exporter, and Prometheus on the cloud node reads each one every 5 s over the testbed link. Take the dashboard down before a measured run, because that traffic and the exporter add to what the run measures.
+
+```sh
+ssh -p 2200 root@127.0.0.1 kubeedge-testbed/cloud/dashboard down
+```
