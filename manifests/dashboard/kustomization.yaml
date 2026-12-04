@@ -1,0 +1,18 @@
+namespace: dashboard
+resources:
+  - namespace.yaml
+  - node-exporter.yaml
+  - dashboard.yaml
+configMapGenerator:
+  - name: prometheus
+    files:
+      - prometheus.yml
+  - name: grafana-datasource
+    files:
+      - datasource.yaml
+  - name: grafana-provider
+    files:
+      - provider.yaml
+  - name: grafana-dashboards
+    files:
+      - nodes.json
