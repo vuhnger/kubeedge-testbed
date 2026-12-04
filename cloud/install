@@ -1,0 +1,158 @@
+#!/bin/sh
+set -eu
+
+fail() { echo "$*" >&2; exit 1; }
+pinned() { yq -r "$1" "${repo}/versions.yaml"; }
+
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+cloud_address=10.10.0.10
+export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+
+[ "$(id -u)" -eq 0 ] || fail "run cloud/install as root"
+ip -4 -o address show | grep -qF " ${cloud_address}/" || fail "no interface has ${cloud_address}, put it on the testbed interface first"
+case "$(uname -m)" in
+aarch64) arch=arm64 ;;
+x86_64) arch=amd64 ;;
+*) fail "unsupported architecture $(uname -m)" ;;
+esac
+
+apt-get update -qq
+DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends \
+	buildah ca-certificates chrony curl golang-go netavark openssl skopeo yq
+
+k3s_version="$(pinned .k3s)"
+kubeedge_version="$(pinned .kubeedge)"
+edgemesh_version="$(pinned .edgemesh)"
+registry_version="$(pinned .registry.version)"
+pause_tag="$(pinned .images.pause)"
+edgemesh_agent_tag="$(pinned '.images["edgemesh-agent"]')"
+download_dir="$(mktemp -d)"
+trap 'rm -rf "${download_dir}"' EXIT
+
+grep -qF "${cloud_address} cloud registry.cloud" /etc/hosts || echo "${cloud_address} cloud registry.cloud" >> /etc/hosts
+
+cat > /etc/chrony/conf.d/testbed.conf <<CHRONY
+allow 10.10.0.0/24
+local stratum 10
+CHRONY
+systemctl restart chrony
+
+curl -sfL -o "${download_dir}/registry.tar.gz" \
+	"https://github.com/distribution/distribution/releases/download/v${registry_version}/registry_${registry_version}_linux_${arch}.tar.gz"
+echo "$(pinned ".registry.sha256.${arch}")  ${download_dir}/registry.tar.gz" | sha256sum --check --quiet
+tar -xzf "${download_dir}/registry.tar.gz" -C /usr/local/bin registry
+mkdir -p /etc/distribution /var/lib/registry
+cat > /etc/distribution/config.yml <<REGISTRY
+version: 0.1
+storage:
+  filesystem:
+    rootdirectory: /var/lib/registry
+http:
+  addr: :5000
+REGISTRY
+cat > /etc/systemd/system/registry.service <<UNIT
+[Unit]
+Description=Container registry for the testbed
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/registry serve /etc/distribution/config.yml
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now registry
+
+mkdir -p /etc/rancher/k3s
+cat > /etc/rancher/k3s/registries.yaml <<MIRROR
+mirrors:
+  "registry.cloud:5000":
+    endpoint:
+      - "http://registry.cloud:5000"
+MIRROR
+if ! k3s --version 2>/dev/null | grep -qF "${k3s_version}"; then
+	curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION="${k3s_version}" \
+		sh -s - server --node-name cloud --node-ip "${cloud_address}" --write-kubeconfig-mode 644 \
+		--disable traefik --disable servicelb \
+		--disable metrics-server --disable local-storage
+fi
+until kubectl wait --for=condition=Ready node/cloud --timeout=120s; do sleep 5; done
+
+curl -sfL -o "${download_dir}/keadm.tar.gz" \
+	"https://github.com/kubeedge/kubeedge/releases/download/${kubeedge_version}/keadm-${kubeedge_version}-linux-${arch}.tar.gz"
+echo "$(pinned ".keadm.sha512.${arch}")  ${download_dir}/keadm.tar.gz" | sha512sum --check --quiet
+tar -xzf "${download_dir}/keadm.tar.gz" -C /usr/local/bin --strip-components=2 \
+	"keadm-${kubeedge_version}-linux-${arch}/keadm/keadm"
+if ! kubectl --namespace kubeedge get deployment cloudcore > /dev/null 2>&1; then
+	keadm init --advertise-address="${cloud_address}" --kubeedge-version="${kubeedge_version}" \
+		--kube-config="${KUBECONFIG}" \
+		--set cloudCore.modules.dynamicController.enable=true \
+		--set mosquitto.enable=false
+fi
+kubectl --namespace kubeedge rollout status deployment/cloudcore --timeout=300s
+
+skopeo copy --all --dest-tls-verify=false \
+	"docker://docker.io/kubeedge/pause:${pause_tag}" "docker://localhost:5000/pause:${pause_tag}"
+skopeo copy --all --dest-tls-verify=false \
+	"docker://docker.io/kubeedge/edgemesh-agent:${edgemesh_agent_tag}" "docker://localhost:5000/edgemesh-agent:${edgemesh_agent_tag}"
+
+for web_version in v1 v2; do
+	(cd "${repo}/web" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+		go build -ldflags "-s -w -X main.version=${web_version}" -o web .)
+	buildah build --arch amd64 --tag "localhost:5000/web:${web_version}" "${repo}/web"
+	buildah push --tls-verify=false "localhost:5000/web:${web_version}"
+done
+rm -f "${repo}/web/web"
+
+psk_file=/etc/edgemesh-psk
+[ -s "${psk_file}" ] || (umask 077 && openssl rand -base64 32 > "${psk_file}")
+edgemesh_source="https://raw.githubusercontent.com/kubeedge/edgemesh/${edgemesh_version}/build"
+cat > "${download_dir}/kustomization.yaml" <<KUSTOMIZATION
+resources:
+  - ${edgemesh_source}/crds/istio/crd-destinationrule.yaml
+  - ${edgemesh_source}/crds/istio/crd-gateway.yaml
+  - ${edgemesh_source}/crds/istio/crd-virtualservice.yaml
+  - ${edgemesh_source}/agent/resources/01-serviceaccount.yaml
+  - ${edgemesh_source}/agent/resources/02-clusterrole.yaml
+  - ${edgemesh_source}/agent/resources/03-clusterrolebinding.yaml
+  - ${edgemesh_source}/agent/resources/04-configmap.yaml
+  - ${edgemesh_source}/agent/resources/05-daemonset.yaml
+images:
+  - name: kubeedge/edgemesh-agent
+    newName: registry.cloud:5000/edgemesh-agent
+    newTag: ${edgemesh_agent_tag}
+patches:
+  - patch: |
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: edgemesh-agent-cfg
+        namespace: kubeedge
+      data:
+        edgemesh-agent.yaml: |
+          modules:
+            edgeProxy:
+              enable: true
+            edgeTunnel:
+              enable: true
+              relayNodes:
+                - nodeName: cloud
+                  advertiseAddress:
+                    - ${cloud_address}
+  - patch: |
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: edgemesh-agent-psk
+        namespace: kubeedge
+      data:
+        psk: $(cat "${psk_file}")
+KUSTOMIZATION
+kubectl label service kubernetes service.edgemesh.kubeedge.io/service-proxy-name="" --overwrite
+kubectl apply --kustomize "${download_dir}"
+kubectl --namespace kubeedge rollout status daemonset/edgemesh-agent --timeout=300s
+
+keadm gettoken --kube-config="${KUBECONFIG}"

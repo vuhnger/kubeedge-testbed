@@ -9,6 +9,7 @@ ethtool
 ip-full
 ip6tables-nft
 ipset
+iptables-mod-extra
 iptables-nft
 iw
 jq
