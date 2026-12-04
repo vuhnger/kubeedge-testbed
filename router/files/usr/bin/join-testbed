@@ -80,6 +80,7 @@ modules:
     nodeIP: ${node_address}
     podSandboxImage: registry.cloud:5000/pause:3.6
     reportEvent: true
+    rootDirectory: /tmp/lib/kubelet
     tailoredKubeletConfig:
       clusterDNS:
       - 169.254.96.16
