@@ -96,6 +96,12 @@ router/soak/collect.sh
 sqlite3 ~/.local/share/kubeedge-testbed/soak/soak.db 'SELECT host, process, AVG(cpu_percent), AVG(rss_mib) FROM footprint GROUP BY host, process'
 ```
 
+`results/footprint.py` draws the CPU use and memory of each component from `soak.db` and writes the figure as PDF and PNG with its table to the given folder. It needs Python with `matplotlib`.
+
+```sh
+python3 results/footprint.py results/soak-20261204
+```
+
 ## Dashboard
 
 ```sh
