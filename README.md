@@ -63,7 +63,7 @@ router/soak/start.sh 2026-12-14T06:00:00Z
 | `service.csv` | 10 s | One request to `web` through EdgeMesh from the Pod network, with the node that answered |
 | `wifi.csv` | 10 s | Signal, receive bitrate, bytes, packets and airtime sent and received, lost beacons and dropped frames of the link to the access point. The ath10k firmware reports no send bitrate, retries or failures |
 
-`router/soak/collect.sh` copies the logs and EdgeCore's log from each router to `soak-<run>/edge-1` to `soak-<run>/edge-3` on the cloud node and to `~/.local/share/kubeedge-testbed/soak-<run>` on the Mac. It then builds the SQLite database `soak.db` in that folder. The database has one table per file and a `host` column that names the router. The view `footprint` gives the CPU use in percent of one core and the RSS in MiB of each process per sample.
+`router/soak/collect.sh` copies the logs, EdgeCore's log and the Pod logs from each router to `soak-<run>/edge-1` to `soak-<run>/edge-3` on the cloud node and to `~/.local/share/kubeedge-testbed/soak-<run>` on the Mac. It then builds the SQLite database `soak.db` in that folder. The database has one table per file and a `host` column that names the router. The view `footprint` gives the CPU use in percent of one core and the RSS in MiB of each process per sample.
 
 ```sh
 router/soak/collect.sh 20261214

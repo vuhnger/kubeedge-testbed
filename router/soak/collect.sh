@@ -9,7 +9,7 @@ database="${data_dir}/${run}/soak.db"
 
 for number in 1 2 3; do
 	ssh -o StrictHostKeyChecking=accept-new -J root@127.0.0.1:2200 "root@10.10.0.1${number}" \
-		'cd /root && tar -cz soak measure/edgecore.log' |
+		'cd /root && tar -cz soak measure/edgecore.log log/pods' |
 		ssh -p 2200 root@127.0.0.1 "mkdir -p ${run}/edge-${number} && tar -xz --strip-components 1 -C ${run}/edge-${number} && du -sh ${run}/edge-${number}"
 done
 
