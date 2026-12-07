@@ -58,7 +58,7 @@ router/soak/start.sh 2026-12-14T06:00:00Z
 | File | Interval | Content |
 | --- | --- | --- |
 | `link.csv` | 1 s | Round-trip time of one ping to each of the other two routers, empty when the reply is lost |
-| `node.csv` | 5 s | CPU counters from `/proc/stat`, `MemTotal` and `MemAvailable` |
+| `node.csv` | 5 s | CPU counters from `/proc/stat` and memory fields from `/proc/meminfo`, among them `MemTotal`, `MemAvailable`, `Shmem` for files in RAM and the kernel slab |
 | `process.csv` | 5 s | CPU time and RSS of each `edgecore`, `containerd`, `containerd-shim-runc-v2`, `edgemesh-agent`, `web`, `node_exporter` and logger process |
 | `service.csv` | 10 s | One request to `web` through EdgeMesh from the Pod network, with the node that answered |
 | `wifi.csv` | 10 s | Signal, receive bitrate, bytes, packets and airtime sent and received, lost beacons and dropped frames of the link to the access point. The ath10k firmware reports no send bitrate, retries or failures |

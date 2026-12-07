@@ -19,7 +19,8 @@ done
 peers="$(for last in 11 12 13; do [ "10.10.0.${last}" = "${own_address}" ] || echo "10.10.0.${last}"; done)"
 
 [ -f link.csv ] || echo "time_s,uptime_s,peer,rtt_ms" > link.csv
-[ -f node.csv ] || echo "time_s,uptime_s,user,nice,system,idle,iowait,irq,softirq,steal,mem_total_kb,mem_available_kb" > node.csv
+meminfo_names="MemTotal MemAvailable MemFree Buffers Cached Shmem AnonPages SReclaimable SUnreclaim KernelStack PageTables"
+[ -f node.csv ] || echo "time_s,uptime_s,user,nice,system,idle,iowait,irq,softirq,steal,mem_total_kb,mem_available_kb,mem_free_kb,buffers_kb,cached_kb,shmem_kb,anon_pages_kb,slab_reclaimable_kb,slab_unreclaimable_kb,kernel_stack_kb,page_tables_kb" > node.csv
 [ -f process.csv ] || echo "time_s,uptime_s,process,pid,utime,stime,rss_kb" > process.csv
 [ -f service.csv ] || echo "time_s,uptime_s,http_code,time_total_s,version,node,web_pid,edgecore_pid,edgecore_log_bytes" > service.csv
 [ -f wifi.csv ] || echo "time_s,uptime_s,signal_dbm,rx_bitrate_mbit,tx_bytes,rx_bytes,tx_packets,rx_packets,tx_duration_us,rx_duration_us,beacon_loss,rx_drop_misc,connected_time_s" > wifi.csv
@@ -49,9 +50,8 @@ while [ "$(date +%s)" -lt "${end_time}" ]; do
 
 	if [ $((tick % 5)) -eq 0 ]; then
 		cpu="$(sed -n '1s/^cpu  *//p' /proc/stat | cut -d' ' -f1-8 | tr ' ' ',')"
-		mem_total="$(sed -n 's/^MemTotal:[[:space:]]*\([0-9]*\) kB/\1/p' /proc/meminfo)"
-		mem_available="$(sed -n 's/^MemAvailable:[[:space:]]*\([0-9]*\) kB/\1/p' /proc/meminfo)"
-		echo "${now},${uptime},${cpu},${mem_total},${mem_available}" >> node.csv
+		memory="$(awk -v names="${meminfo_names}" 'BEGIN { count = split(names, name, " ") } { value[$1] = $2 } END { for (i = 1; i <= count; i++) printf "%s%s", value[name[i] ":"], (i < count ? "," : "\n") }' /proc/meminfo)"
+		echo "${now},${uptime},${cpu},${memory}" >> node.csv
 		for name in edgecore containerd containerd-shim-runc-v2 edgemesh-agent web node_exporter; do
 			for pid in $(pidof "${name}"); do
 				echo "${now},${uptime},${name},$(process_fields "${pid}")" >> process.csv
