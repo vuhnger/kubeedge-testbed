@@ -1,9 +1,6 @@
 name: build-openwrt
 
 on:
-  push:
-    branches: [main]
-    paths: [router/**, versions.yaml, .github/workflows/build-openwrt.yaml]
   workflow_dispatch:
 
 permissions:
