@@ -22,7 +22,7 @@ peers="$(for last in 11 12 13; do [ "10.10.0.${last}" = "${own_address}" ] || ec
 [ -f node.csv ] || echo "time_s,uptime_s,user,nice,system,idle,iowait,irq,softirq,steal,mem_total_kb,mem_available_kb" > node.csv
 [ -f process.csv ] || echo "time_s,uptime_s,process,pid,utime,stime,rss_kb" > process.csv
 [ -f service.csv ] || echo "time_s,uptime_s,http_code,time_total_s,version,node,web_pid,edgecore_pid,edgecore_log_bytes" > service.csv
-[ -f wifi.csv ] || echo "time_s,uptime_s,signal_dbm,tx_bitrate_mbit,rx_bitrate_mbit,tx_retries,tx_failed,connected_time_s" > wifi.csv
+[ -f wifi.csv ] || echo "time_s,uptime_s,signal_dbm,rx_bitrate_mbit,tx_bytes,rx_bytes,tx_packets,rx_packets,tx_duration_us,rx_duration_us,beacon_loss,rx_drop_misc,connected_time_s" > wifi.csv
 echo "$(date +%s),$(cat /proc/sys/kernel/hostname),${own_address},${service},${end_time}" >> starts.csv
 
 process_fields() {
@@ -71,10 +71,10 @@ while [ "$(date +%s)" -lt "${end_time}" ]; do
 			version="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "${answer_file}")"
 			node="$(sed -n 's/.*"node": *"\([^"]*\)".*/\1/p' "${answer_file}")"
 		fi
-		echo "${now},${uptime},${status},${version},${node},$(pidof web | cut -d' ' -f1),$(pidof edgecore | cut -d' ' -f1),$(wc -c < /tmp/measure/edgecore.log 2> /dev/null)" >> service.csv
+		echo "${now},${uptime},${status},${version},${node},$(pidof web | cut -d' ' -f1),$(pidof edgecore | cut -d' ' -f1),$(du -b /root/measure/edgecore.log 2> /dev/null | cut -f1)" >> service.csv
 
 		station="$(iw dev wlan0 station dump)"
-		echo "${now},${uptime},$(station_field signal),$(station_field 'tx bitrate'),$(station_field 'rx bitrate'),$(station_field 'tx retries'),$(station_field 'tx failed'),$(station_field 'connected time')" >> wifi.csv
+		echo "${now},${uptime},$(station_field signal),$(station_field 'rx bitrate'),$(station_field 'tx bytes'),$(station_field 'rx bytes'),$(station_field 'tx packets'),$(station_field 'rx packets'),$(station_field 'tx duration'),$(station_field 'rx duration'),$(station_field 'beacon loss'),$(station_field 'rx drop misc'),$(station_field 'connected time')" >> wifi.csv
 	fi
 
 	tick=$((tick + 1))

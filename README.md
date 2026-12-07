@@ -15,12 +15,12 @@ The VM forwards its SSH port to port 2200 on the Mac. The Mac has no address on 
 | `edge-2` | `replicator04` | 10.10.0.12 | `ssh -J root@127.0.0.1:2200 root@10.10.0.12` |
 | `edge-3` | `replicator05` | 10.10.0.13 | `ssh -J root@127.0.0.1:2200 root@10.10.0.13` |
 
-A command after the address runs on that node. `kubectl` runs on the cloud node, and EdgeCore writes its log to `/tmp/measure/edgecore.log` on each router.
+A command after the address runs on that node. `kubectl` runs on the cloud node, and EdgeCore writes its log to `/root/measure/edgecore.log` on the disk of each router.
 
 ```sh
 ssh -p 2200 root@127.0.0.1 kubectl get nodes
 ssh -p 2200 root@127.0.0.1 kubectl get pods --all-namespaces --output wide
-ssh -J root@127.0.0.1:2200 root@10.10.0.11 tail /tmp/measure/edgecore.log
+ssh -J root@127.0.0.1:2200 root@10.10.0.11 tail /root/measure/edgecore.log
 ```
 
 ## Cloud node
@@ -52,7 +52,7 @@ ssh -p 2200 root@127.0.0.1 kubeedge-testbed/cloud/rollout daemonset
 `router/soak/start.sh` starts a logger on each router that runs until the end time, with or without the cloud node. The logger writes to `/root/soak` on the router's disk and starts again after a power cycle.
 
 ```sh
-router/soak/start.sh 2026-12-07T06:00:00Z
+router/soak/start.sh 2026-12-14T06:00:00Z
 ```
 
 | File | Interval | Content |
@@ -61,13 +61,13 @@ router/soak/start.sh 2026-12-07T06:00:00Z
 | `node.csv` | 5 s | CPU counters from `/proc/stat`, `MemTotal` and `MemAvailable` |
 | `process.csv` | 5 s | CPU time and RSS of each `edgecore`, `containerd`, `containerd-shim-runc-v2`, `edgemesh-agent`, `web`, `node_exporter` and logger process |
 | `service.csv` | 10 s | One request to `web` through EdgeMesh from the Pod network, with the node that answered |
-| `wifi.csv` | 10 s | Signal, bitrates, retries and failures of the link to the access point |
+| `wifi.csv` | 10 s | Signal, receive bitrate, bytes, packets and airtime sent and received, lost beacons and dropped frames of the link to the access point. The ath10k firmware reports no send bitrate, retries or failures |
 
-`router/soak/collect.sh` copies the logs and EdgeCore's log from each router to `soak/edge-1` to `soak/edge-3` on the cloud node and to `~/.local/share/kubeedge-testbed/soak` on the Mac. It then builds the SQLite database `soak.db` in that folder. The database has one table per file and a `host` column that names the router. The view `footprint` gives the CPU use in percent of one core and the RSS in MiB of each process per sample.
+`router/soak/collect.sh` copies the logs and EdgeCore's log from each router to `soak-<run>/edge-1` to `soak-<run>/edge-3` on the cloud node and to `~/.local/share/kubeedge-testbed/soak-<run>` on the Mac. It then builds the SQLite database `soak.db` in that folder. The database has one table per file and a `host` column that names the router. The view `footprint` gives the CPU use in percent of one core and the RSS in MiB of each process per sample.
 
 ```sh
-router/soak/collect.sh
-sqlite3 ~/.local/share/kubeedge-testbed/soak/soak.db 'SELECT host, process, AVG(cpu_percent), AVG(rss_mib) FROM footprint GROUP BY host, process'
+router/soak/collect.sh 20261214
+sqlite3 ~/.local/share/kubeedge-testbed/soak-20261214/soak.db 'SELECT host, process, AVG(cpu_percent), AVG(rss_mib) FROM footprint GROUP BY host, process'
 ```
 
 The notebook `results/footprint.ipynb` draws the CPU use and memory of each component from `soak.db`, and the whole router, link, service and Wi-Fi logs over time. It writes the figures as PDF and PNG, with their tables, to the folder that `OUT_DIR` names. It needs `pandas` and `matplotlib`. Open it in Jupyter and choose Run All Cells in the Run menu.
