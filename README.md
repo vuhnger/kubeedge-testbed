@@ -65,6 +65,8 @@ router/soak/start.sh 2026-12-14T06:00:00Z
 
 `router/soak/collect.sh` copies the logs, EdgeCore's log and the Pod logs from each router to `soak-<run>/edge-1` to `soak-<run>/edge-3` on the cloud node and to `~/.local/share/kubeedge-testbed/soak-<run>` on the Mac. It then builds the SQLite database `soak.db` in that folder. The database has one table per file and a `host` column that names the router. The view `footprint` gives the CPU use in percent of one core and the RSS in MiB of each process per sample.
 
+The importer rejects a mismatched CSV header or row width without replacing an existing database. If it reports old or mixed logs, keep the raw files and separate the runs before re-importing. Naming a collection does not clear the routers’ existing logs.
+
 ```sh
 router/soak/collect.sh 20261214
 sqlite3 ~/.local/share/kubeedge-testbed/soak-20261214/soak.db 'SELECT host, process, AVG(cpu_percent), AVG(rss_mib) FROM footprint GROUP BY host, process'
