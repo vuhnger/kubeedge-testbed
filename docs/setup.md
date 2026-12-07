@@ -44,7 +44,7 @@ The routers reach the access point over Wi-Fi and need only power once they have
    token="$(ssh -p 2200 root@127.0.0.1 keadm gettoken --kube-config=/etc/rancher/k3s/k3s.yaml)"
    ```
 
-4. Cable the second LAN port of the access point to the rightmost port of `replicator02`, then patch and join it. `router/patch-router.sh` downloads one package, so the Mac needs internet over Wi-Fi here. A router flashed from `router-25.12.6-39a833d` or older needs the patch. A newer one does not.
+4. Cable the second LAN port of the access point to the rightmost port of `replicator02`, then patch and join it. `router/patch-router.sh` downloads one package, so the Mac needs internet over Wi-Fi here. A router flashed from an image built at commit `39a833d` or older needs the patch. A newer one does not.
 
    ```sh
    router/patch-router.sh replicator02
