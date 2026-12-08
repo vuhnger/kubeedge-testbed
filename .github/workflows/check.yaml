@@ -17,8 +17,19 @@ jobs:
         with:
           go-version-file: web/go.mod
           cache: false
-      - run: shellcheck cloud/install cloud/rollout cloud/dashboard cloud/boot-vm.sh router/files/usr/bin/join-testbed router/files/usr/bin/install-to-disk router/files/etc/uci-defaults/99-testbed router/write-stick.sh router/patch-router.sh router/soak/soak router/soak/start.sh router/soak/collect.sh
+      - run: shellcheck cloud/install cloud/rollout cloud/dashboard cloud/boot-vm.sh router/files/usr/bin/join-testbed router/files/usr/bin/install-to-disk router/files/etc/uci-defaults/99-testbed router/write-stick.sh router/patch-router.sh router/metrics/build.sh router/metrics/install.sh
       - run: kubectl kustomize manifests/dashboard > /dev/null
+      - id: telegraf-cache
+        uses: actions/cache@v6
+        with:
+          path: telegraf
+          key: telegraf-${{ hashFiles('versions.yaml', 'router/metrics/build.sh', 'router/metrics/telegraf.conf') }}
+      - if: steps.telegraf-cache.outputs.cache-hit != 'true'
+        run: router/metrics/build.sh telegraf
+      - run: python3 -m unittest
+        working-directory: router/metrics
+        env:
+          TELEGRAF: ${{ github.workspace }}/telegraf
       - run: test -z "$(gofmt -l .)"
         working-directory: web
       - run: go vet ./...
