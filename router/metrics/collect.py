@@ -11,12 +11,13 @@ JUMP_HOST = "root@127.0.0.1:2200"
 ROUTER_NUMBERS = (1, 2, 3)
 PRINT_DATABASE_COPY = """
 set -u
+trap '/etc/init.d/telegraf start' EXIT
+trap 'exit 1' HUP INT TERM
 /etc/init.d/telegraf stop
 while pidof telegraf > /dev/null; do sleep 1; done
-cp /root/metrics/metrics.db /root/metrics/copy.db
-copy_status=$?
-/etc/init.d/telegraf start
-[ "${copy_status}" -eq 0 ] || exit 1
+cp /root/metrics/metrics.db /root/metrics/copy.db || exit 1
+/etc/init.d/telegraf start || exit 1
+trap - EXIT
 cat /root/metrics/copy.db && rm /root/metrics/copy.db
 """
 PRINT_LOG_ARCHIVE = "tar -cz -C /root measure/edgecore.log log/pods"
@@ -26,16 +27,25 @@ def quote_identifier(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
 
-def run_on_router(number: int, script: str) -> bytes:
-    return subprocess.run(
-        ["ssh", "-o", "StrictHostKeyChecking=accept-new", "-J", JUMP_HOST, f"root@10.10.0.1{number}", script],
-        stdout=subprocess.PIPE,
-        check=True,
-    ).stdout
+def build_ssh_command(number: int, script: str) -> list[str]:
+    return ["ssh", "-o", "StrictHostKeyChecking=accept-new", "-J", JUMP_HOST, f"root@10.10.0.1{number}", script]
+
+
+def fetch_router_database(number: int, router_database: Path) -> None:
+    with router_database.open("wb") as output:
+        subprocess.run(build_ssh_command(number, PRINT_DATABASE_COPY), stdout=output, check=True)
+
+
+def fetch_router_logs(number: int, log_dir: Path) -> None:
+    log_dir.mkdir(exist_ok=True)
+    with subprocess.Popen(build_ssh_command(number, PRINT_LOG_ARCHIVE), stdout=subprocess.PIPE) as archive:
+        subprocess.run(["tar", "-xz", "-C", str(log_dir)], stdin=archive.stdout, check=True)
+    if archive.returncode != 0:
+        raise subprocess.CalledProcessError(archive.returncode, archive.args)
 
 
 def check_database_integrity(database: Path) -> None:
-    with closing(sqlite3.connect(f"file:{database}?mode=ro", uri=True)) as connection:
+    with closing(sqlite3.connect(f"{database.absolute().as_uri()}?mode=ro", uri=True)) as connection:
         (result,) = connection.execute("PRAGMA integrity_check").fetchone()
     if result != "ok":
         raise sqlite3.DatabaseError(f"{database}: {result}")
@@ -60,8 +70,9 @@ def append_router_table(merged: sqlite3.Connection, table: str) -> None:
 
 
 def merge_databases(router_databases: Iterable[Path], merged_database: Path) -> None:
-    merged_database.unlink(missing_ok=True)
-    with closing(sqlite3.connect(merged_database)) as merged:
+    partial_database = merged_database.with_name(f"{merged_database.name}.partial")
+    partial_database.unlink(missing_ok=True)
+    with closing(sqlite3.connect(partial_database)) as merged:
         for router_database in router_databases:
             merged.execute("ATTACH DATABASE ? AS router", (str(router_database),))
             tables = [name for (name,) in merged.execute("SELECT name FROM router.sqlite_master WHERE type = 'table'")]
@@ -69,6 +80,7 @@ def merge_databases(router_databases: Iterable[Path], merged_database: Path) -> 
                 append_router_table(merged, table)
             merged.commit()
             merged.execute("DETACH DATABASE router")
+    partial_database.replace(merged_database)
 
 
 def main() -> None:
@@ -79,16 +91,14 @@ def main() -> None:
     router_databases = []
     for number in ROUTER_NUMBERS:
         router_database = collection_dir / f"edge-{number}.db"
-        router_database.write_bytes(run_on_router(number, PRINT_DATABASE_COPY))
+        fetch_router_database(number, router_database)
         check_database_integrity(router_database)
         router_databases.append(router_database)
     merged_database = collection_dir / "metrics.db"
     merge_databases(router_databases, merged_database)
     print(merged_database)
     for number in ROUTER_NUMBERS:
-        log_dir = collection_dir / f"edge-{number}"
-        log_dir.mkdir(exist_ok=True)
-        subprocess.run(["tar", "-xz", "-C", str(log_dir)], input=run_on_router(number, PRINT_LOG_ARCHIVE), check=True)
+        fetch_router_logs(number, collection_dir / f"edge-{number}")
 
 
 if __name__ == "__main__":

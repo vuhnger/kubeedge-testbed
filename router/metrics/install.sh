@@ -20,6 +20,7 @@ if [ -x /etc/init.d/soak ]; then
 	/etc/init.d/soak stop
 fi
 tar -xzf - -C /
+touch /tmp/telegraf-installed
 /etc/init.d/telegraf enable
 /etc/init.d/telegraf restart
 sample="$(telegraf --config /etc/telegraf/telegraf.conf --test 2>&1 || true)"
@@ -28,8 +29,8 @@ if echo "${sample}" | grep -q " E! "; then
 	exit 1
 fi
 echo "${sample}" | grep -E "^> (ping|http_response|wifi)"
-sleep 15
+sleep 20
 pidof telegraf > /dev/null || { logread -e telegraf | tail -n 20 >&2; exit 1; }
-[ -s /root/metrics/metrics.db ] || { echo "telegraf wrote no database" >&2; exit 1; }
+[ /root/metrics/metrics.db -nt /tmp/telegraf-installed ] || { echo "telegraf wrote no samples" >&2; exit 1; }
 '
 done

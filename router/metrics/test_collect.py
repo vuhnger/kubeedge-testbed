@@ -72,6 +72,15 @@ class MergeDatabasesTest(unittest.TestCase):
 
         self.assertEqual(read_rows(self.merged, "SELECT COUNT(*) FROM ping"), [(2,)])
 
+    def test_keeps_an_earlier_merge_when_a_router_database_cannot_be_read(self) -> None:
+        merge_databases([self.edge_1, self.edge_2], self.merged)
+        self.edge_2.write_bytes(b"connect to host 10.10.0.12 port 22: No route to host")
+
+        with self.assertRaises(sqlite3.DatabaseError):
+            merge_databases([self.edge_1, self.edge_2], self.merged)
+
+        self.assertEqual(read_rows(self.merged, "SELECT COUNT(*) FROM ping"), [(2,)])
+
 
 class CheckDatabaseIntegrityTest(unittest.TestCase):
     def setUp(self) -> None:
