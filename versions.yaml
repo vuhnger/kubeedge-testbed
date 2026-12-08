@@ -21,6 +21,7 @@ crictl:
   sha256: f050b71d3a73a91a4e0990b90143ed04dcd100cc66f953736fcb6a2730e283c4
 k3s: v1.32.13+k3s1
 edgemesh: v1.17.0
+telegraf: v1.40.4
 registry:
   version: 3.1.2
   sha256:
