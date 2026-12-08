@@ -1,0 +1,31 @@
+Station 5c:6a:80:aa:bb:cc (on wlan0)
+	inactive time:	12 ms
+	rx bytes:	1846215
+	rx packets:	14021
+	tx bytes:	1235711
+	tx packets:	8532
+	tx retries:	0
+	tx failed:	0
+	beacon loss:	0
+	beacon rx:	9840
+	rx drop misc:	37
+	signal:  	-14 [-17, -17] dBm
+	signal avg:	-14 [-17, -17] dBm
+	beacon signal avg:	-14 dBm
+	tx duration:	2231412 us
+	rx bitrate:	173.3 MBit/s VHT-MCS 8 short GI VHT-NSS 2
+	rx duration:	1984211 us
+	authorized:	yes
+	authenticated:	yes
+	associated:	yes
+	preamble:	long
+	WMM/WME:	yes
+	MFP:		no
+	TDLS peer:	no
+	DTIM period:	1
+	beacon interval:100
+	short slot time:yes
+	connected time:	1009 seconds
+	associated at [boottime]:	445.107s
+	associated at:	1796395105012 ms
+	current time:	1796396114332 ms
