@@ -8,7 +8,7 @@ from pathlib import Path
 
 DATA_DIR = Path.home() / ".local/share/kubeedge-testbed"
 JUMP_HOST = "root@127.0.0.1:2200"
-ROUTER_ADDRESSES = {"edge-1": "10.10.0.11", "edge-2": "10.10.0.12", "edge-3": "10.10.0.13"}
+ROUTER_NUMBERS = (1, 2, 3)
 PRINT_DATABASE_COPY = """
 set -u
 /etc/init.d/telegraf stop
@@ -26,9 +26,9 @@ def quote_identifier(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
 
-def run_on_router(address: str, script: str) -> bytes:
+def run_on_router(number: int, script: str) -> bytes:
     return subprocess.run(
-        ["ssh", "-o", "StrictHostKeyChecking=accept-new", "-J", JUMP_HOST, f"root@{address}", script],
+        ["ssh", "-o", "StrictHostKeyChecking=accept-new", "-J", JUMP_HOST, f"root@10.10.0.1{number}", script],
         stdout=subprocess.PIPE,
         check=True,
     ).stdout
@@ -77,18 +77,18 @@ def main() -> None:
     collection_dir = DATA_DIR / f"metrics-{parser.parse_args().name}"
     collection_dir.mkdir(parents=True, exist_ok=True)
     router_databases = []
-    for router, address in ROUTER_ADDRESSES.items():
-        router_database = collection_dir / f"{router}.db"
-        router_database.write_bytes(run_on_router(address, PRINT_DATABASE_COPY))
+    for number in ROUTER_NUMBERS:
+        router_database = collection_dir / f"edge-{number}.db"
+        router_database.write_bytes(run_on_router(number, PRINT_DATABASE_COPY))
         check_database_integrity(router_database)
         router_databases.append(router_database)
     merged_database = collection_dir / "metrics.db"
     merge_databases(router_databases, merged_database)
     print(merged_database)
-    for router, address in ROUTER_ADDRESSES.items():
-        log_dir = collection_dir / router
+    for number in ROUTER_NUMBERS:
+        log_dir = collection_dir / f"edge-{number}"
         log_dir.mkdir(exist_ok=True)
-        subprocess.run(["tar", "-xz", "-C", str(log_dir)], input=run_on_router(address, PRINT_LOG_ARCHIVE), check=True)
+        subprocess.run(["tar", "-xz", "-C", str(log_dir)], input=run_on_router(number, PRINT_LOG_ARCHIVE), check=True)
 
 
 if __name__ == "__main__":
