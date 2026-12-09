@@ -47,43 +47,30 @@ ssh -p 2200 root@127.0.0.1 kubeedge-testbed/cloud/rollout deployment
 ssh -p 2200 root@127.0.0.1 kubeedge-testbed/cloud/rollout daemonset
 ```
 
-## Metrics
+## Soak log
 
-Telegraf runs on each router and writes its samples to the SQLite database `/root/metrics/metrics.db` on the router's disk. It runs with or without the cloud node and starts again after a power cycle. `router/metrics/telegraf.conf` holds what it samples under `[[inputs.<plugin>]]` and where the samples go under `[[outputs.<plugin>]]`.
-
-`router/metrics/install.sh` builds Telegraf with the plugins that the config names and installs it on the three routers. It prints one ping, request and Wi-Fi sample from each router. The build needs `go` and `make` on the Mac. Run the command again after a change to the config.
+`router/soak/start.sh` starts a logger on each router that runs until the end time, with or without the cloud node. The logger writes to `/root/soak` on the router's disk and starts again after a power cycle.
 
 ```sh
-router/metrics/install.sh
+router/soak/start.sh 2026-12-14T06:00:00Z
 ```
 
-| Table | Interval | Content |
+| File | Interval | Content |
 | --- | --- | --- |
-| `ping` | 1 s | Round-trip time of one ping to each of the three routers, the router's own address included. `packets_received` is 0 when the reply is lost |
-| `cpu` | 5 s | CPU time counters of the whole router in seconds |
-| `mem` | 5 s | Memory of the whole router in bytes, among them `total`, `available`, `shared` for files in RAM and the kernel slab |
-| `system` | 5 s | Uptime in seconds, which starts over at a reboot |
-| `procstat` | 5 s | CPU time in seconds and RSS in bytes of each `edgecore`, `containerd`, `containerd-shim-runc-v2`, `edgemesh-agent`, `web`, `node_exporter` and `telegraf` process |
-| `filestat` | 5 s | Size of EdgeCore's log and of the metrics database |
-| `http_response` | 10 s | One request to `web` through EdgeMesh from the router, with the response time and the body that names the node that answered. `result` tells a failed request from an answered one |
-| `wifi` | 10 s | Signal, receive bitrate, bytes, packets and airtime sent and received, lost beacons and dropped frames of the link to the access point. A router without a link writes no row. The ath10k firmware reports no send bitrate, retries or failures |
+| `link.csv` | 1 s | Round-trip time of one ping to each of the other two routers, empty when the reply is lost |
+| `node.csv` | 5 s | CPU counters from `/proc/stat` and memory fields from `/proc/meminfo`, among them `MemTotal`, `MemAvailable`, `Shmem` for files in RAM and the kernel slab |
+| `process.csv` | 5 s | CPU time and RSS of each `edgecore`, `containerd`, `containerd-shim-runc-v2`, `edgemesh-agent`, `web`, `node_exporter` and logger process |
+| `service.csv` | 10 s | One request to `web` through EdgeMesh from the Pod network, with the node that answered |
+| `wifi.csv` | 10 s | Signal, receive bitrate, bytes, packets and airtime sent and received, lost beacons and dropped frames of the link to the access point. The ath10k firmware reports no send bitrate, retries or failures |
 
-Every table has a `timestamp` column in UTC and a `host` column that names the router. The request goes to 10.43.0.80, the address that `manifests/web-service.yaml` gives the `web` Service.
-
-`router/metrics/collect.py` copies the database of each router to `~/.local/share/kubeedge-testbed/metrics-<name>` on the Mac as `edge-1.db` to `edge-3.db` and merges them into `metrics.db` in that folder. It then copies EdgeCore's log and the Pod logs of each router to `edge-1` to `edge-3` there. Telegraf on a router stops for the seconds it takes to copy the database on the router's disk. The routers keep their samples, so a later collection holds the earlier ones too.
+`router/soak/collect.sh` copies the logs, EdgeCore's log and the Pod logs from each router to `soak-<run>/edge-1` to `soak-<run>/edge-3` on the cloud node and to `~/.local/share/kubeedge-testbed/soak-<run>` on the Mac. It then builds the SQLite database `soak.db` in that folder. The database has one table per file and a `host` column that names the router. The view `footprint` gives the CPU use in percent of one core and the RSS in MiB of each process per sample.
 
 ```sh
-router/metrics/collect.py 20261214
-sqlite3 ~/.local/share/kubeedge-testbed/metrics-20261214/metrics.db 'SELECT host, url, COUNT(*), SUM(packets_received = 0) FROM ping GROUP BY host, url'
+router/soak/collect.sh 20261214
+sqlite3 ~/.local/share/kubeedge-testbed/soak-20261214/soak.db 'SELECT host, process, AVG(cpu_percent), AVG(rss_mib) FROM footprint GROUP BY host, process'
 ```
 
-This command empties the database of one router.
-
-```sh
-ssh -J root@127.0.0.1:2200 root@10.10.0.11 '/etc/init.d/telegraf stop && rm /root/metrics/metrics.db; /etc/init.d/telegraf start'
-```
-
-The notebook `results/footprint.ipynb` draws the run of 4 to 7 December from `soak.db`, the database of the shell logger that Telegraf replaced. It draws the CPU use and memory of each component, and the whole router, link, service and Wi-Fi logs over time. It writes the figures as PDF and PNG, with their tables, to the folder that `OUT_DIR` names. It needs `pandas` and `matplotlib`. Open it in Jupyter and choose Run All Cells in the Run menu.
+The notebook `results/footprint.ipynb` draws the CPU use and memory of each component from `soak.db`, and the whole router, link, service and Wi-Fi logs over time. It writes the figures as PDF and PNG, with their tables, to the folder that `OUT_DIR` names. It needs `pandas` and `matplotlib`. Open it in Jupyter and choose Run All Cells in the Run menu.
 
 ```sh
 jupyter lab results/footprint.ipynb
