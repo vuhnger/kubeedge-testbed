@@ -4,7 +4,6 @@ metadata:
   name: web
 spec:
   type: ClusterIP
-  clusterIP: 10.43.0.80
   selector:
     app: web
   ports:
