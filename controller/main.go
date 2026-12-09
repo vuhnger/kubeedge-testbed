@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"os"
 	"os/exec"
@@ -143,6 +144,19 @@ func collectorLogName(run string, node edgeNode) string {
 	return fmt.Sprintf("collector-%s-%s.jsonl", run, node.name)
 }
 
+func remoteCollectorLog(run string, node edgeNode) string {
+	return collectorLogDir + "/" + collectorLogName(run, node)
+}
+
+func edgeCoreLogCopy(runDir, run string, node edgeNode) string {
+	return filepath.Join(runDir, fmt.Sprintf("edgecore-%s-%s.log", run, node.name))
+}
+
+func isCopied(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
 func edgeCoreOffsetPath(runDir string, node edgeNode) string {
 	return filepath.Join(runDir, "edgecore-offset-"+node.name)
 }
@@ -163,24 +177,39 @@ func startCollectors(shell remoteShell, nodes []edgeNode, runDir, run string) er
 	if err := os.MkdirAll(runDir, 0o755); err != nil {
 		return err
 	}
-	for _, node := range nodes {
-		remoteLog := quoteShell(collectorLogDir + "/" + collectorLogName(run, node))
-		offset, err := captureOutput(shell, node, fmt.Sprintf(`set -eu
-wc -c < %s
-/etc/init.d/collector start %s >&2
-sleep 1
-[ -s %s ] || { logread -e collector | tail -n 5 >&2; exit 1; }`, quoteShell(edgeCoreLogPath), quoteShell(run), remoteLog), nil)
-		if err != nil {
-			return err
-		}
-		if _, err := strconv.ParseInt(offset, 10, 64); err != nil {
-			return fmt.Errorf("%s: size of the EdgeCore log: %w", node.name, err)
-		}
-		if err := os.WriteFile(edgeCoreOffsetPath(runDir, node), []byte(offset+"\n"), 0o644); err != nil {
-			return err
+	for started, node := range nodes {
+		if err := startCollector(shell, node, runDir, run); err != nil {
+			return errors.Join(err, abortStart(shell, nodes[:started+1], runDir, run))
 		}
 	}
 	return nil
+}
+
+func startCollector(shell remoteShell, node edgeNode, runDir, run string) error {
+	offset, err := captureOutput(shell, node, fmt.Sprintf(`set -eu
+wc -c < %s
+/etc/init.d/collector start %s >&2
+sleep 1
+[ -s %s ] || { logread -e collector | tail -n 5 >&2; exit 1; }`, quoteShell(edgeCoreLogPath), quoteShell(run), quoteShell(remoteCollectorLog(run, node))), nil)
+	if err != nil {
+		return err
+	}
+	if _, err := strconv.ParseInt(offset, 10, 64); err != nil {
+		return fmt.Errorf("%s: size of the EdgeCore log: %w", node.name, err)
+	}
+	return os.WriteFile(edgeCoreOffsetPath(runDir, node), []byte(offset+"\n"), 0o644)
+}
+
+func abortStart(shell remoteShell, nodes []edgeNode, runDir, run string) error {
+	var failures []error
+	for _, node := range nodes {
+		removeLog := stopCollectorScript + "\nrm -f " + quoteShell(remoteCollectorLog(run, node))
+		failures = append(failures, shell(node, removeLog, nil, os.Stderr))
+		if err := os.Remove(edgeCoreOffsetPath(runDir, node)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			failures = append(failures, err)
+		}
+	}
+	return errors.Join(failures...)
 }
 
 func fetchRange(shell remoteShell, node edgeNode, remotePath string, offset int64, localPath string) error {
@@ -232,27 +261,34 @@ if [ "${length}" -gt 0 ]; then tail -c +%[3]d %[1]s | head -c "${length}"; fi | 
 }
 
 func finishRun(shell remoteShell, nodes []edgeNode, runDir, run string) error {
+	offsets := map[edgeNode]int64{}
+	var unfinished []edgeNode
 	for _, node := range nodes {
 		offsetText, err := os.ReadFile(edgeCoreOffsetPath(runDir, node))
 		if err != nil {
 			return fmt.Errorf("run %s was not started on %s: %w", run, node.name, err)
 		}
-		offset, err := strconv.ParseInt(strings.TrimSpace(string(offsetText)), 10, 64)
-		if err != nil {
+		if offsets[node], err = strconv.ParseInt(strings.TrimSpace(string(offsetText)), 10, 64); err != nil {
 			return err
 		}
+		if !isCopied(filepath.Join(runDir, collectorLogName(run, node))) || !isCopied(edgeCoreLogCopy(runDir, run, node)) {
+			unfinished = append(unfinished, node)
+		}
+	}
+	for _, node := range unfinished {
 		if err := shell(node, stopCollectorScript, nil, os.Stderr); err != nil {
 			return err
 		}
-		remoteLog := collectorLogDir + "/" + collectorLogName(run, node)
+	}
+	for _, node := range unfinished {
+		remoteLog := remoteCollectorLog(run, node)
 		if err := fetchRange(shell, node, remoteLog, 0, filepath.Join(runDir, collectorLogName(run, node))); err != nil {
 			return err
 		}
 		if err := shell(node, "rm -f "+quoteShell(remoteLog), nil, os.Stderr); err != nil {
 			return err
 		}
-		edgeCoreLog := filepath.Join(runDir, fmt.Sprintf("edgecore-%s-%s.log", run, node.name))
-		if err := fetchRange(shell, node, edgeCoreLogPath, offset, edgeCoreLog); err != nil {
+		if err := fetchRange(shell, node, edgeCoreLogPath, offsets[node], edgeCoreLogCopy(runDir, run, node)); err != nil {
 			return err
 		}
 	}

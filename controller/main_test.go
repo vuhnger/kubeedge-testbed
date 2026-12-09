@@ -332,13 +332,14 @@ func TestFinishRunCopiesTheLogsAndRemovesTheCollectorLogFromTheNode(t *testing.T
 		script = strings.ReplaceAll(script, edgeCoreLogPath, filepath.Join(nodeDir, "root", "edgecore.log"))
 		return runLocally(node, script, stdin, stdout)
 	}
-	for attempt := 1; attempt <= 2; attempt++ {
-		if err := finishRun(runInNodeDir, []edgeNode{edge1}, runDir, "r001"); err != nil {
-			t.Fatalf("attempt %d: %v", attempt, err)
-		}
+	if err := finishRun(runInNodeDir, []edgeNode{edge1}, runDir, "r001"); err != nil {
+		t.Fatal(err)
 	}
-	if stopped != 2 {
-		t.Errorf("the collector was stopped %d times, want 2", stopped)
+	if stopped != 1 {
+		t.Errorf("the collector was stopped %d times, want 1", stopped)
+	}
+	if err := finishRun(failOnUse(t), []edgeNode{edge1}, runDir, "r001"); err != nil {
+		t.Fatalf("finishing a finished run again: %v", err)
 	}
 	if got := readFile(t, filepath.Join(runDir, "collector-r001-edge-1.jsonl")); got != fmt.Sprintf(documentedRecord, "r001", "edge-1", 0) {
 		t.Errorf("collector log = %q", got)
@@ -373,6 +374,59 @@ func TestFinishRunKeepsTheCollectorLogOnTheNodeWhenTheCopyFails(t *testing.T) {
 	}
 	if _, err := os.Stat(collectorLog); err != nil {
 		t.Errorf("the collector log left the node after a failed copy: %v", err)
+	}
+}
+
+func TestFinishRunStopsEveryCollectorBeforeItCopiesALog(t *testing.T) {
+	runDir := t.TempDir()
+	writeFile(t, edgeCoreOffsetPath(runDir, edge1), "0\n")
+	writeFile(t, edgeCoreOffsetPath(runDir, edge2), "0\n")
+	var commands []string
+	recordCommands := func(node edgeNode, script string, _ io.Reader, _ io.Writer) error {
+		if script == stopCollectorScript {
+			commands = append(commands, "stop "+node.name)
+			return nil
+		}
+		commands = append(commands, "copy "+node.name)
+		return errors.New("exit status 1")
+	}
+	if err := finishRun(recordCommands, []edgeNode{edge1, edge2}, runDir, "r001"); err == nil {
+		t.Error("a failed copy gave no error")
+	}
+	if want := []string{"stop edge-1", "stop edge-2", "copy edge-1"}; !reflect.DeepEqual(commands, want) {
+		t.Errorf("commands = %v, want %v", commands, want)
+	}
+}
+
+func TestStartCollectorsStopsTheStartedCollectorsWhenALaterOneFails(t *testing.T) {
+	runDir := filepath.Join(t.TempDir(), "r001")
+	var commands []string
+	failOnEdge2 := func(node edgeNode, script string, _ io.Reader, stdout io.Writer) error {
+		switch {
+		case script == checkNeutralStateScript:
+			return nil
+		case strings.HasPrefix(script, stopCollectorScript):
+			if !strings.HasSuffix(script, "rm -f '/tmp/measure/collector-r001-"+node.name+".jsonl'") {
+				t.Errorf("abort script on %s: %s", node.name, script)
+			}
+			commands = append(commands, "abort "+node.name)
+			return nil
+		case node == edge2:
+			commands = append(commands, "fail "+node.name)
+			return errors.New("exit status 1")
+		}
+		commands = append(commands, "start "+node.name)
+		io.WriteString(stdout, "1234\n")
+		return nil
+	}
+	if err := startCollectors(failOnEdge2, []edgeNode{edge1, edge2}, runDir, "r001"); err == nil {
+		t.Error("a collector that does not start gave no error")
+	}
+	if want := []string{"start edge-1", "fail edge-2", "abort edge-1", "abort edge-2"}; !reflect.DeepEqual(commands, want) {
+		t.Errorf("commands = %v, want %v", commands, want)
+	}
+	if names := listDir(t, runDir); len(names) != 0 {
+		t.Errorf("the run directory holds %v after a failed start", names)
 	}
 }
 

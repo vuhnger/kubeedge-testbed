@@ -65,9 +65,9 @@ ssh -A -p 2200 root@127.0.0.1 kubeedge-testbed/cloud/controller start pilot r001
 ssh -A -p 2200 root@127.0.0.1 kubeedge-testbed/cloud/controller finish pilot r001
 ```
 
-`start` takes a campaign and a run. It starts the collector on each router and notes the size of EdgeCore's log. It starts nothing while a router still holds the collector log of an earlier run.
+`start` takes a campaign and a run. It starts the collector on each router and notes the size of EdgeCore's log. It starts nothing while a router still holds the collector log of an earlier run. If one collector does not start, it stops the others again.
 
-`finish` stops the collectors. It copies each router's collector log, and the part of EdgeCore's log written since `start`, to `~/measure/<campaign>/<run>` on the cloud node. It checks the size and the checksum of each copy against the router and then deletes the collector log there. Last, it loads the collector logs into the DuckDB database `~/measure/<campaign>.duckdb` and prints the number of records per router. A campaign has one database, and loading a run again replaces its records.
+`finish` stops the collectors on all routers. It then copies each router's collector log, and the part of EdgeCore's log written since `start`, to `~/measure/<campaign>/<run>` on the cloud node. It checks the size and the checksum of each copy against the router and then deletes the collector log there. Last, it loads the collector logs into the DuckDB database `~/measure/<campaign>.duckdb` and prints the number of records per router. A campaign has one database, and loading a run again replaces its records.
 
 The table `collector` has one row per reading. `controller/load.sql` sets the type of every column.
 
