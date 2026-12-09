@@ -199,7 +199,7 @@ func TestFetchRangeRejectsAMissingFile(t *testing.T) {
 func TestFetchRangeKeepsAnEarlierCopy(t *testing.T) {
 	localPath := filepath.Join(t.TempDir(), "copy.log")
 	writeFile(t, localPath, "checked earlier\n")
-	if err := fetchRange(failOnUse(t), edge1, "/tmp/measure/absent.jsonl", 0, localPath); err != nil {
+	if err := fetchRange(failOnUse(t), edge1, "/root/measure/absent.jsonl", 0, localPath); err != nil {
 		t.Fatal(err)
 	}
 	if got := readFile(t, localPath); got != "checked earlier\n" {
@@ -252,7 +252,7 @@ func TestStartCollectorsRecordsTheSizeOfEachEdgeCoreLog(t *testing.T) {
 			return nil
 		}
 		if !strings.Contains(script, "/etc/init.d/collector start 'r001'") ||
-			!strings.Contains(script, "'/tmp/measure/collector-r001-"+node.name+".jsonl'") {
+			!strings.Contains(script, "'/root/measure/collector-r001-"+node.name+".jsonl'") {
 			t.Errorf("start script on %s: %s", node.name, script)
 		}
 		started = append(started, node.name)
@@ -318,9 +318,9 @@ func TestStartCollectorsFailsWhenTheCollectorDoesNotStart(t *testing.T) {
 
 func TestFinishRunCopiesTheLogsAndRemovesTheCollectorLogFromTheNode(t *testing.T) {
 	nodeDir, runDir := t.TempDir(), t.TempDir()
-	collectorLog := filepath.Join(nodeDir, "tmp", "collector-r001-edge-1.jsonl")
+	collectorLog := filepath.Join(nodeDir, "collector-r001-edge-1.jsonl")
 	writeFile(t, collectorLog, fmt.Sprintf(documentedRecord, "r001", "edge-1", 0))
-	writeFile(t, filepath.Join(nodeDir, "root", "edgecore.log"), "before the run\nduring the run\n")
+	writeFile(t, filepath.Join(nodeDir, "edgecore.log"), "before the run\nduring the run\n")
 	writeFile(t, edgeCoreOffsetPath(runDir, edge1), fmt.Sprintln(len("before the run\n")))
 	stopped := 0
 	runInNodeDir := func(node edgeNode, script string, stdin io.Reader, stdout io.Writer) error {
@@ -328,9 +328,7 @@ func TestFinishRunCopiesTheLogsAndRemovesTheCollectorLogFromTheNode(t *testing.T
 			stopped++
 			return nil
 		}
-		script = strings.ReplaceAll(script, collectorLogDir, filepath.Join(nodeDir, "tmp"))
-		script = strings.ReplaceAll(script, edgeCoreLogPath, filepath.Join(nodeDir, "root", "edgecore.log"))
-		return runLocally(node, script, stdin, stdout)
+		return runLocally(node, strings.ReplaceAll(script, collectorLogDir, nodeDir), stdin, stdout)
 	}
 	if err := finishRun(runInNodeDir, []edgeNode{edge1}, runDir, "r001"); err != nil {
 		t.Fatal(err)
@@ -350,7 +348,7 @@ func TestFinishRunCopiesTheLogsAndRemovesTheCollectorLogFromTheNode(t *testing.T
 	if _, err := os.Stat(collectorLog); !os.IsNotExist(err) {
 		t.Errorf("the collector log is still on the node: %v", err)
 	}
-	if got := readFile(t, filepath.Join(nodeDir, "root", "edgecore.log")); got != "before the run\nduring the run\n" {
+	if got := readFile(t, filepath.Join(nodeDir, "edgecore.log")); got != "before the run\nduring the run\n" {
 		t.Errorf("EdgeCore log on the node = %q", got)
 	}
 }
@@ -406,7 +404,7 @@ func TestStartCollectorsStopsTheStartedCollectorsWhenALaterOneFails(t *testing.T
 		case script == checkNeutralStateScript:
 			return nil
 		case strings.HasPrefix(script, stopCollectorScript):
-			if !strings.HasSuffix(script, "rm -f '/tmp/measure/collector-r001-"+node.name+".jsonl'") {
+			if !strings.HasSuffix(script, "rm -f '/root/measure/collector-r001-"+node.name+".jsonl'") {
 				t.Errorf("abort script on %s: %s", node.name, script)
 			}
 			commands = append(commands, "abort "+node.name)
