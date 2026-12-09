@@ -4,7 +4,7 @@ Run every command from the root of the repo.
 
 ## Before the lab
 
-The Mac needs `qemu`, `yq` and `go` from Homebrew and an internet connection. `cloud/boot-vm.sh` creates the VM in `~/.local/share/kubeedge-testbed` on its first run.
+The Mac needs `qemu` and `yq` from Homebrew and an internet connection. `cloud/boot-vm.sh` creates the VM in `~/.local/share/kubeedge-testbed` on its first run.
 
 ```sh
 cloud/boot-vm.sh
@@ -71,9 +71,4 @@ The routers reach the access point over Wi-Fi and need only power once they have
    ```sh
    ssh -p 2200 root@127.0.0.1 kubectl get nodes
    ssh -p 2200 root@127.0.0.1 kubeedge-testbed/cloud/rollout deployment
-   ```
-7. Install Telegraf on the routers. The build downloads its source, so the Mac needs internet over Wi-Fi here.
-
-   ```sh
-   router/metrics/install.sh
    ```
