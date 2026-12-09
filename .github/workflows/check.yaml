@@ -17,11 +17,15 @@ jobs:
         with:
           go-version-file: web/go.mod
           cache: false
-      - run: shellcheck cloud/install cloud/rollout cloud/dashboard cloud/boot-vm.sh router/files/usr/bin/join-testbed router/files/usr/bin/install-to-disk router/files/etc/uci-defaults/99-testbed router/write-stick.sh router/patch-router.sh router/soak/soak router/soak/start.sh router/soak/collect.sh
+      - run: shellcheck cloud/install cloud/rollout cloud/dashboard cloud/controller cloud/boot-vm.sh router/files/usr/bin/join-testbed router/files/usr/bin/install-to-disk router/files/etc/uci-defaults/99-testbed router/write-stick.sh router/patch-router.sh
       - run: kubectl kustomize manifests/dashboard > /dev/null
-      - run: test -z "$(gofmt -l .)"
-        working-directory: web
-      - run: go vet ./...
-        working-directory: web
-      - run: go test ./...
-        working-directory: web
+      - name: install duckdb
+        run: |
+          curl -sfL -o "${RUNNER_TEMP}/duckdb.tar.gz" "https://github.com/duckdb/duckdb/releases/download/$(yq '.duckdb.version' versions.yaml)/duckdb-cli-linux-amd64.tar.gz"
+          echo "$(yq '.duckdb.sha256.amd64' versions.yaml)  ${RUNNER_TEMP}/duckdb.tar.gz" | sha256sum --check
+          sudo tar -xzf "${RUNNER_TEMP}/duckdb.tar.gz" -C /usr/local/bin duckdb
+      - name: check the Go modules
+        run: |
+          for module in web collector controller; do
+            (cd "${module}" && test -z "$(gofmt -l .)" && go vet ./... && go test ./...)
+          done

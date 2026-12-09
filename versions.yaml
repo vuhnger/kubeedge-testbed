@@ -26,6 +26,11 @@ registry:
   sha256:
     amd64: 40df2224d410f72ae425c3371873b078bbdbda3b8b612be9571f0e6751f3acc8
     arm64: 09d26f88d2c0f161bd1b8bfc6c123571cc3d291dcca8af5477b3cacc4ec95e73
+duckdb:
+  version: v2.0.1
+  sha256:
+    amd64: b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2c992b5eca
+    arm64: 84e37891fcc45c887e30220f51a4914995cd8174139e87f8efd311ac83c956a7
 images:
   pause: "3.6"
   edgemesh-agent: v1.17.0

@@ -72,3 +72,9 @@ The routers reach the access point over Wi-Fi and need only power once they have
    ssh -p 2200 root@127.0.0.1 kubectl get nodes
    ssh -p 2200 root@127.0.0.1 kubeedge-testbed/cloud/rollout deployment
    ```
+7. Install the collector on the routers. The controller on the cloud node reaches them with the Mac's key, so add the key to the SSH agent and forward the agent with `-A`.
+
+   ```sh
+   ssh-add
+   ssh -A -p 2200 root@127.0.0.1 kubeedge-testbed/cloud/controller install
+   ```

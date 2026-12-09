@@ -47,30 +47,47 @@ ssh -p 2200 root@127.0.0.1 kubeedge-testbed/cloud/rollout deployment
 ssh -p 2200 root@127.0.0.1 kubeedge-testbed/cloud/rollout daemonset
 ```
 
-## Soak log
+## Measurement
 
-`router/soak/start.sh` starts a logger on each router that runs until the end time, with or without the cloud node. The logger writes to `/root/soak` on the router's disk and starts again after a power cycle.
+A collector on each router reads CPU, memory, disk and storage counters every 5 s, for the whole router and for each `edgecore`, `edgemesh-agent`, `containerd` and `containerd-shim` process. It writes one JSON line per reading to `/tmp/measure`, which is in RAM, and sends nothing over the network. `collector/` holds the collector, and `controller/` holds the commands that install, start and stop it from the cloud node.
 
-```sh
-router/soak/start.sh 2026-12-14T06:00:00Z
-```
-
-| File | Interval | Content |
-| --- | --- | --- |
-| `link.csv` | 1 s | Round-trip time of one ping to each of the other two routers, empty when the reply is lost |
-| `node.csv` | 5 s | CPU counters from `/proc/stat` and memory fields from `/proc/meminfo`, among them `MemTotal`, `MemAvailable`, `Shmem` for files in RAM and the kernel slab |
-| `process.csv` | 5 s | CPU time and RSS of each `edgecore`, `containerd`, `containerd-shim-runc-v2`, `edgemesh-agent`, `web`, `node_exporter` and logger process |
-| `service.csv` | 10 s | One request to `web` through EdgeMesh from the Pod network, with the node that answered |
-| `wifi.csv` | 10 s | Signal, receive bitrate, bytes, packets and airtime sent and received, lost beacons and dropped frames of the link to the access point. The ath10k firmware reports no send bitrate, retries or failures |
-
-`router/soak/collect.sh` copies the logs, EdgeCore's log and the Pod logs from each router to `soak-<run>/edge-1` to `soak-<run>/edge-3` on the cloud node and to `~/.local/share/kubeedge-testbed/soak-<run>` on the Mac. It then builds the SQLite database `soak.db` in that folder. The database has one table per file and a `host` column that names the router. The view `footprint` gives the CPU use in percent of one core and the RSS in MiB of each process per sample.
+The controller reaches the routers over SSH with the Mac's key. Add the key to the SSH agent and forward the agent with `-A`.
 
 ```sh
-router/soak/collect.sh 20261214
-sqlite3 ~/.local/share/kubeedge-testbed/soak-20261214/soak.db 'SELECT host, process, AVG(cpu_percent), AVG(rss_mib) FROM footprint GROUP BY host, process'
+ssh-add
+ssh -A -p 2200 root@127.0.0.1 kubeedge-testbed/cloud/controller install
 ```
 
-The notebook `results/footprint.ipynb` draws the CPU use and memory of each component from `soak.db`, and the whole router, link, service and Wi-Fi logs over time. It writes the figures as PDF and PNG, with their tables, to the folder that `OUT_DIR` names. It needs `pandas` and `matplotlib`. Open it in Jupyter and choose Run All Cells in the Run menu.
+`install` builds the collector and copies it to each router with its init script. It also stops the soak logger of earlier commits on a router that still runs it. Run it again after a change to `collector/`.
+
+```sh
+ssh -A -p 2200 root@127.0.0.1 kubeedge-testbed/cloud/controller start pilot r001
+ssh -A -p 2200 root@127.0.0.1 kubeedge-testbed/cloud/controller finish pilot r001
+```
+
+`start` takes a campaign and a run. It starts the collector on each router and notes the size of EdgeCore's log. It starts nothing while a router still holds the collector log of an earlier run. If one collector does not start, it stops the others again.
+
+`finish` stops the collectors on all routers. It then copies each router's collector log, and the part of EdgeCore's log written since `start`, to `~/measure/<campaign>/<run>` on the cloud node. It checks the size and the checksum of each copy against the router and then deletes the collector log there. Last, it loads the collector logs into the DuckDB database `~/measure/<campaign>.duckdb` and prints the number of records per router. A campaign has one database, and loading a run again replaces its records.
+
+The table `collector` has one row per reading. `controller/load.sql` sets the type of every column.
+
+| Column | Content |
+| --- | --- |
+| `run`, `node`, `seq` | Run, router and number of the reading, counted from 0 |
+| `ts`, `mono_ms` | Wall-clock time in UTC and milliseconds since the collector started, on the monotonic clock |
+| `cpu` | Number of cores, jiffies per second and the cumulative counters of the `cpu` line in `/proc/stat` |
+| `mem` | `MemTotal` and `MemAvailable` in kB |
+| `proc` | One entry per process with its name, pid, start time, CPU time in jiffies and RSS in kB |
+| `oom_kill` | Cumulative number of processes the kernel killed for lack of memory |
+| `disk` | Cumulative 512-byte sectors read from and written to the whole disk |
+| `fs` | Total and free bytes of the file system with containerd's data and of the one with `/tmp/measure` |
+| `self` | CPU time and RSS of the collector |
+
+```sh
+ssh -p 2200 root@127.0.0.1 "duckdb -readonly measure/pilot.duckdb \"SELECT node, process.name, max(process.rss_kb) / 1024 AS rss_mib FROM collector, unnest(proc) AS t(process) WHERE run = 'r001' GROUP BY ALL ORDER BY ALL\""
+```
+
+The notebook `results/footprint.ipynb` draws the run of 4 to 7 December from `soak.db`, the database of the soak logger that the collector replaced. It draws the CPU use and memory of each component, and the whole router, link, service and Wi-Fi logs over time. It writes the figures as PDF and PNG, with their tables, to the folder that `OUT_DIR` names. It needs `pandas` and `matplotlib`. Open it in Jupyter and choose Run All Cells in the Run menu.
 
 ```sh
 jupyter lab results/footprint.ipynb
