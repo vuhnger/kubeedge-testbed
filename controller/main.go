@@ -19,7 +19,7 @@ import (
 
 const (
 	kubeconfigPath    = "/etc/rancher/k3s/k3s.yaml"
-	collectorLogDir   = "/tmp/measure"
+	collectorLogDir   = "/root/measure"
 	edgeCoreLogPath   = "/root/measure/edgecore.log"
 	collectorInitPath = "collector.init"
 	loadQueryPath     = "load.sql"
@@ -41,8 +41,8 @@ const installInitScript = `set -eu
 cat > /etc/init.d/collector
 chmod 755 /etc/init.d/collector`
 
-const checkNeutralStateScript = `if ls /tmp/measure/collector-*.jsonl > /dev/null 2>&1; then
-	echo "finish the earlier run first, /tmp/measure still has a collector log" >&2
+const checkNeutralStateScript = `if ls /root/measure/collector-*.jsonl > /dev/null 2>&1; then
+	echo "finish the earlier run first, /root/measure still has a collector log" >&2
 	exit 1
 fi`
 

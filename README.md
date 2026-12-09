@@ -49,7 +49,7 @@ ssh -p 2200 root@127.0.0.1 kubeedge-testbed/cloud/rollout daemonset
 
 ## Measurement
 
-A collector on each router reads CPU, memory, disk and storage counters every 5 s, for the whole router and for each `edgecore`, `edgemesh-agent`, `containerd` and `containerd-shim` process. It writes one JSON line per reading to `/tmp/measure`, which is in RAM, and sends nothing over the network. `collector/` holds the collector, and `controller/` holds the commands that install, start and stop it from the cloud node.
+A collector on each router reads CPU, memory, disk and storage counters every 5 s, for the whole router and for each `edgecore`, `edgemesh-agent`, `containerd` and `containerd-shim` process. It writes one JSON line per reading to `/root/measure` on the router's disk and sends nothing over the network. A log in RAM would add to the memory use that the collector reads for as long as a run lasts. `collector/` holds the collector, and `controller/` holds the commands that install, start and stop it from the cloud node.
 
 The controller reaches the routers over SSH with the Mac's key. Add the key to the SSH agent and forward the agent with `-A`.
 
@@ -80,7 +80,7 @@ The table `collector` has one row per reading. `controller/load.sql` sets the ty
 | `proc` | One entry per process with its name, pid, start time, CPU time in jiffies and RSS in kB |
 | `oom_kill` | Cumulative number of processes the kernel killed for lack of memory |
 | `disk` | Cumulative 512-byte sectors read from and written to the whole disk |
-| `fs` | Total and free bytes of the file system with containerd's data and of the one with `/tmp/measure` |
+| `fs` | Total and free bytes of the file system with containerd's data and of the one with `/root/measure` |
 | `self` | CPU time and RSS of the collector |
 
 ```sh

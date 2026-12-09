@@ -375,7 +375,7 @@ func main() {
 	run := flag.String("run", "", "run id")
 	diskName := flag.String("disk", "", "name of the whole disk in /proc/diskstats")
 	rootPath := flag.String("root", "", "path on the root file system")
-	logsPath := flag.String("logs", "", "tmpfs directory for the collector log")
+	logsPath := flag.String("logs", "", "directory for the collector log")
 	interval := flag.Duration("interval", 5*time.Second, "time between two records")
 	flag.Parse()
 	if *run == "" || *diskName == "" || *rootPath == "" || *logsPath == "" || *interval <= 0 || flag.NArg() != 0 {
