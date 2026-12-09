@@ -1,0 +1,328 @@
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+const (
+	kubeconfigPath    = "/etc/rancher/k3s/k3s.yaml"
+	collectorLogDir   = "/tmp/measure"
+	edgeCoreLogPath   = "/root/measure/edgecore.log"
+	collectorInitPath = "collector.init"
+	loadQueryPath     = "load.sql"
+	collectorSource   = "../collector"
+	listEdgeNodesPath = `{range .items[*]}{.metadata.name} {.status.addresses[?(@.type=="InternalIP")].address}{"\n"}{end}`
+)
+
+const installCollectorScript = `set -eu
+if [ -x /etc/init.d/soak ]; then
+	/etc/init.d/soak disable
+	/etc/init.d/soak stop
+fi
+cat > /usr/bin/collector.new
+chmod 755 /usr/bin/collector.new
+mv /usr/bin/collector.new /usr/bin/collector
+sha256sum /usr/bin/collector | cut -d' ' -f1`
+
+const installInitScript = `set -eu
+cat > /etc/init.d/collector
+chmod 755 /etc/init.d/collector`
+
+const checkNeutralStateScript = `if ls /tmp/measure/collector-*.jsonl > /dev/null 2>&1; then
+	echo "finish the earlier run first, /tmp/measure still has a collector log" >&2
+	exit 1
+fi`
+
+const stopCollectorScript = `set -eu
+/etc/init.d/collector stop
+while pidof collector > /dev/null; do sleep 1; done`
+
+var namePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
+
+type edgeNode struct {
+	name    string
+	address string
+}
+
+type remoteShell func(node edgeNode, script string, stdin io.Reader, stdout io.Writer) error
+
+func runOverSSH(node edgeNode, script string, stdin io.Reader, stdout io.Writer) error {
+	command := exec.Command("ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new",
+		"-o", "ConnectTimeout=10", "root@"+node.address, script)
+	command.Stdin, command.Stdout, command.Stderr = stdin, stdout, os.Stderr
+	if err := command.Run(); err != nil {
+		return fmt.Errorf("%s: %w", node.name, err)
+	}
+	return nil
+}
+
+func captureOutput(shell remoteShell, node edgeNode, script string, stdin io.Reader) (string, error) {
+	var output bytes.Buffer
+	err := shell(node, script, stdin, &output)
+	return strings.TrimSpace(output.String()), err
+}
+
+func quoteShell(text string) string {
+	return "'" + strings.ReplaceAll(text, "'", `'\''`) + "'"
+}
+
+func quoteSQL(text string) string {
+	return "'" + strings.ReplaceAll(text, "'", "''") + "'"
+}
+
+func parseEdgeNodes(listing string) ([]edgeNode, error) {
+	var nodes []edgeNode
+	for _, line := range strings.Split(strings.TrimSpace(listing), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 2 {
+			return nil, fmt.Errorf("edge node line %q does not hold a name and an address", line)
+		}
+		nodes = append(nodes, edgeNode{name: fields[0], address: fields[1]})
+	}
+	return nodes, nil
+}
+
+func listEdgeNodes() ([]edgeNode, error) {
+	command := exec.Command("kubectl", "get", "nodes", "--selector", "node-role.kubernetes.io/edge",
+		"--output", "jsonpath="+listEdgeNodesPath)
+	command.Env = append(os.Environ(), "KUBECONFIG="+kubeconfigPath)
+	command.Stderr = os.Stderr
+	listing, err := command.Output()
+	if err != nil {
+		return nil, fmt.Errorf("list the edge nodes: %w", err)
+	}
+	return parseEdgeNodes(string(listing))
+}
+
+func buildCollector() ([]byte, error) {
+	buildDir, err := os.MkdirTemp("", "collector")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(buildDir)
+	binaryPath := filepath.Join(buildDir, "collector")
+	command := exec.Command("go", "build", "-C", collectorSource, "-trimpath", "-ldflags", "-s -w", "-o", binaryPath, ".")
+	command.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH=amd64")
+	command.Stdout, command.Stderr = os.Stderr, os.Stderr
+	if err := command.Run(); err != nil {
+		return nil, fmt.Errorf("build the collector: %w", err)
+	}
+	return os.ReadFile(binaryPath)
+}
+
+func installCollectors(shell remoteShell, nodes []edgeNode, binary, initScript []byte) error {
+	checksum := sha256.Sum256(binary)
+	for _, node := range nodes {
+		installed, err := captureOutput(shell, node, installCollectorScript, bytes.NewReader(binary))
+		if err != nil {
+			return err
+		}
+		if installed != hex.EncodeToString(checksum[:]) {
+			return fmt.Errorf("%s: the installed collector has checksum %q, want %x", node.name, installed, checksum)
+		}
+		if err := shell(node, installInitScript, bytes.NewReader(initScript), os.Stderr); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func collectorLogName(run string, node edgeNode) string {
+	return fmt.Sprintf("collector-%s-%s.jsonl", run, node.name)
+}
+
+func edgeCoreOffsetPath(runDir string, node edgeNode) string {
+	return filepath.Join(runDir, "edgecore-offset-"+node.name)
+}
+
+func startCollectors(shell remoteShell, nodes []edgeNode, runDir, run string) error {
+	collected, err := filepath.Glob(filepath.Join(runDir, "collector-*.jsonl"))
+	if err != nil {
+		return err
+	}
+	if len(collected) > 0 {
+		return fmt.Errorf("run %s is already collected in %s", run, runDir)
+	}
+	for _, node := range nodes {
+		if err := shell(node, checkNeutralStateScript, nil, os.Stderr); err != nil {
+			return err
+		}
+	}
+	if err := os.MkdirAll(runDir, 0o755); err != nil {
+		return err
+	}
+	for _, node := range nodes {
+		remoteLog := quoteShell(collectorLogDir + "/" + collectorLogName(run, node))
+		offset, err := captureOutput(shell, node, fmt.Sprintf(`set -eu
+wc -c < %s
+/etc/init.d/collector start %s >&2
+sleep 1
+[ -s %s ] || { logread -e collector | tail -n 5 >&2; exit 1; }`, quoteShell(edgeCoreLogPath), quoteShell(run), remoteLog), nil)
+		if err != nil {
+			return err
+		}
+		if _, err := strconv.ParseInt(offset, 10, 64); err != nil {
+			return fmt.Errorf("%s: size of the EdgeCore log: %w", node.name, err)
+		}
+		if err := os.WriteFile(edgeCoreOffsetPath(runDir, node), []byte(offset+"\n"), 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func fetchRange(shell remoteShell, node edgeNode, remotePath string, offset int64, localPath string) error {
+	if _, err := os.Stat(localPath); err == nil {
+		return nil
+	}
+	remoteFile := quoteShell(remotePath)
+	described, err := captureOutput(shell, node, fmt.Sprintf(`set -eu
+size="$(wc -c < %[1]s)"
+length="$((size - %[2]d))"
+echo "${length}"
+if [ "${length}" -gt 0 ]; then tail -c +%[3]d %[1]s | head -c "${length}"; fi | sha256sum | cut -d' ' -f1`, remoteFile, offset, offset+1), nil)
+	if err != nil {
+		return err
+	}
+	fields := strings.Fields(described)
+	if len(fields) != 2 {
+		return fmt.Errorf("%s: %s gave %q, want a length and a checksum", node.name, remotePath, described)
+	}
+	length, err := strconv.ParseInt(fields[0], 10, 64)
+	if err != nil || length < 0 {
+		return fmt.Errorf("%s: %s is shorter than the offset %d", node.name, remotePath, offset)
+	}
+	partialPath := localPath + ".partial"
+	partial, err := os.Create(partialPath)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(partialPath)
+	defer partial.Close()
+	checksum := sha256.New()
+	if length > 0 {
+		fetch := fmt.Sprintf("tail -c +%d %s | head -c %d", offset+1, remoteFile, length)
+		if err := shell(node, fetch, nil, io.MultiWriter(partial, checksum)); err != nil {
+			return err
+		}
+	}
+	copied, err := partial.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return err
+	}
+	if copied != length || hex.EncodeToString(checksum.Sum(nil)) != fields[1] {
+		return fmt.Errorf("%s: the copy of %s differs from the node in size or checksum", node.name, remotePath)
+	}
+	if err := partial.Sync(); err != nil {
+		return err
+	}
+	return os.Rename(partialPath, localPath)
+}
+
+func finishRun(shell remoteShell, nodes []edgeNode, runDir, run string) error {
+	for _, node := range nodes {
+		offsetText, err := os.ReadFile(edgeCoreOffsetPath(runDir, node))
+		if err != nil {
+			return fmt.Errorf("run %s was not started on %s: %w", run, node.name, err)
+		}
+		offset, err := strconv.ParseInt(strings.TrimSpace(string(offsetText)), 10, 64)
+		if err != nil {
+			return err
+		}
+		if err := shell(node, stopCollectorScript, nil, os.Stderr); err != nil {
+			return err
+		}
+		remoteLog := collectorLogDir + "/" + collectorLogName(run, node)
+		if err := fetchRange(shell, node, remoteLog, 0, filepath.Join(runDir, collectorLogName(run, node))); err != nil {
+			return err
+		}
+		if err := shell(node, "rm -f "+quoteShell(remoteLog), nil, os.Stderr); err != nil {
+			return err
+		}
+		edgeCoreLog := filepath.Join(runDir, fmt.Sprintf("edgecore-%s-%s.log", run, node.name))
+		if err := fetchRange(shell, node, edgeCoreLogPath, offset, edgeCoreLog); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func loadRun(databasePath, run, collectorFiles string, summary io.Writer) error {
+	loadQuery, err := os.ReadFile(loadQueryPath)
+	if err != nil {
+		return err
+	}
+	variables := fmt.Sprintf("SET VARIABLE run = %s;\nSET VARIABLE collector_files = %s;\n", quoteSQL(run), quoteSQL(collectorFiles))
+	command := exec.Command("duckdb", "-no-agent", "-bail", databasePath)
+	command.Stdin = strings.NewReader(variables + string(loadQuery))
+	command.Stdout, command.Stderr = summary, os.Stderr
+	if err := command.Run(); err != nil {
+		return fmt.Errorf("load run %s into %s: %w", run, databasePath, err)
+	}
+	return nil
+}
+
+func installOnEdgeNodes() error {
+	nodes, err := listEdgeNodes()
+	if err != nil {
+		return err
+	}
+	initScript, err := os.ReadFile(collectorInitPath)
+	if err != nil {
+		return err
+	}
+	binary, err := buildCollector()
+	if err != nil {
+		return err
+	}
+	return installCollectors(runOverSSH, nodes, binary, initScript)
+}
+
+func runCommand(arguments []string) error {
+	if len(arguments) == 1 && arguments[0] == "install" {
+		return installOnEdgeNodes()
+	}
+	if len(arguments) != 3 || (arguments[0] != "start" && arguments[0] != "finish") {
+		return errors.New("usage: cloud/controller install | start <campaign> <run> | finish <campaign> <run>")
+	}
+	campaign, run := arguments[1], arguments[2]
+	if !namePattern.MatchString(campaign) || !namePattern.MatchString(run) {
+		return errors.New("a campaign and a run are named with letters, digits, - and _")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	campaignDir := filepath.Join(home, "measure", campaign)
+	runDir := filepath.Join(campaignDir, run)
+	nodes, err := listEdgeNodes()
+	if err != nil {
+		return err
+	}
+	if arguments[0] == "start" {
+		return startCollectors(runOverSSH, nodes, runDir, run)
+	}
+	if err := finishRun(runOverSSH, nodes, runDir, run); err != nil {
+		return err
+	}
+	return loadRun(campaignDir+".duckdb", run, filepath.Join(runDir, "collector-"+run+"-*.jsonl"), os.Stdout)
+}
+
+func main() {
+	log.SetFlags(0)
+	if err := runCommand(os.Args[1:]); err != nil {
+		log.Fatal(err)
+	}
+}
