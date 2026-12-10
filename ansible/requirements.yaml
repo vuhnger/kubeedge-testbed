@@ -1,0 +1,9 @@
+collections:
+  - name: community.openwrt
+    version: 1.12.0
+  - name: community.general
+    version: 14.1.0
+  - name: ansible.posix
+    version: 2.2.2
+  - name: community.docker
+    version: 5.4.1

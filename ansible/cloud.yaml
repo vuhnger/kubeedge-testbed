@@ -1,0 +1,416 @@
+- name: Set up the Raspberry Pi as the cloud node
+  hosts: cloud
+  become: true
+  vars_files:
+    - ../versions.yaml
+  vars:
+    cloud_address: 10.10.0.10
+    arch: "{{ {'aarch64': 'arm64', 'x86_64': 'amd64'}[ansible_facts.architecture] }}"
+    cache_dir: /var/cache/testbed
+  environment:
+    KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+
+  handlers:
+    - name: Reboot
+      ansible.builtin.reboot:
+
+    - name: Reload NetworkManager
+      ansible.builtin.systemd_service:
+        name: NetworkManager
+        state: reloaded
+
+    - name: Restart chrony
+      ansible.builtin.systemd_service:
+        name: chrony
+        state: restarted
+
+    - name: Restart registry
+      ansible.builtin.systemd_service:
+        name: registry
+        state: restarted
+        daemon_reload: true
+
+  tasks:
+    - name: Let the testbed keys log in as root
+      ansible.posix.authorized_key:
+        user: root
+        key: "{{ lookup('ansible.builtin.file', '../router/files/etc/dropbear/authorized_keys') }}"
+        exclusive: true
+
+    - name: Turn on the memory cgroup, which k3s needs
+      ansible.builtin.replace:
+        path: /boot/firmware/cmdline.txt
+        regexp: '\A(?!.*cgroup_memory=1)(.*\S)'
+        replace: '\1 cgroup_enable=memory cgroup_memory=1'
+      notify: Reboot
+
+    - name: Keep the static addresses of eth0 without a cable
+      ansible.builtin.copy:
+        dest: /etc/NetworkManager/conf.d/90-testbed.conf
+        mode: "0644"
+        content: |
+          [device-testbed]
+          match-device=interface-name:eth0
+          ignore-carrier=yes
+      notify: Reload NetworkManager
+
+    - name: Ignore the routes of eth0 while it has no cable
+      ansible.posix.sysctl:
+        name: "{{ item }}"
+        value: "1"
+        sysctl_file: /etc/sysctl.d/90-testbed.conf
+      loop:
+        - net.ipv4.conf.all.ignore_routes_with_linkdown
+        - net.ipv4.conf.default.ignore_routes_with_linkdown
+
+    - name: Apply the network settings and the boot flag
+      ansible.builtin.meta: flush_handlers
+
+    - name: Remove the Ethernet profile that Raspberry Pi Imager creates
+      community.general.nmcli:
+        conn_name: netplan-eth0
+        state: absent
+
+    - name: Give eth0 the testbed address and an address on the access point's network
+      community.general.nmcli:
+        conn_name: testbed
+        type: ethernet
+        ifname: eth0
+        method4: manual
+        ip4:
+          - "{{ cloud_address }}/24"
+          - 192.168.1.10/24
+        gw4: 192.168.1.1
+        route_metric4: 700
+        dns4:
+          - 192.168.1.1
+        method6: disabled
+        autoconnect: true
+        autoconnect_priority: 100
+        state: present
+
+    - name: Read the DNS priority of the testbed profile
+      ansible.builtin.command: nmcli -g ipv4.dns-priority connection show testbed
+      register: dns_priority
+      changed_when: false
+
+    - name: Ask Wi-Fi's DNS server before the access point's
+      ansible.builtin.command: nmcli connection modify testbed ipv4.dns-priority 700
+      when: dns_priority.stdout != "700"
+      changed_when: true
+
+    - name: Add the Tailscale package repository
+      ansible.builtin.deb822_repository:
+        name: tailscale
+        uris: https://pkgs.tailscale.com/stable/debian
+        suites: "{{ ansible_facts.distribution_release }}"
+        components: main
+        install_python_debian: true
+        signed_by: https://pkgs.tailscale.com/stable/debian/{{ ansible_facts.distribution_release }}.noarmor.gpg
+
+    - name: Install the packages of the cloud node
+      ansible.builtin.apt:
+        name:
+          - buildah
+          - ca-certificates
+          - chrony
+          - curl
+          - golang-go
+          - netavark
+          - openssl
+          - skopeo
+          - tailscale
+          - yq
+        install_recommends: false
+        update_cache: true
+
+    - name: Start Tailscale at boot
+      ansible.builtin.systemd_service:
+        name: tailscaled
+        enabled: true
+        state: started
+
+    - name: Name the cloud node and its registry
+      ansible.builtin.lineinfile:
+        path: /etc/hosts
+        line: "{{ cloud_address }} cloud registry.cloud"
+
+    - name: Serve time to the testbed
+      ansible.builtin.copy:
+        dest: /etc/chrony/conf.d/testbed.conf
+        mode: "0644"
+        content: |
+          allow 10.10.0.0/24
+          local stratum 10
+      notify: Restart chrony
+
+    - name: Create the download folder
+      ansible.builtin.file:
+        path: "{{ cache_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Download the registry
+      ansible.builtin.get_url:
+        url: https://github.com/distribution/distribution/releases/download/v{{ registry.version }}/registry_{{ registry.version }}_linux_{{ arch }}.tar.gz
+        dest: "{{ cache_dir }}/registry-{{ registry.version }}.tar.gz"
+        checksum: sha256:{{ registry.sha256[arch] }}
+        mode: "0644"
+
+    - name: Install the registry
+      ansible.builtin.unarchive:
+        src: "{{ cache_dir }}/registry-{{ registry.version }}.tar.gz"
+        dest: /usr/local/bin
+        remote_src: true
+        include:
+          - registry
+      notify: Restart registry
+
+    - name: Create the registry folders
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0755"
+      loop:
+        - /etc/distribution
+        - /var/lib/registry
+
+    - name: Configure the registry
+      ansible.builtin.copy:
+        dest: /etc/distribution/config.yml
+        mode: "0644"
+        content: |
+          version: 0.1
+          storage:
+            filesystem:
+              rootdirectory: /var/lib/registry
+          http:
+            addr: :5000
+      notify: Restart registry
+
+    - name: Run the registry as a service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/registry.service
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Container registry for the testbed
+          After=network-online.target
+          Wants=network-online.target
+
+          [Service]
+          ExecStart=/usr/local/bin/registry serve /etc/distribution/config.yml
+          Restart=on-failure
+
+          [Install]
+          WantedBy=multi-user.target
+      notify: Restart registry
+
+    - name: Start the registry
+      ansible.builtin.systemd_service:
+        name: registry
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    - name: Download the DuckDB command line
+      ansible.builtin.get_url:
+        url: https://github.com/duckdb/duckdb/releases/download/{{ duckdb.version }}/duckdb-cli-linux-{{ arch }}.tar.gz
+        dest: "{{ cache_dir }}/duckdb-{{ duckdb.version }}.tar.gz"
+        checksum: sha256:{{ duckdb.sha256[arch] }}
+        mode: "0644"
+
+    - name: Install the DuckDB command line, which loads the collector logs
+      ansible.builtin.unarchive:
+        src: "{{ cache_dir }}/duckdb-{{ duckdb.version }}.tar.gz"
+        dest: /usr/local/bin
+        remote_src: true
+        include:
+          - duckdb
+
+    - name: Create the k3s folder
+      ansible.builtin.file:
+        path: /etc/rancher/k3s
+        state: directory
+        mode: "0755"
+
+    - name: Let k3s pull from the registry over HTTP
+      ansible.builtin.copy:
+        dest: /etc/rancher/k3s/registries.yaml
+        mode: "0644"
+        content: |
+          mirrors:
+            "registry.cloud:5000":
+              endpoint:
+                - "http://registry.cloud:5000"
+
+    - name: Read the installed k3s version
+      ansible.builtin.command: k3s --version
+      register: k3s_installed
+      changed_when: false
+      failed_when: false
+
+    - name: Download the k3s installer
+      ansible.builtin.get_url:
+        url: https://get.k3s.io
+        dest: "{{ cache_dir }}/k3s-install.sh"
+        mode: "0755"
+      when: k3s not in k3s_installed.stdout | default('')
+
+    - name: Install k3s
+      ansible.builtin.command:
+        argv:
+          - "{{ cache_dir }}/k3s-install.sh"
+          - server
+          - --node-name
+          - cloud
+          - --node-ip
+          - "{{ cloud_address }}"
+          - --write-kubeconfig-mode
+          - "644"
+          - --disable
+          - traefik
+          - --disable
+          - servicelb
+          - --disable
+          - metrics-server
+          - --disable
+          - local-storage
+      environment:
+        INSTALL_K3S_VERSION: "{{ k3s }}"
+      when: k3s not in k3s_installed.stdout | default('')
+      changed_when: true
+
+    - name: Start k3s
+      ansible.builtin.systemd_service:
+        name: k3s
+        enabled: true
+        state: started
+
+    - name: Wait for the cloud node to be Ready
+      ansible.builtin.command: kubectl wait --for=condition=Ready node/cloud --timeout=120s
+      register: node_ready
+      until: node_ready.rc == 0
+      retries: 5
+      delay: 5
+      changed_when: false
+
+    - name: Download keadm
+      ansible.builtin.get_url:
+        url: https://github.com/kubeedge/kubeedge/releases/download/{{ kubeedge }}/keadm-{{ kubeedge }}-linux-{{ arch }}.tar.gz
+        dest: "{{ cache_dir }}/keadm-{{ kubeedge }}.tar.gz"
+        checksum: sha512:{{ keadm.sha512[arch] }}
+        mode: "0644"
+
+    - name: Install keadm
+      ansible.builtin.unarchive:
+        src: "{{ cache_dir }}/keadm-{{ kubeedge }}.tar.gz"
+        dest: /usr/local/bin
+        remote_src: true
+        include:
+          - keadm-{{ kubeedge }}-linux-{{ arch }}/keadm/keadm
+        extra_opts:
+          - --strip-components=2
+
+    - name: Look for CloudCore
+      ansible.builtin.command: kubectl --namespace kubeedge get deployment cloudcore
+      register: cloudcore
+      changed_when: false
+      failed_when: false
+
+    - name: Install CloudCore
+      ansible.builtin.command:
+        argv:
+          - keadm
+          - init
+          - --advertise-address={{ cloud_address }}
+          - --kubeedge-version={{ kubeedge }}
+          - --kube-config=/etc/rancher/k3s/k3s.yaml
+          - --set
+          - cloudCore.modules.dynamicController.enable=true
+          - --set
+          - mosquitto.enable=false
+      when: cloudcore.rc != 0
+      changed_when: true
+
+    - name: Wait for CloudCore
+      ansible.builtin.command: kubectl --namespace kubeedge rollout status deployment/cloudcore --timeout=300s
+      changed_when: false
+
+    - name: Look for the edge images in the registry
+      ansible.builtin.command: skopeo inspect --tls-verify=false docker://localhost:5000/{{ item }}
+      loop:
+        - pause:{{ images.pause }}
+        - edgemesh-agent:{{ images['edgemesh-agent'] }}
+      register: edge_images
+      changed_when: false
+      failed_when: false
+
+    - name: Copy the edge images into the registry
+      ansible.builtin.command: >-
+        skopeo copy --all --dest-tls-verify=false
+        docker://docker.io/kubeedge/{{ item.item }} docker://localhost:5000/{{ item.item }}
+      loop: "{{ edge_images.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: item.rc != 0
+      changed_when: true
+
+    - name: Copy the source of web
+      ansible.builtin.copy:
+        src: ../web/
+        dest: "{{ cache_dir }}/web/"
+        mode: preserve
+
+    - name: Build and push web
+      ansible.builtin.shell: |
+        set -eu
+        CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags "-s -w -X main.version={{ item }}" -o web .
+        buildah build --arch amd64 --tag localhost:5000/web:{{ item }} .
+        buildah push --tls-verify=false localhost:5000/web:{{ item }}
+        rm web
+      args:
+        chdir: "{{ cache_dir }}/web"
+      loop:
+        - v1
+        - v2
+      changed_when: true
+
+    - name: Create the EdgeMesh pre-shared key
+      ansible.builtin.shell: umask 077 && openssl rand -base64 32 > /etc/edgemesh-psk
+      args:
+        creates: /etc/edgemesh-psk
+
+    - name: Read the EdgeMesh pre-shared key
+      ansible.builtin.slurp:
+        src: /etc/edgemesh-psk
+      register: edgemesh_psk
+      no_log: true
+
+    - name: Create the EdgeMesh folder
+      ansible.builtin.file:
+        path: "{{ cache_dir }}/edgemesh"
+        state: directory
+        mode: "0700"
+
+    - name: Write the EdgeMesh kustomization
+      ansible.builtin.template:
+        src: templates/edgemesh-kustomization.yaml.j2
+        dest: "{{ cache_dir }}/edgemesh/kustomization.yaml"
+        mode: "0600"
+      no_log: true
+
+    - name: Let EdgeMesh proxy the Kubernetes API service
+      ansible.builtin.command: >-
+        kubectl label service kubernetes service.edgemesh.kubeedge.io/service-proxy-name= --overwrite
+      register: kubernetes_label
+      changed_when: "'not labeled' not in kubernetes_label.stdout"
+
+    - name: Install EdgeMesh
+      ansible.builtin.command: kubectl apply --kustomize {{ cache_dir }}/edgemesh
+      register: edgemesh_apply
+      changed_when: edgemesh_apply.stdout_lines | reject('search', ' unchanged$') | list | length > 0
+
+    - name: Wait for EdgeMesh
+      ansible.builtin.command: kubectl --namespace kubeedge rollout status daemonset/edgemesh-agent --timeout=300s
+      changed_when: false

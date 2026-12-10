@@ -1,0 +1,28 @@
+apiVersion: edgecore.config.kubeedge.io/v1alpha2
+kind: EdgeCore
+database:
+  dataSource: /etc/kubeedge/edgecore.db
+modules:
+  deviceTwin:
+    enable: false
+  eventBus:
+    enable: false
+  edgeHub:
+    httpServer: https://{{ cloud_address }}:10002
+    token: {{ cloudcore_token }}
+    websocket:
+      server: {{ cloud_address }}:10000
+  edged:
+    hostnameOverride: {{ node_name }}
+    nodeIP: {{ node_address }}
+    podSandboxImage: registry.cloud:5000/pause:{{ images.pause }}
+    reportEvent: true
+    rootDirectory: /tmp/lib/kubelet
+    tailoredKubeletConfig:
+      clusterDNS:
+      - 169.254.96.16
+      clusterDomain: cluster.local
+      podLogsDir: /root/log/pods
+  metaManager:
+    metaServer:
+      enable: true
