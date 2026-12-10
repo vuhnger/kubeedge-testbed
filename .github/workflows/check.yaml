@@ -49,5 +49,7 @@ jobs:
           docker run -d --privileged --name testbed-edge-1 testbed-edge
       - run: uv run ansible-playbook -i tests/inventory.yaml edges.yaml
       - name: run edges.yaml again and expect no change
-        run: uv run ansible-playbook -i tests/inventory.yaml edges.yaml | tee "${RUNNER_TEMP}/second-run.log" && grep -qE 'edge-1 +: .*changed=0 ' "${RUNNER_TEMP}/second-run.log"
+        run: |
+          uv run ansible-playbook -i tests/inventory.yaml edges.yaml | tee "${RUNNER_TEMP}/second-run.log"
+          grep -qE 'edge-1 +: .*changed=0 ' "${RUNNER_TEMP}/second-run.log"
       - run: uv run ansible-playbook -i tests/inventory.yaml tests/verify.yaml
