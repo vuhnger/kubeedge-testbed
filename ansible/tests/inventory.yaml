@@ -1,0 +1,11 @@
+edges:
+  vars:
+    ansible_connection: community.docker.docker
+    openwrt_install_recommended_packages: false
+    openwrt_wait_for_connection: false
+    testbed_wifi_key: test-wifi-key
+    cloudcore_token: test-token
+  hosts:
+    edge-1:
+      ansible_host: testbed-edge-1
+      edge_number: 1

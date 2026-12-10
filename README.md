@@ -10,7 +10,7 @@ The Mac reaches the cloud node over Tailscale from any network. The Mac has no a
 
 | Node | Machine | Address | Command |
 | --- | --- | --- | --- |
-| `cloud` | Raspberry Pi 5 `trjohan-horse` | 10.10.0.10 | `ssh root@100.75.126.113` |
+| `cloud` | Raspberry Pi 5 | 10.10.0.10 | `ssh root@100.75.126.113` |
 | `edge-1` | `replicator02` | 10.10.0.11 | `ssh -J root@100.75.126.113 root@10.10.0.11` |
 | `edge-2` | `replicator04` | 10.10.0.12 | `ssh -J root@100.75.126.113 root@10.10.0.12` |
 | `edge-3` | `replicator05` | 10.10.0.13 | `ssh -J root@100.75.126.113 root@10.10.0.13` |
@@ -25,7 +25,7 @@ ssh -J root@100.75.126.113 root@10.10.0.11 tail /root/measure/edgecore.log
 
 ## Cloud node
 
-The Pi has the Tailscale address 100.75.126.113 and the address 192.168.1.10 on the access point's network. Its `eth0` keeps 10.10.0.10 without a cable, so k3s starts away from the access point too. `docs/setup.md` describes how to prepare a Pi.
+The Pi has the Tailscale address 100.75.126.113 and the address 192.168.1.10 on the access point's network. Its `eth0` keeps 10.10.0.10 without a cable, so k3s starts away from the access point too. The Ansible playbook `ansible/cloud.yaml` sets it up, and `ansible/edges.yaml` joins the routers. `docs/setup.md` describes both.
 
 The scripts under `cloud/` run on the cloud node from a copy of the repo. This command copies the files of the last commit, so run it again after each commit.
 

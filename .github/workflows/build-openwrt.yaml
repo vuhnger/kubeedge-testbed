@@ -24,7 +24,6 @@ jobs:
         run: |
           pause="registry.cloud:5000/pause:$(yq '.images.pause' versions.yaml)"
           grep -qF "${pause}" router/files/etc/containerd/config.toml
-          grep -qF "${pause}" router/files/usr/bin/join-testbed
       - id: edgecore-cache
         uses: actions/cache@v6
         with:
