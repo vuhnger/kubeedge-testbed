@@ -17,7 +17,7 @@ jobs:
         with:
           go-version-file: web/go.mod
           cache: false
-      - run: shellcheck cloud/install cloud/rollout cloud/dashboard cloud/controller cloud/prepare-pi router/files/usr/bin/join-testbed router/files/usr/bin/install-to-disk router/files/etc/uci-defaults/99-testbed router/write-stick.sh router/patch-router.sh
+      - run: shellcheck cloud/rollout cloud/dashboard cloud/controller router/files/usr/bin/install-to-disk router/files/etc/uci-defaults/99-testbed router/write-stick.sh
       - run: kubectl kustomize manifests/dashboard > /dev/null
       - name: install duckdb
         run: |
@@ -29,3 +29,27 @@ jobs:
           for module in web collector controller; do
             (cd "${module}" && test -z "$(gofmt -l .)" && go vet ./... && go test ./...)
           done
+
+  ansible:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: ansible
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv sync --locked
+      - run: uv run ansible-galaxy collection install -r requirements.yaml
+      - run: uv run ansible-lint --offline
+      - run: uv run ansible-playbook cloud.yaml edges.yaml --syntax-check
+      - name: start an OpenWrt container with the router files
+        working-directory: .
+        run: |
+          docker build -f ansible/tests/edge.Dockerfile -t testbed-edge .
+          docker run -d --privileged --name testbed-edge-1 testbed-edge
+      - run: uv run ansible-playbook -i tests/inventory.yaml edges.yaml
+      - name: run edges.yaml again and expect no change
+        run: |
+          uv run ansible-playbook -i tests/inventory.yaml edges.yaml | tee "${RUNNER_TEMP}/second-run.log"
+          grep -qE 'edge-1 +: ok=[0-9]+ +changed=0 +unreachable=0 +failed=0 ' "${RUNNER_TEMP}/second-run.log"
+      - run: uv run ansible-playbook -i tests/inventory.yaml tests/verify.yaml

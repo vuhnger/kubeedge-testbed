@@ -1,0 +1,40 @@
+{% set edgemesh_source = 'https://raw.githubusercontent.com/kubeedge/edgemesh/' ~ edgemesh ~ '/build' %}
+resources:
+  - {{ edgemesh_source }}/crds/istio/crd-destinationrule.yaml
+  - {{ edgemesh_source }}/crds/istio/crd-gateway.yaml
+  - {{ edgemesh_source }}/crds/istio/crd-virtualservice.yaml
+  - {{ edgemesh_source }}/agent/resources/01-serviceaccount.yaml
+  - {{ edgemesh_source }}/agent/resources/02-clusterrole.yaml
+  - {{ edgemesh_source }}/agent/resources/03-clusterrolebinding.yaml
+  - {{ edgemesh_source }}/agent/resources/04-configmap.yaml
+  - {{ edgemesh_source }}/agent/resources/05-daemonset.yaml
+images:
+  - name: kubeedge/edgemesh-agent
+    newName: registry.cloud:5000/edgemesh-agent
+    newTag: {{ images['edgemesh-agent'] }}
+patches:
+  - patch: |
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: edgemesh-agent-cfg
+        namespace: kubeedge
+      data:
+        edgemesh-agent.yaml: |
+          modules:
+            edgeProxy:
+              enable: true
+            edgeTunnel:
+              enable: true
+              relayNodes:
+                - nodeName: cloud
+                  advertiseAddress:
+                    - {{ cloud_address }}
+  - patch: |
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: edgemesh-agent-psk
+        namespace: kubeedge
+      data:
+        psk: {{ edgemesh_psk.content | b64decode | trim }}

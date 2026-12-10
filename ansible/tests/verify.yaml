@@ -1,0 +1,52 @@
+- name: Check the configuration that edges.yaml left on the router
+  hosts: edges
+  gather_facts: false
+  tasks:
+    - name: Read the UCI configuration
+      community.openwrt.command:
+        cmd: uci show
+      register: uci
+      changed_when: false
+
+    - name: Read the EdgeCore configuration
+      community.openwrt.command:
+        cmd: cat /etc/kubeedge/config/edgecore.yaml
+      register: edgecore
+      changed_when: false
+
+    - name: Read the pod network configuration
+      community.openwrt.command:
+        cmd: cat /etc/cni/net.d/10-bridge.conflist
+      register: conflist
+      changed_when: false
+
+    - name: Read the mode of the EdgeCore configuration
+      community.openwrt.stat:
+        path: /etc/kubeedge/config/edgecore.yaml
+        get_checksum: false
+      register: edgecore_mode
+
+    - name: Look for iptables-mod-extra
+      community.openwrt.command:
+        cmd: apk info -e iptables-mod-extra
+      changed_when: false
+
+    - name: Check the router settings
+      ansible.builtin.assert:
+        that:
+          - "\"system.@system[0].hostname='edge-1'\" in uci.stdout_lines"
+          - "\"network.testbed.proto='static'\" in uci.stdout_lines"
+          - "\"network.testbed.ipaddr='10.10.0.11'\" in uci.stdout_lines"
+          - "\"wireless.radio0.channel='48'\" in uci.stdout_lines"
+          - "\"wireless.radio0.htmode='HT20'\" in uci.stdout_lines"
+          - "\"wireless.radio0.disabled='0'\" in uci.stdout_lines"
+          - "\"wireless.sta0.mode='sta'\" in uci.stdout_lines"
+          - "\"wireless.sta0.ssid='testbed'\" in uci.stdout_lines"
+          - "\"wireless.sta0.key='test-wifi-key'\" in uci.stdout_lines"
+          - "\"wireless.sta0.network='testbed'\" in uci.stdout_lines"
+          - uci.stdout_lines | select('match', 'wireless\\.[^.]+=wifi-iface$') | list | length == 1
+          - "'token: test-token' in edgecore.stdout"
+          - "'nodeIP: 10.10.0.11' in edgecore.stdout"
+          - "'hostnameOverride: edge-1' in edgecore.stdout"
+          - edgecore_mode.stat.mode == '0600'
+          - "'10.244.1.0/24' in conflist.stdout"

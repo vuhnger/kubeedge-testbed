@@ -1,0 +1,202 @@
+- name: Read the join token from CloudCore
+  hosts: cloud
+  gather_facts: false
+  tasks:
+    - name: Read the join token
+      ansible.builtin.command: keadm gettoken --kube-config=/etc/rancher/k3s/k3s.yaml
+      register: token
+      changed_when: false
+      no_log: true
+
+    - name: Keep the join token for the edge nodes
+      ansible.builtin.set_fact:
+        cloudcore_token: "{{ token.stdout }}"
+      no_log: true
+
+- name: Join the routers to the testbed as edge nodes
+  hosts: edges
+  gather_facts: false
+  vars_files:
+    - ../versions.yaml
+  vars:
+    cloud_address: 10.10.0.10
+    wifi_channel: 48
+    node_name: edge-{{ edge_number }}
+    node_address: 10.10.0.1{{ edge_number }}
+    iptables_mod_extra: iptables-mod-extra-{{ openwrt.packages['iptables-mod-extra'] }}.apk
+  roles:
+    - community.openwrt.init
+
+  handlers:
+    - name: Reload the system settings
+      community.openwrt.service:
+        name: system
+        state: reloaded
+
+    - name: Reload the network
+      community.openwrt.service:
+        name: network
+        state: reloaded
+
+    - name: Restart dnsmasq
+      community.openwrt.service:
+        name: dnsmasq
+        state: restarted
+
+    - name: Restart containerd
+      community.openwrt.service:
+        name: containerd
+        state: restarted
+
+    - name: Restart EdgeCore
+      community.openwrt.service:
+        name: edgecore
+        state: restarted
+
+  tasks:
+    - name: Find the device that holds the root file system
+      community.openwrt.command:
+        cmd: readlink -f "/sys/dev/block/$(awk '$5 == "/" { device = $3 } END { print device }' /proc/self/mountinfo)"
+        uses_shell: true
+      register: root_device
+      changed_when: false
+
+    - name: Refuse to join a router that runs from the USB stick
+      ansible.builtin.assert:
+        that: "'/usb' not in root_device.stdout"
+        fail_msg: / is on the USB stick, run install-to-disk and boot without the stick first
+
+    - name: Look for iptables-mod-extra, which images built at commit 39a833d or older lack
+      community.openwrt.command:
+        cmd: apk info -e iptables-mod-extra
+      register: iptables_mod_extra_installed
+      changed_when: false
+      failed_when: false
+
+    - name: Download iptables-mod-extra on the Mac
+      ansible.builtin.get_url:
+        url: https://downloads.openwrt.org/releases/{{ openwrt.release }}/targets/x86/64/packages/{{ iptables_mod_extra }}
+        dest: "{{ lookup('ansible.builtin.env', 'TMPDIR') | default('/tmp', true) }}/{{ iptables_mod_extra }}"
+        checksum: sha256:{{ openwrt.iptables_mod_extra_sha256 }}
+        mode: "0644"
+      delegate_to: localhost
+      when: iptables_mod_extra_installed.rc != 0
+
+    - name: Copy iptables-mod-extra to the router
+      community.openwrt.copy:
+        src: "{{ lookup('ansible.builtin.env', 'TMPDIR') | default('/tmp', true) }}/{{ iptables_mod_extra }}"
+        dest: /tmp/{{ iptables_mod_extra }}
+        mode: "0644"
+      when: iptables_mod_extra_installed.rc != 0
+
+    - name: Install iptables-mod-extra
+      community.openwrt.command:
+        cmd: apk add --no-network --allow-untrusted /tmp/{{ iptables_mod_extra }}
+      when: iptables_mod_extra_installed.rc != 0
+      changed_when: true
+
+    - name: Configure dnsmasq
+      community.openwrt.copy:
+        src: ../router/files/etc/dnsmasq.conf
+        dest: /etc/dnsmasq.conf
+        mode: "0644"
+      notify: Restart dnsmasq
+
+    - name: Name the router after its edge node
+      community.openwrt.uci:
+        command: set
+        key: system.@system[0].hostname
+        value: "{{ node_name }}"
+        autocommit: true
+      notify: Reload the system settings
+
+    - name: Give the router its testbed address
+      community.openwrt.uci:
+        command: ensure
+        config: network
+        type: interface
+        name: testbed
+        value:
+          proto: static
+          ipaddr: "{{ node_address }}"
+          netmask: 255.255.255.0
+        replace: true
+        autocommit: true
+      notify: Reload the network
+
+    - name: Use the 5 GHz channel of the access point
+      community.openwrt.uci:
+        command: set
+        key: wireless.radio0
+        value:
+          band: 5g
+          channel: "{{ wifi_channel }}"
+          htmode: HT20
+          country: "NO"
+          disabled: "0"
+        autocommit: true
+      notify: Reload the network
+
+    - name: Join the testbed Wi-Fi as a station
+      community.openwrt.uci:
+        command: section
+        config: wireless
+        type: wifi-iface
+        name: sta0
+        find:
+          device: radio0
+        value:
+          mode: sta
+          ifname: wlan0
+          network: testbed
+          ssid: testbed
+          encryption: psk2
+          key: "{{ testbed_wifi_key }}"
+        replace: true
+        autocommit: true
+      no_log: true
+      notify: Reload the network
+
+    - name: Find the access points of earlier setups
+      community.openwrt.uci:
+        command: find_all
+        config: wireless
+        type: wifi-iface
+        find:
+          mode: ap
+      register: access_points
+      changed_when: false
+
+    - name: Remove the access points of earlier setups
+      community.openwrt.uci:
+        command: delete
+        key: wireless.{{ item }}
+        autocommit: true
+      loop: "{{ access_points.result_list | reverse | list }}"
+      notify: Reload the network
+
+    - name: Create the folders of the pod network and EdgeCore
+      community.openwrt.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0755"
+      loop:
+        - /etc/cni/net.d
+        - /etc/kubeedge/config
+
+    - name: Configure the pod network
+      community.openwrt.template:
+        src: templates/10-bridge.conflist.j2
+        dest: /etc/cni/net.d/10-bridge.conflist
+        mode: "0644"
+      notify:
+        - Restart containerd
+        - Restart EdgeCore
+
+    - name: Configure EdgeCore
+      community.openwrt.template:
+        src: templates/edgecore.yaml.j2
+        dest: /etc/kubeedge/config/edgecore.yaml
+        mode: "0600"
+      no_log: true
+      notify: Restart EdgeCore
