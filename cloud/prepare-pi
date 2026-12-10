@@ -24,7 +24,11 @@ net.ipv4.conf.default.ignore_routes_with_linkdown=1
 CONF
 sysctl --quiet --system
 systemctl reload NetworkManager
-nmcli -g UUID,TYPE connection show | awk -F: '$2 == "802-3-ethernet" { print $1 }' | xargs -r -n 1 nmcli connection delete
+for uuid in $(nmcli -g UUID connection show); do
+	if [ "$(nmcli -g connection.interface-name connection show "${uuid}")" = eth0 ]; then
+		nmcli connection delete "${uuid}"
+	fi
+done
 nmcli connection add type ethernet ifname eth0 con-name testbed \
 	ipv4.method manual ipv4.addresses 10.10.0.10/24,192.168.1.10/24 \
 	ipv4.gateway 192.168.1.1 ipv4.dns 192.168.1.1 ipv4.dns-priority 700 ipv6.method disabled
