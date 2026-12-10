@@ -213,6 +213,21 @@
         state: started
         daemon_reload: true
 
+    - name: Download the DuckDB command line
+      ansible.builtin.get_url:
+        url: https://github.com/duckdb/duckdb/releases/download/{{ duckdb.version }}/duckdb-cli-linux-{{ arch }}.tar.gz
+        dest: "{{ cache_dir }}/duckdb-{{ duckdb.version }}.tar.gz"
+        checksum: sha256:{{ duckdb.sha256[arch] }}
+        mode: "0644"
+
+    - name: Install the DuckDB command line, which loads the collector logs
+      ansible.builtin.unarchive:
+        src: "{{ cache_dir }}/duckdb-{{ duckdb.version }}.tar.gz"
+        dest: /usr/local/bin
+        remote_src: true
+        include:
+          - duckdb
+
     - name: Create the k3s folder
       ansible.builtin.file:
         path: /etc/rancher/k3s
@@ -265,6 +280,12 @@
         INSTALL_K3S_VERSION: "{{ k3s }}"
       when: k3s not in k3s_installed.stdout | default('')
       changed_when: true
+
+    - name: Start k3s
+      ansible.builtin.systemd_service:
+        name: k3s
+        enabled: true
+        state: started
 
     - name: Wait for the cloud node to be Ready
       ansible.builtin.command: kubectl wait --for=condition=Ready node/cloud --timeout=120s
@@ -340,14 +361,6 @@
         src: ../web/
         dest: "{{ cache_dir }}/web/"
         mode: preserve
-      register: web_source
-
-    - name: Look for the web images in the registry
-      ansible.builtin.command: skopeo inspect --tls-verify=false docker://localhost:5000/web:{{ item }}
-      loop: [v1, v2]
-      register: web_images
-      changed_when: false
-      failed_when: false
 
     - name: Build and push web
       ansible.builtin.shell: |
@@ -358,8 +371,9 @@
         rm web
       args:
         chdir: "{{ cache_dir }}/web"
-      loop: [v1, v2]
-      when: web_source.changed or web_images.results | selectattr('rc', 'ne', 0) | list | length > 0
+      loop:
+        - v1
+        - v2
       changed_when: true
 
     - name: Create the EdgeMesh pre-shared key

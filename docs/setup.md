@@ -24,7 +24,7 @@ uv run ansible-playbook cloud.yaml -e ansible_host=cloud.local -e ansible_user=v
 ssh -t root@cloud.local tailscale up
 ```
 
-A Pi that joins Tailscale again gets a new address, which `tailscale ip -4` prints. Replace 100.75.126.113 in `ansible/inventory.yaml`, this file and `README.md` with it. Later runs need no options, and a run that changes nothing reports `changed=0`.
+A Pi that joins Tailscale again gets a new address, which `tailscale ip -4` prints. Replace 100.75.126.113 in `ansible/inventory.yaml`, this file and `README.md` with it. Later runs need no options. They build and push `web` again, so they always report at least that change.
 
 ```sh
 uv run ansible-playbook cloud.yaml
@@ -73,10 +73,11 @@ The routers reach the access point over Wi-Fi and need only power once they have
    uv run ansible-playbook edges.yaml
    ```
 
-4. Check that all four nodes are Ready, then roll `web` out.
+4. Copy the repo to the Pi for the scripts under `cloud/`. Check that all four nodes are Ready, then roll `web` out.
 
    ```sh
    cd ..
+   git archive HEAD | ssh root@100.75.126.113 'mkdir -p kubeedge-testbed && tar -x -C kubeedge-testbed'
    ssh root@100.75.126.113 kubectl get nodes
    ssh root@100.75.126.113 kubeedge-testbed/cloud/rollout deployment
    ```
