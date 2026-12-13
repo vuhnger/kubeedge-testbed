@@ -31,10 +31,10 @@
         daemon_reload: true
 
   tasks:
-    - name: Let the testbed keys log in as root
+    - name: Let the Mac log in as root and the VPS reach the routers through the cloud node
       ansible.posix.authorized_key:
         user: root
-        key: "{{ lookup('ansible.builtin.file', '../router/files/etc/dropbear/authorized_keys') }}"
+        key: "{{ lookup('ansible.builtin.file', 'files/cloud-root-keys') }}"
         exclusive: true
 
     - name: Create the user that the health check of the VPS logs in as

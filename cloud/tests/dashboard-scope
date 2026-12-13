@@ -22,7 +22,7 @@ prometheus_args="$(printf '%s\n' "${cloud_only}" | yq 'select(.kind == "Deployme
 printf '%s\n' "${prometheus_args}" | grep -qx -- '--storage.tsdb.retention.size=1GB' ||
 	fail "Prometheus can fill the cloud node's disk"
 printf '%s\n' "${prometheus_args}" | grep -qx -- '--storage.tsdb.retention.time=15d' ||
-	fail "Prometheus keeps data longer than the README says"
+	fail "Prometheus keeps data longer than 15 days"
 
 [ "$(printf '%s\n' "${with_routers}" | grep -c '10\.10\.0\.1[0-3]:9100')" -eq 4 ] ||
 	fail "the router dashboard does not scrape all four nodes"
