@@ -1,0 +1,4 @@
+start_utc,end_utc,start_s,end_s,nodes,effect,cause
+2026-12-13T11:39:16Z,2026-12-13T11:47:14Z,1797161956,1797162434,edge-1 edge-2 edge-3,Wi-Fi signal swings of up to 10 dB and no lost pings,Someone handled the access point to put in its SIM
+2026-12-13T11:57:34Z,2026-12-13T11:58:20Z,1797163054,1797163100,edge-1 edge-2 edge-3,Lost pings and two Wi-Fi reconnects on each router,The Wi-Fi was renamed from testbed to victou@uio.no testbed on the routers and the access point; the access point applied its settings a second time at 11:58:04
+2026-12-13T12:03:13Z,2026-12-13T12:03:31Z,1797163393,1797163411,edge-1 edge-2 edge-3,Lost pings and one Wi-Fi reconnect on each router,The 2.4 GHz network Zyxel_75E1 was turned off on the access point and its Wi-Fi restarted
