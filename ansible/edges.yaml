@@ -20,6 +20,7 @@
     - ../versions.yaml
   vars:
     cloud_address: 10.10.0.10
+    wifi_ssid: victou@uio.no testbed
     wifi_channel: 48
     node_name: edge-{{ edge_number }}
     node_address: 10.10.0.1{{ edge_number }}
@@ -149,7 +150,7 @@
           mode: sta
           ifname: wlan0
           network: testbed
-          ssid: testbed
+          ssid: "{{ wifi_ssid }}"
           encryption: psk2
           key: "{{ testbed_wifi_key }}"
         replace: true
