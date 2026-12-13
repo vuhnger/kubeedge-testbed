@@ -1,4 +1,5 @@
 version = 3
+root = '/root/containerd'
 
 [plugins.'io.containerd.cri.v1.images'.pinned_images]
   sandbox = 'registry.cloud:5000/pause:3.6'

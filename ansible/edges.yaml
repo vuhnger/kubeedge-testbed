@@ -54,6 +54,12 @@
         name: edgecore
         state: restarted
 
+    - name: Reboot the router
+      community.openwrt.command:
+        cmd: reboot
+      changed_when: true
+      when: reboot_after_storage_change | default(true) | bool
+
   tasks:
     - name: Find the device that holds the root file system
       community.openwrt.command:
@@ -86,13 +92,13 @@
     - name: Copy iptables-mod-extra to the router
       community.openwrt.copy:
         src: "{{ lookup('ansible.builtin.env', 'TMPDIR') | default('/tmp', true) }}/{{ iptables_mod_extra }}"
-        dest: /tmp/{{ iptables_mod_extra }}
+        dest: /root/{{ iptables_mod_extra }}
         mode: "0644"
       when: iptables_mod_extra_installed.rc != 0
 
     - name: Install iptables-mod-extra
       community.openwrt.command:
-        cmd: apk add --no-network --allow-untrusted /tmp/{{ iptables_mod_extra }}
+        cmd: sh -c 'apk add --no-network --allow-untrusted /root/{{ iptables_mod_extra }} && rm /root/{{ iptables_mod_extra }}'
       when: iptables_mod_extra_installed.rc != 0
       changed_when: true
 
@@ -184,6 +190,17 @@
       loop:
         - /etc/cni/net.d
         - /etc/kubeedge/config
+
+    - name: Keep container images and pod files on the router's disk
+      community.openwrt.copy:
+        src: ../router/files/{{ item.path }}
+        dest: /{{ item.path }}
+        mode: "{{ item.mode }}"
+      loop:
+        - { path: etc/containerd/config.toml, mode: "0644" }
+        - { path: etc/init.d/containerd, mode: "0755" }
+        - { path: etc/init.d/edgecore, mode: "0755" }
+      notify: Reboot the router
 
     - name: Configure the pod network
       community.openwrt.template:
