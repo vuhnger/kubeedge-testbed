@@ -82,6 +82,77 @@
           "legendFormat": "{{node}}"
         }
       ]
+    },
+    {
+      "type": "timeseries",
+      "title": "CPU temperature (the Pi slows down at 80 °C)",
+      "gridPos": {"x": 0, "y": 24, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "celsius",
+          "min": 20,
+          "max": 90,
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 80}, {"color": "red", "value": 85}]},
+          "custom": {"thresholdsStyle": {"mode": "line"}}
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "max by (node) (node_hwmon_temp_celsius * on (node, chip) group_left () node_hwmon_chip_names{chip_name=\"cpu_thermal\"})",
+          "legendFormat": "{{node}}"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Load per CPU core",
+      "gridPos": {"x": 12, "y": 24, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "none", "min": 0}, "overrides": []},
+      "targets": [
+        {
+          "expr": "node_load1 / on (node) count by (node) (node_cpu_seconds_total{mode=\"idle\"})",
+          "legendFormat": "{{node}}"
+        }
+      ]
+    },
+    {
+      "type": "stat",
+      "title": "Undervoltage",
+      "gridPos": {"x": 0, "y": 32, "w": 12, "h": 4},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [{"type": "value", "options": {"0": {"text": "OK", "color": "green"}, "1": {"text": "Undervoltage", "color": "red"}}}],
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 1}]},
+          "noValue": "Unknown"
+        },
+        "overrides": []
+      },
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "colorMode": "background"},
+      "targets": [
+        {
+          "expr": "max by (node) (max_over_time(node_hwmon_in_lcrit_alarm_volts[$__range]) * on (node, chip) group_left () node_hwmon_chip_names{chip_name=\"rpi_volt\"} and on (node, chip, sensor) node_hwmon_in_lcrit_alarm_volts)",
+          "instant": true,
+          "legendFormat": "{{node}}"
+        }
+      ]
+    },
+    {
+      "type": "stat",
+      "title": "Uptime",
+      "gridPos": {"x": 12, "y": 32, "w": 12, "h": 4},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "s"}, "overrides": []},
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [
+        {
+          "expr": "time() - node_boot_time_seconds",
+          "legendFormat": "{{node}}"
+        }
+      ]
     }
   ]
 }

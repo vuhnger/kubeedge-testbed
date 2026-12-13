@@ -100,7 +100,7 @@ jupyter nbconvert --to notebook --execute --inplace results/footprint.ipynb
 ssh root@$TESTBED_CLOUD kubeedge-testbed/cloud/dashboard up
 ```
 
-Grafana then shows CPU, memory, network and disk for the cloud node at http://$TESTBED_CLOUD:3000. Prometheus reads the node exporter on the cloud node every 5 s, keeps 15 days, at most 1 GB, in `/var/lib/prometheus` and sends nothing over the testbed link, so the dashboard stays up during measured runs. The first `up` downloads three images over the access point's SIM.
+Grafana then shows CPU, memory, network, disk, temperature, load, undervoltage and uptime for the cloud node at http://$TESTBED_CLOUD:3000. Prometheus reads the node exporter on the cloud node every 5 s, keeps 15 days, at most 1 GB, in `/var/lib/prometheus` and sends nothing over the testbed link, so the dashboard stays up during measured runs. The first `up` downloads three images over the access point's SIM.
 
 `routers` puts a node exporter on each router as well and reads all four nodes. That traffic and the exporters add to what a run measures, so run `up` again before a measured run to go back to the cloud node alone. `down` removes the dashboard.
 

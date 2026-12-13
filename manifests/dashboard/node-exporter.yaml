@@ -27,6 +27,9 @@ spec:
             - --collector.netdev
             - --collector.diskstats
             - --collector.filesystem
+            - --collector.hwmon
+            - --collector.loadavg
+            - --collector.stat
           volumeMounts:
             - name: root
               mountPath: /host
