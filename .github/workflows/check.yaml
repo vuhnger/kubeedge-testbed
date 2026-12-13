@@ -17,7 +17,7 @@ jobs:
         with:
           go-version-file: web/go.mod
           cache: false
-      - run: shellcheck cloud/rollout cloud/dashboard cloud/tests/dashboard-scope cloud/controller router/files/usr/bin/install-to-disk router/files/etc/uci-defaults/99-testbed router/write-stick.sh
+      - run: shellcheck results/import-soak.sh cloud/rollout cloud/dashboard cloud/tests/dashboard-scope cloud/controller router/files/usr/bin/install-to-disk router/files/etc/uci-defaults/99-testbed router/write-stick.sh
       - run: cloud/tests/dashboard-scope
       - name: install duckdb
         run: |
