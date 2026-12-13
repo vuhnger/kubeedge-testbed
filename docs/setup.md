@@ -40,7 +40,7 @@ The routers reach the access point over Wi-Fi and need only power once they have
    networksetup -setmanual "USB 10/100/1000 LAN" 192.168.1.50 255.255.255.0
    ```
 
-   Open the access point's admin page. Its address and password are on its label. Under the WiFi settings, untick the shared settings for 2.4 GHz and 5 GHz and select the 5 GHz band. Set SSID `testbed` with WPA2-PSK, channel 48 at 20 MHz and the key that this command prints.
+   Open the access point's admin page. Its address and password are on its label. Under the WiFi settings, untick the shared settings for 2.4 GHz and 5 GHz and select the 5 GHz band. Set the SSID `testbed` with WPA2-PSK, channel 48 at 20 MHz and the key that this command prints.
 
    ```sh
    security find-generic-password -s testbed-wifi -a testbed -w
