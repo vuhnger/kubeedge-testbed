@@ -223,6 +223,14 @@
         mode: "0755"
       notify: Restart EdgeCore
 
+    - name: Start containerd and EdgeCore when the router boots
+      community.openwrt.service:
+        name: "{{ item }}"
+        enabled: true
+      loop:
+        - containerd
+        - edgecore
+
     - name: Look for container and pod files left in RAM
       community.openwrt.command:
         cmd: test -d /tmp/lib/containerd -o -d /tmp/lib/kubelet
