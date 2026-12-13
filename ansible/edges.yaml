@@ -54,12 +54,6 @@
         name: edgecore
         state: restarted
 
-    - name: Reboot the router
-      community.openwrt.command:
-        cmd: reboot
-      changed_when: true
-      when: reboot_after_storage_change | default(true) | bool
-
   tasks:
     - name: Find the device that holds the root file system
       community.openwrt.command:
@@ -197,10 +191,35 @@
         dest: /{{ item.path }}
         mode: "{{ item.mode }}"
       loop:
-        - { path: etc/containerd/config.toml, mode: "0644" }
-        - { path: etc/init.d/containerd, mode: "0755" }
-        - { path: etc/init.d/edgecore, mode: "0755" }
-      notify: Reboot the router
+        - path: etc/containerd/config.toml
+          mode: "0644"
+        - path: etc/init.d/containerd
+          mode: "0755"
+        - path: etc/init.d/edgecore
+          mode: "0755"
+
+    - name: Look for container and pod files left in RAM
+      community.openwrt.command:
+        cmd: test -d /tmp/lib/containerd -o -d /tmp/lib/kubelet
+      register: files_in_ram
+      changed_when: false
+      failed_when: false
+
+    - name: Reboot the router so the files in RAM are dropped and the runtime starts from the disk
+      community.openwrt.nohup:
+        command: /sbin/reboot
+        delay: 1
+      when:
+        - files_in_ram.rc == 0
+        - reboot_after_storage_change | default(true) | bool
+
+    - name: Wait for the router to come back after the reboot
+      community.openwrt.wait_for_connection:
+        delay: 30
+        timeout: 600
+      when:
+        - files_in_ram.rc == 0
+        - reboot_after_storage_change | default(true) | bool
 
     - name: Configure the pod network
       community.openwrt.template:
