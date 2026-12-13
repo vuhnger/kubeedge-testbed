@@ -48,11 +48,13 @@
       community.openwrt.service:
         name: containerd
         state: restarted
+      when: storage_reboot is not defined or storage_reboot is skipped
 
     - name: Restart EdgeCore
       community.openwrt.service:
         name: edgecore
         state: restarted
+      when: storage_reboot is not defined or storage_reboot is skipped
 
   tasks:
     - name: Find the device that holds the root file system
@@ -202,7 +204,7 @@
       no_log: true
       notify: Restart EdgeCore
 
-    - name: Keep container images and pod files on the router's disk
+    - name: Keep container images on the router's disk
       community.openwrt.copy:
         src: ../router/files/{{ item.path }}
         dest: /{{ item.path }}
@@ -212,11 +214,14 @@
           mode: "0644"
         - path: etc/init.d/containerd
           mode: "0755"
-        - path: etc/init.d/edgecore
-          mode: "0755"
-      notify:
-        - Restart containerd
-        - Restart EdgeCore
+      notify: Restart containerd
+
+    - name: Keep EdgeCore's pod files on the router's disk
+      community.openwrt.copy:
+        src: ../router/files/etc/init.d/edgecore
+        dest: /etc/init.d/edgecore
+        mode: "0755"
+      notify: Restart EdgeCore
 
     - name: Look for container and pod files left in RAM
       community.openwrt.command:
@@ -229,6 +234,7 @@
       community.openwrt.nohup:
         command: /sbin/reboot
         delay: 1
+      register: storage_reboot
       when:
         - files_in_ram.rc == 0
         - reboot_after_storage_change | default(true) | bool
