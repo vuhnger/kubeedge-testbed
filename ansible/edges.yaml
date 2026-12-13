@@ -48,11 +48,13 @@
       community.openwrt.service:
         name: containerd
         state: restarted
+      when: storage_reboot is not defined or storage_reboot is skipped
 
     - name: Restart EdgeCore
       community.openwrt.service:
         name: edgecore
         state: restarted
+      when: storage_reboot is not defined or storage_reboot is skipped
 
   tasks:
     - name: Find the device that holds the root file system
@@ -86,13 +88,13 @@
     - name: Copy iptables-mod-extra to the router
       community.openwrt.copy:
         src: "{{ lookup('ansible.builtin.env', 'TMPDIR') | default('/tmp', true) }}/{{ iptables_mod_extra }}"
-        dest: /tmp/{{ iptables_mod_extra }}
+        dest: /root/{{ iptables_mod_extra }}
         mode: "0644"
       when: iptables_mod_extra_installed.rc != 0
 
     - name: Install iptables-mod-extra
       community.openwrt.command:
-        cmd: apk add --no-network --allow-untrusted /tmp/{{ iptables_mod_extra }}
+        cmd: sh -c 'apk add --no-network --allow-untrusted /root/{{ iptables_mod_extra }} && rm /root/{{ iptables_mod_extra }}'
       when: iptables_mod_extra_installed.rc != 0
       changed_when: true
 
@@ -201,3 +203,54 @@
         mode: "0600"
       no_log: true
       notify: Restart EdgeCore
+
+    - name: Keep container images on the router's disk
+      community.openwrt.copy:
+        src: ../router/files/{{ item.path }}
+        dest: /{{ item.path }}
+        mode: "{{ item.mode }}"
+      loop:
+        - path: etc/containerd/config.toml
+          mode: "0644"
+        - path: etc/init.d/containerd
+          mode: "0755"
+      notify: Restart containerd
+
+    - name: Keep EdgeCore's pod files on the router's disk
+      community.openwrt.copy:
+        src: ../router/files/etc/init.d/edgecore
+        dest: /etc/init.d/edgecore
+        mode: "0755"
+      notify: Restart EdgeCore
+
+    - name: Start containerd and EdgeCore when the router boots
+      community.openwrt.service:
+        name: "{{ item }}"
+        enabled: true
+      loop:
+        - containerd
+        - edgecore
+
+    - name: Look for container and pod files left in RAM
+      community.openwrt.command:
+        cmd: test -d /tmp/lib/containerd -o -d /tmp/lib/kubelet
+      register: files_in_ram
+      changed_when: false
+      failed_when: false
+
+    - name: Reboot the router so the files in RAM are dropped and the runtime starts from the disk
+      community.openwrt.nohup:
+        command: /sbin/reboot
+        delay: 1
+      register: storage_reboot
+      when:
+        - files_in_ram.rc == 0
+        - reboot_after_storage_change | default(true) | bool
+
+    - name: Wait for the router to come back after the reboot
+      community.openwrt.wait_for_connection:
+        delay: 30
+        timeout: 600
+      when:
+        - files_in_ram.rc == 0
+        - reboot_after_storage_change | default(true) | bool

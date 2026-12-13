@@ -20,6 +20,18 @@
       register: conflist
       changed_when: false
 
+    - name: Read the container runtime configuration and the start scripts
+      community.openwrt.command:
+        cmd: cat /etc/containerd/config.toml /etc/init.d/containerd /etc/init.d/edgecore
+      register: runtime_files
+      changed_when: false
+
+    - name: Look for the iptables-mod-extra package left in /tmp or /root
+      community.openwrt.command:
+        cmd: sh -c 'ls /tmp/iptables-mod-extra* /root/iptables-mod-extra* 2>/dev/null || true'
+      register: leftover_package
+      changed_when: false
+
     - name: Read the mode of the EdgeCore configuration
       community.openwrt.stat:
         path: /etc/kubeedge/config/edgecore.yaml
@@ -50,3 +62,13 @@
           - "'hostnameOverride: edge-1' in edgecore.stdout"
           - edgecore_mode.stat.mode == '0600'
           - "'10.244.1.0/24' in conflist.stdout"
+
+    - name: Check that the router keeps its container and pod files on disk, not in RAM
+      ansible.builtin.assert:
+        that:
+          - "\"root = '/root/containerd'\" in runtime_files.stdout"
+          - "'rootDirectory: /root/kubelet' in edgecore.stdout"
+          - "'\"dataDir\": \"/root/cni/networks\"' in conflist.stdout"
+          - "'/var/lib' not in runtime_files.stdout + edgecore.stdout + conflist.stdout"
+          - "'/tmp' not in runtime_files.stdout + edgecore.stdout + conflist.stdout"
+          - leftover_package.stdout == ''
