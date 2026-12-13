@@ -20,9 +20,16 @@ spec:
       containers:
         - name: prometheus
           image: registry.cloud:5000/prometheus
+          args:
+            - --config.file=/etc/prometheus/prometheus.yml
+            - --storage.tsdb.path=/prometheus
+            - --storage.tsdb.retention.time=15d
+            - --storage.tsdb.retention.size=1GB
           volumeMounts:
             - name: prometheus
               mountPath: /etc/prometheus
+            - name: prometheus-data
+              mountPath: /prometheus
         - name: grafana
           image: registry.cloud:5000/grafana
           env:
@@ -44,6 +51,10 @@ spec:
         - name: prometheus
           configMap:
             name: prometheus
+        - name: prometheus-data
+          hostPath:
+            path: /var/lib/prometheus
+            type: Directory
         - name: grafana-datasource
           configMap:
             name: grafana-datasource

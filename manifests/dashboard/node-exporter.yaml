@@ -11,6 +11,8 @@ spec:
       labels:
         app: node-exporter
     spec:
+      nodeSelector:
+        kubernetes.io/hostname: cloud
       hostNetwork: true
       hostPID: true
       automountServiceAccountToken: false

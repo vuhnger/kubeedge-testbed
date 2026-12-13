@@ -100,8 +100,15 @@ jupyter nbconvert --to notebook --execute --inplace results/footprint.ipynb
 ssh root@100.75.126.113 kubeedge-testbed/cloud/dashboard up
 ```
 
-Grafana then shows CPU, memory, network and disk for the four nodes at http://100.75.126.113:3000. The first `up` downloads three images, so run it once before the lab. Every node runs a node exporter, and Prometheus on the cloud node reads each one every 5 s over the testbed link. Take the dashboard down before a measured run, because that traffic and the exporter add to what the run measures.
+Grafana then shows CPU, memory, network and disk for the cloud node at http://100.75.126.113:3000. Prometheus reads the node exporter on the cloud node every 5 s, keeps 15 days, at most 1 GB, in `/var/lib/prometheus` and sends nothing over the testbed link, so the dashboard stays up during measured runs. The first `up` downloads three images over the access point's SIM.
+
+`routers` puts a node exporter on each router as well and reads all four nodes. That traffic and the exporters add to what a run measures, so run `up` again before a measured run to go back to the cloud node alone. `down` removes the dashboard.
 
 ```sh
-ssh root@100.75.126.113 kubeedge-testbed/cloud/dashboard down
+ssh root@100.75.126.113 kubeedge-testbed/cloud/dashboard routers
+ssh root@100.75.126.113 kubeedge-testbed/cloud/dashboard up
 ```
+
+## Health check
+
+A timer on the VPS checks the cloud node over Tailscale every 5 minutes and posts to ntfy after two misses in a row, and again when it answers. The user `health` on the Pi accepts only the VPS's key in `ansible/files/health-check.pub`, and that key can run only `report-cloud-readiness`, which prints whether the node `cloud` is Ready. The VPS side lives in the infra repo.

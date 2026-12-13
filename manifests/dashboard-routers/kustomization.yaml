@@ -1,0 +1,15 @@
+resources:
+  - ../dashboard
+patches:
+  - target:
+      kind: DaemonSet
+      name: node-exporter
+    patch: |-
+      - op: remove
+        path: /spec/template/spec/nodeSelector
+configMapGenerator:
+  - name: prometheus
+    namespace: dashboard
+    behavior: replace
+    files:
+      - prometheus.yml

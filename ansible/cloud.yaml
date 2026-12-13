@@ -37,6 +37,28 @@
         key: "{{ lookup('ansible.builtin.file', '../router/files/etc/dropbear/authorized_keys') }}"
         exclusive: true
 
+    - name: Create the user that the health check of the VPS logs in as
+      ansible.builtin.user:
+        name: health
+        system: true
+        shell: /bin/sh
+
+    - name: Install the readiness report that the health check runs
+      ansible.builtin.copy:
+        dest: /usr/local/bin/report-cloud-readiness
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          exec kubectl --kubeconfig /etc/rancher/k3s/k3s.yaml --request-timeout=20s get node cloud \
+            --output 'jsonpath={.status.conditions[?(@.type=="Ready")].status}'
+
+    - name: Let the health check of the VPS run the readiness report and nothing else
+      ansible.posix.authorized_key:
+        user: health
+        key: "{{ lookup('ansible.builtin.file', 'files/health-check.pub') }}"
+        key_options: restrict,command="/usr/local/bin/report-cloud-readiness"
+        exclusive: true
+
     - name: Turn on the memory cgroup, which k3s needs
       ansible.builtin.replace:
         path: /boot/firmware/cmdline.txt
