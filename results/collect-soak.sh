@@ -23,10 +23,11 @@ done
 mkdir -p "${run_dir}"
 lock_dir="${run_dir}/.collecting"
 if ! mkdir "${lock_dir}" 2>/dev/null; then
-	echo "another collection is writing to ${run_dir}" >&2
+	echo "another collection is writing to ${run_dir}; if none is running, remove ${lock_dir}" >&2
 	exit 1
 fi
 trap 'rmdir "${lock_dir}"' EXIT
+trap 'exit 1' HUP INT TERM
 
 for number in 1 2 3; do
 	router_dir="${run_dir}/edge-${number}"
