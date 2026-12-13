@@ -41,7 +41,7 @@
           - "\"wireless.radio0.htmode='HT20'\" in uci.stdout_lines"
           - "\"wireless.radio0.disabled='0'\" in uci.stdout_lines"
           - "\"wireless.sta0.mode='sta'\" in uci.stdout_lines"
-          - "\"wireless.sta0.ssid='testbed'\" in uci.stdout_lines"
+          - "\"wireless.sta0.ssid='victou@uio.no testbed'\" in uci.stdout_lines"
           - "\"wireless.sta0.key='test-wifi-key'\" in uci.stdout_lines"
           - "\"wireless.sta0.network='testbed'\" in uci.stdout_lines"
           - uci.stdout_lines | select('match', 'wireless\\.[^.]+=wifi-iface$') | list | length == 1
