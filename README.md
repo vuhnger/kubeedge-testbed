@@ -11,7 +11,7 @@ A KubeEdge and EdgeMesh testbed that measures the footprint of KubeEdge on edge 
 | `edge-2` | APU2 router `replicator04` | 10.10.0.12 |
 | `edge-3` | APU2 router `replicator05` | 10.10.0.13 |
 
-The Pi is cabled to the access point at 192.168.1.10. The routers join it over Wi-Fi. `docs/setup.md` has the lab setup.
+The Pi has a cable to the access point and the address 192.168.1.10 on its network. The routers join the access point over Wi-Fi. `docs/setup.md` has the lab setup.
 
 ## Log in
 
@@ -24,13 +24,16 @@ ssh -J root@100.75.126.113 root@10.10.0.13
 
 ## Install
 
+The first install follows `docs/setup.md`. These commands update an installed testbed.
+
 ```sh
 cd ansible
 uv run ansible-playbook cloud.yaml
 uv run ansible-playbook edges.yaml
 cd ..
 git archive HEAD | ssh root@100.75.126.113 'mkdir -p kubeedge-testbed && tar -x -C kubeedge-testbed'
-ssh-add && ssh -A root@100.75.126.113 kubeedge-testbed/cloud/controller install
+ssh-add -l
+ssh -A root@100.75.126.113 kubeedge-testbed/cloud/controller install
 ssh root@100.75.126.113 kubeedge-testbed/cloud/dashboard up
 ```
 
