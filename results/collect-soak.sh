@@ -20,12 +20,20 @@ for number in 1 2 3; do
 	fi
 done
 
+mkdir -p "${run_dir}"
+lock_dir="${run_dir}/.collecting"
+if ! mkdir "${lock_dir}" 2>/dev/null; then
+	echo "another collection is writing to ${run_dir}" >&2
+	exit 1
+fi
+trap 'rmdir "${lock_dir}"' EXIT
+
 for number in 1 2 3; do
 	router_dir="${run_dir}/edge-${number}"
 	staging_dir="${router_dir}.partial"
 	if [ -e "${router_dir}" ]; then
-		echo "${router_dir} exists already" >&2
-		exit 1
+		echo "edge-${number} was collected already"
+		continue
 	fi
 	rm -rf "${staging_dir}"
 	mkdir -p "${staging_dir}"
@@ -34,7 +42,16 @@ for number in 1 2 3; do
 	rm "${staging_dir}/router.tar"
 	run_start_bytes=$(sed -n 2p "${staging_dir}/service.csv" | cut -d, -f9)
 	log_bytes=$(on_router "${number}" 'wc -c < /root/measure/edgecore.log')
-	if [ "${run_start_bytes}" -gt "${log_bytes}" ]; then
+	case "${log_bytes}" in
+	'' | *[!0-9]*)
+		echo "edge-${number} reported a log size that is not a number" >&2
+		exit 1
+		;;
+	esac
+	case "${run_start_bytes}" in
+	'' | *[!0-9]*) run_start_bytes=0 ;;
+	esac
+	if [ "${#run_start_bytes}" -gt "${#log_bytes}" ] || [ "${run_start_bytes}" -gt "${log_bytes}" ]; then
 		run_start_bytes=0
 	fi
 	on_router "${number}" "tail -c +$((run_start_bytes + 1)) /root/measure/edgecore.log" > "${staging_dir}/edgecore.log"
