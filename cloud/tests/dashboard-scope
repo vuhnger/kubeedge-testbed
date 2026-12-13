@@ -1,0 +1,25 @@
+#!/bin/sh
+set -eu
+
+repo="$(cd "$(dirname "$0")/../.." && pwd)"
+cloud_only="$(kubectl kustomize "${repo}/manifests/dashboard")"
+with_routers="$(kubectl kustomize "${repo}/manifests/dashboard-routers")"
+
+fail() {
+	echo "$1" >&2
+	exit 1
+}
+
+printf '%s\n' "${cloud_only}" | grep -q '10\.10\.0\.10:9100' ||
+	fail "the dashboard does not scrape the cloud node"
+! printf '%s\n' "${cloud_only}" | grep -q '10\.10\.0\.1[1-3]' ||
+	fail "the dashboard scrapes a router without being asked to"
+[ "$(printf '%s\n' "${cloud_only}" | yq 'select(.kind == "DaemonSet") | .spec.template.spec.nodeSelector["kubernetes.io/hostname"]')" = cloud ] ||
+	fail "the node exporter may run on a router"
+[ "$(printf '%s\n' "${cloud_only}" | yq 'select(.kind == "Deployment") | .spec.template.spec.volumes[] | select(.name == "prometheus-data") | .hostPath.path')" = /var/lib/prometheus ] ||
+	fail "Prometheus loses its data when its pod restarts"
+
+[ "$(printf '%s\n' "${with_routers}" | grep -c '10\.10\.0\.1[0-3]:9100')" -eq 4 ] ||
+	fail "the router dashboard does not scrape all four nodes"
+[ "$(printf '%s\n' "${with_routers}" | yq 'select(.kind == "DaemonSet") | .spec.template.spec.nodeSelector // "none"')" = none ] ||
+	fail "the router dashboard keeps the node exporter off the routers"
