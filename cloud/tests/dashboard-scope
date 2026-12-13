@@ -18,9 +18,10 @@ printf '%s\n' "${cloud_only}" | grep -q '10\.10\.0\.10:9100' ||
 	fail "the node exporter may run on a router"
 [ "$(printf '%s\n' "${cloud_only}" | yq 'select(.kind == "Deployment") | .spec.template.spec.volumes[] | select(.name == "prometheus-data") | .hostPath.path')" = /var/lib/prometheus ] ||
 	fail "Prometheus loses its data when its pod restarts"
-printf '%s\n' "${cloud_only}" | grep -q -- '--storage.tsdb.retention.size=' ||
+prometheus_args="$(printf '%s\n' "${cloud_only}" | yq 'select(.kind == "Deployment") | .spec.template.spec.containers[] | select(.name == "prometheus") | .args[]')"
+printf '%s\n' "${prometheus_args}" | grep -qx -- '--storage.tsdb.retention.size=1GB' ||
 	fail "Prometheus can fill the cloud node's disk"
-printf '%s\n' "${cloud_only}" | grep -q -- '--storage.tsdb.retention.time=15d' ||
+printf '%s\n' "${prometheus_args}" | grep -qx -- '--storage.tsdb.retention.time=15d' ||
 	fail "Prometheus keeps data longer than the README says"
 
 [ "$(printf '%s\n' "${with_routers}" | grep -c '10\.10\.0\.1[0-3]:9100')" -eq 4 ] ||
