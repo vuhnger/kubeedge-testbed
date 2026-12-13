@@ -126,14 +126,16 @@
       "fieldConfig": {
         "defaults": {
           "mappings": [{"type": "value", "options": {"0": {"text": "OK", "color": "green"}, "1": {"text": "Undervoltage", "color": "red"}}}],
-          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 1}]}
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 1}]},
+          "noValue": "Unknown"
         },
         "overrides": []
       },
-      "options": {"reduceOptions": {"calcs": ["max"]}, "colorMode": "background"},
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "colorMode": "background"},
       "targets": [
         {
-          "expr": "max by (node) (node_hwmon_in_lcrit_alarm_volts * on (node, chip) group_left () node_hwmon_chip_names{chip_name=\"rpi_volt\"})",
+          "expr": "max by (node) (max_over_time(node_hwmon_in_lcrit_alarm_volts[$__range]) * on (node, chip) group_left () node_hwmon_chip_names{chip_name=\"rpi_volt\"} and on (node, chip, sensor) node_hwmon_in_lcrit_alarm_volts)",
+          "instant": true,
           "legendFormat": "{{node}}"
         }
       ]

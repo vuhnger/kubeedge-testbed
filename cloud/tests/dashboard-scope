@@ -30,6 +30,6 @@ printf '%s\n' "${prometheus_args}" | grep -qx -- '--storage.tsdb.retention.time=
 	fail "the router dashboard keeps the node exporter off the routers"
 exporter_args="$(printf '%s\n' "${cloud_only}" | yq 'select(.kind == "DaemonSet") | .spec.template.spec.containers[] | select(.name == "node-exporter") | .args[]')"
 for collector in hwmon loadavg stat; do
-	printf '%s\n' "${exporter_args}" | grep -qx -- "--collector.${collector}" ||
+	printf '%s\n' "${exporter_args}" | grep -Fqx -- "--collector.${collector}" ||
 		fail "the node exporter does not report ${collector}, which the health panels need"
 done
