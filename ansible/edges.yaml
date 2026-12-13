@@ -185,6 +185,23 @@
         - /etc/cni/net.d
         - /etc/kubeedge/config
 
+    - name: Configure the pod network
+      community.openwrt.template:
+        src: templates/10-bridge.conflist.j2
+        dest: /etc/cni/net.d/10-bridge.conflist
+        mode: "0644"
+      notify:
+        - Restart containerd
+        - Restart EdgeCore
+
+    - name: Configure EdgeCore
+      community.openwrt.template:
+        src: templates/edgecore.yaml.j2
+        dest: /etc/kubeedge/config/edgecore.yaml
+        mode: "0600"
+      no_log: true
+      notify: Restart EdgeCore
+
     - name: Keep container images and pod files on the router's disk
       community.openwrt.copy:
         src: ../router/files/{{ item.path }}
@@ -197,6 +214,9 @@
           mode: "0755"
         - path: etc/init.d/edgecore
           mode: "0755"
+      notify:
+        - Restart containerd
+        - Restart EdgeCore
 
     - name: Look for container and pod files left in RAM
       community.openwrt.command:
@@ -220,20 +240,3 @@
       when:
         - files_in_ram.rc == 0
         - reboot_after_storage_change | default(true) | bool
-
-    - name: Configure the pod network
-      community.openwrt.template:
-        src: templates/10-bridge.conflist.j2
-        dest: /etc/cni/net.d/10-bridge.conflist
-        mode: "0644"
-      notify:
-        - Restart containerd
-        - Restart EdgeCore
-
-    - name: Configure EdgeCore
-      community.openwrt.template:
-        src: templates/edgecore.yaml.j2
-        dest: /etc/kubeedge/config/edgecore.yaml
-        mode: "0600"
-      no_log: true
-      notify: Restart EdgeCore
