@@ -14,13 +14,14 @@ repo="$(cd "$(dirname "$0")/.." && pwd)"
 export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
 
 case "${1:-}" in
-up) ;;
+up) manifests="${repo}/manifests/dashboard" ;;
+routers) manifests="${repo}/manifests/dashboard-routers" ;;
 down)
 	kubectl delete namespace dashboard --ignore-not-found
 	exit
 	;;
 *)
-	echo "usage: cloud/dashboard <up|down>" >&2
+	echo "usage: cloud/dashboard <up|routers|down>" >&2
 	exit 2
 	;;
 esac
@@ -32,7 +33,8 @@ mirror "quay.io/prometheus/node-exporter:${node_exporter_tag}" "node-exporter:${
 mirror "quay.io/prometheus/prometheus:${prometheus_tag}" "prometheus:${prometheus_tag}"
 mirror "docker.io/grafana/grafana:${grafana_tag}" "grafana:${grafana_tag}"
 
-kubectl kustomize "${repo}/manifests/dashboard" |
+install -d -m 0700 -o 65534 -g 65534 /var/lib/prometheus
+kubectl kustomize "${manifests}" |
 	sed -e "s|registry.cloud:5000/node-exporter|&:${node_exporter_tag}|" \
 		-e "s|registry.cloud:5000/prometheus|&:${prometheus_tag}|" \
 		-e "s|registry.cloud:5000/grafana|&:${grafana_tag}|" |
