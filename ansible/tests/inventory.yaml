@@ -5,6 +5,7 @@ edges:
     openwrt_wait_for_connection: false
     testbed_wifi_key: test-wifi-key
     cloudcore_token: test-token
+    reboot_after_storage_change: false
   hosts:
     edge-1:
       ansible_host: testbed-edge-1

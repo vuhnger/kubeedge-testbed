@@ -44,7 +44,7 @@ ssh root@100.75.126.113 kubeedge-testbed/cloud/rollout daemonset
 
 ## Measurement
 
-A collector on each router reads CPU, memory, disk and storage counters every 5 s, for the whole router and for each `edgecore`, `edgemesh-agent`, `containerd` and `containerd-shim` process. It writes one JSON line per reading to `/root/measure` on the router's disk and sends nothing over the network. A log in RAM would add to the memory use that the collector reads for as long as a run lasts. `collector/` holds the collector, and `controller/` holds the commands that install, start and stop it from the cloud node.
+A collector on each router reads CPU, memory, disk and storage counters every 5 s, for the whole router and for each `edgecore`, `edgemesh-agent`, `containerd` and `containerd-shim` process. It writes one JSON line per reading to `/root/measure` on the router's disk and sends nothing over the network. A log in RAM would add to the memory use that the collector reads for as long as a run lasts. For the same reason, OpenWrt's `/tmp` and `/var` live in RAM, so containerd keeps its images in `/root/containerd`, EdgeCore keeps its pod files in `/root/kubelet` and the pod network keeps its addresses in `/root/cni` on the router's disk. When `edges.yaml` finds them still in RAM, it reboots the router so the old copies leave RAM, and waits for it to come back. The router then pulls its images from the cloud node's registry once, so run `edges.yaml` before a run starts, not during one. `collector/` holds the collector, and `controller/` holds the commands that install, start and stop it from the cloud node.
 
 The controller reaches the routers over SSH with the Mac's key. Add the key to the SSH agent and forward the agent with `-A`.
 

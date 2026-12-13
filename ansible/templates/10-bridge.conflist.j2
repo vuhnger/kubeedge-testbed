@@ -9,6 +9,7 @@
       "ipMasq": true,
       "ipam": {
         "type": "host-local",
+        "dataDir": "/root/cni/networks",
         "ranges": [[{"subnet": "10.244.{{ edge_number }}.0/24"}]],
         "routes": [{"dst": "0.0.0.0/0"}]
       }
