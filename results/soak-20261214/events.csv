@@ -1,7 +1,13 @@
 start_utc,end_utc,start_s,end_s,nodes,effect,cause
 2026-12-13T11:39:16Z,2026-12-13T11:47:14Z,1797161956,1797162434,edge-1 edge-2 edge-3,Wi-Fi signal swings of up to 10 dB and no lost pings,Someone handled the access point to put in its SIM
+2026-12-13T11:46:48Z,2026-12-13T12:18:54Z,1797162408,1797164334,edge-1 edge-2 edge-3,Not checked yet,Short SSH commands from the cloud node while the access point and the Wi-Fi were set up
 2026-12-13T11:57:34Z,2026-12-13T11:58:20Z,1797163054,1797163100,edge-1 edge-2 edge-3,Lost pings and two Wi-Fi reconnects on each router,The Wi-Fi was renamed from testbed to victou@uio.no testbed on the routers and the access point; the access point applied its settings a second time at 11:58:04
 2026-12-13T12:03:13Z,2026-12-13T12:03:31Z,1797163393,1797163411,edge-1 edge-2 edge-3,Lost pings and one Wi-Fi reconnect on each router,The 2.4 GHz network Zyxel_75E1 was turned off on the access point and its Wi-Fi restarted
 2026-12-13T13:06:32Z,2026-12-13T13:14:17Z,1797167192,1797167657,edge-1 edge-2 edge-3,Ping round-trip times 0.1 ms longer on average and no lost pings,The data of this run so far was copied from edge-1 to the cloud node at 4 Mbit/s for a comparison with the run of 4 to 7 December; a first attempt that also copied the EdgeCore log was stopped at 13:10:45
 2026-12-13T13:17:13Z,2026-12-13T13:20:28Z,1797167833,1797168028,edge-2 edge-3,Ping round-trip times 0.1 ms longer on average and no lost pings,The data of this run so far was copied from edge-2 to the cloud node at 4 Mbit/s
 2026-12-13T13:20:28Z,2026-12-13T13:23:42Z,1797168028,1797168222,edge-3,Not in the copied data because it ends when this copy began,The data of this run so far was copied from edge-3 to the cloud node at 4 Mbit/s
+2026-12-13T14:55:38Z,2026-12-13T15:00:01Z,1797173738,1797174001,edge-1 edge-2 edge-3,Not checked yet,SSH commands read the size of /tmp and searched the EdgeCore log; 5 MB of the log were copied from edge-3 and 10 MB from edge-1 over the Wi-Fi
+2026-12-13T15:26:14Z,2026-12-13T15:27:54Z,1797175574,1797175674,edge-1 edge-2 edge-3,Not checked yet,An SSH command searched the whole 258 MB EdgeCore log on each router in turn
+2026-12-13T15:34:37Z,2026-12-13T15:47:37Z,1797176077,1797176857,edge-2,Not checked yet,Short SSH commands read the containerd settings and the mounts
+2026-12-13T15:51:42Z,2026-12-13T15:51:44Z,1797177102,1797177104,edge-1 edge-2 edge-3,Not checked yet,An SSH command removed /tmp/run/wifireload.pid
+2026-12-13T16:11:17Z,2026-12-13T16:16:10Z,1797178277,1797178570,edge-1 edge-2 edge-3,Not checked yet,Short SSH commands checked the logger; on edge-1 a search through all of /root including the EdgeCore log ran from 16:12:12 until it was stopped at 16:15:15
