@@ -18,6 +18,8 @@ printf '%s\n' "${cloud_only}" | grep -q '10\.10\.0\.10:9100' ||
 	fail "the node exporter may run on a router"
 [ "$(printf '%s\n' "${cloud_only}" | yq 'select(.kind == "Deployment") | .spec.template.spec.volumes[] | select(.name == "prometheus-data") | .hostPath.path')" = /var/lib/prometheus ] ||
 	fail "Prometheus loses its data when its pod restarts"
+printf '%s\n' "${cloud_only}" | grep -q -- '--storage.tsdb.retention.size=' ||
+	fail "Prometheus can fill the cloud node's disk"
 
 [ "$(printf '%s\n' "${with_routers}" | grep -c '10\.10\.0\.1[0-3]:9100')" -eq 4 ] ||
 	fail "the router dashboard does not scrape all four nodes"

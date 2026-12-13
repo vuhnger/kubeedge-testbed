@@ -49,7 +49,7 @@
         mode: "0755"
         content: |
           #!/bin/sh
-          exec kubectl --kubeconfig /etc/rancher/k3s/k3s.yaml get node cloud \
+          exec kubectl --kubeconfig /etc/rancher/k3s/k3s.yaml --request-timeout=20s get node cloud \
             --output 'jsonpath={.status.conditions[?(@.type=="Ready")].status}'
 
     - name: Let the health check of the VPS run the readiness report and nothing else
@@ -234,14 +234,6 @@
         enabled: true
         state: started
         daemon_reload: true
-
-    - name: Create the folder of the dashboard's Prometheus data, owned by the user Prometheus runs as
-      ansible.builtin.file:
-        path: /var/lib/prometheus
-        state: directory
-        owner: "65534"
-        group: "65534"
-        mode: "0755"
 
     - name: Download the DuckDB command line
       ansible.builtin.get_url:

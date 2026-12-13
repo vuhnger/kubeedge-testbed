@@ -33,6 +33,7 @@ mirror "quay.io/prometheus/node-exporter:${node_exporter_tag}" "node-exporter:${
 mirror "quay.io/prometheus/prometheus:${prometheus_tag}" "prometheus:${prometheus_tag}"
 mirror "docker.io/grafana/grafana:${grafana_tag}" "grafana:${grafana_tag}"
 
+install -d -o 65534 -g 65534 /var/lib/prometheus
 kubectl kustomize "${manifests}" |
 	sed -e "s|registry.cloud:5000/node-exporter|&:${node_exporter_tag}|" \
 		-e "s|registry.cloud:5000/prometheus|&:${prometheus_tag}|" \
