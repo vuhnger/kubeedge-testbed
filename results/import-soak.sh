@@ -42,15 +42,15 @@ for table in starts link node process service wifi; do
 			{
 				for (i = 1; i <= numeric_count; i++)
 					if ($numeric[i] != "" && $numeric[i] !~ /^-?[0-9]+(\.[0-9]+)?$/)
-						fail("field " fields[numeric[i]] " is not a number: " $numeric[i])
+						fail("field " fields[numeric[i]] " is not a number")
 			}
 			{ print host "," $0 }
 			END { if (!failed && NR == 0) fail("empty CSV file") }
 		' "$file" >> "$staged_csv"
 	done
 	sqlite3 -bail "$tmp_db" ".import --csv /dev/stdin ${table}" < "$staged_csv"
-	blank_to_null="$(sqlite3 -bail "$tmp_db" "SELECT group_concat(name || ' = NULLIF(' || name || ', '''')', ', ') FROM pragma_table_info('${table}')")"
-	sqlite3 -bail "$tmp_db" "UPDATE ${table} SET ${blank_to_null}"
+	blank_to_null="$(sqlite3 -bail "$tmp_db" "SELECT 'UPDATE ${table} SET ' || group_concat(name || ' = NULLIF(' || name || ', ' || quote('') || ')', ', ') || ' WHERE ' || group_concat(name || ' = ' || quote(''), ' OR ') FROM pragma_table_info('${table}')")"
+	sqlite3 -bail "$tmp_db" "$blank_to_null"
 done
 
 mv -f "$tmp_db" "$database"
