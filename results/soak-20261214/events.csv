@@ -1,8 +1,13 @@
 start_utc,end_utc,start_s,end_s,nodes,effect,cause
 2026-12-13T11:39:16Z,2026-12-13T11:47:14Z,1797161956,1797162434,edge-1 edge-2 edge-3,Wi-Fi signal swings of up to 10 dB and no lost pings,Someone handled the access point to put in its SIM
-2026-12-13T11:46:48Z,2026-12-13T12:18:54Z,1797162408,1797164334,edge-1 edge-2 edge-3,Not checked yet,Short SSH commands from the cloud node while the access point and the Wi-Fi were set up
+2026-12-13T11:46:48Z,2026-12-13T11:46:51Z,1797162408,1797162411,edge-1 edge-2 edge-3,Not checked yet,Short SSH commands from the cloud node while the access point and the Wi-Fi were set up
+2026-12-13T11:51:26Z,2026-12-13T11:53:11Z,1797162686,1797162791,edge-1 edge-2 edge-3,Not checked yet,Short SSH commands from the cloud node while the access point and the Wi-Fi were set up
+2026-12-13T11:57:07Z,2026-12-13T11:59:12Z,1797163027,1797163152,edge-1 edge-2 edge-3,Not checked yet,Short SSH commands from the cloud node while the access point and the Wi-Fi were set up
 2026-12-13T11:57:34Z,2026-12-13T11:58:20Z,1797163054,1797163100,edge-1 edge-2 edge-3,Lost pings and two Wi-Fi reconnects on each router,The Wi-Fi was renamed from testbed to victou@uio.no testbed on the routers and the access point; the access point applied its settings a second time at 11:58:04
 2026-12-13T12:03:13Z,2026-12-13T12:03:31Z,1797163393,1797163411,edge-1 edge-2 edge-3,Lost pings and one Wi-Fi reconnect on each router,The 2.4 GHz network Zyxel_75E1 was turned off on the access point and its Wi-Fi restarted
+2026-12-13T12:04:19Z,2026-12-13T12:05:50Z,1797163459,1797163550,edge-1 edge-2 edge-3,Not checked yet,Short SSH commands from the cloud node while the access point and the Wi-Fi were set up
+2026-12-13T12:07:41Z,2026-12-13T12:10:43Z,1797163661,1797163843,edge-1 edge-2 edge-3,Not checked yet,Short SSH commands from the cloud node while the access point and the Wi-Fi were set up
+2026-12-13T12:18:24Z,2026-12-13T12:18:54Z,1797164304,1797164334,edge-1 edge-2 edge-3,Not checked yet,Short SSH commands from the cloud node while the access point and the Wi-Fi were set up
 2026-12-13T13:06:32Z,2026-12-13T13:14:17Z,1797167192,1797167657,edge-1 edge-2 edge-3,Ping round-trip times 0.1 ms longer on average and no lost pings,The data of this run so far was copied from edge-1 to the cloud node at 4 Mbit/s for a comparison with the run of 4 to 7 December; a first attempt that also copied the EdgeCore log was stopped at 13:10:45
 2026-12-13T13:17:13Z,2026-12-13T13:20:28Z,1797167833,1797168028,edge-2 edge-3,Ping round-trip times 0.1 ms longer on average and no lost pings,The data of this run so far was copied from edge-2 to the cloud node at 4 Mbit/s
 2026-12-13T13:20:28Z,2026-12-13T13:23:42Z,1797168028,1797168222,edge-3,Not in the copied data because it ends when this copy began,The data of this run so far was copied from edge-3 to the cloud node at 4 Mbit/s
