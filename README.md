@@ -82,7 +82,11 @@ The table `collector` has one row per reading. `controller/load.sql` sets the ty
 ssh root@$TESTBED_CLOUD "duckdb -readonly measure/pilot.duckdb \"SELECT node, process.name, max(process.rss_kb) / 1024 AS rss_mib FROM collector, unnest(proc) AS t(process) WHERE run = 'r001' GROUP BY ALL ORDER BY ALL\""
 ```
 
-The notebook `results/footprint.ipynb` draws the run of 4 to 7 December from `soak.db`, the database of the soak logger that the collector replaced. It draws the CPU use and memory of each component, and the whole router, link, service and Wi-Fi logs over time. It writes the figures as PDF and PNG, with their tables, to the folder that `OUT_DIR` names. It needs `pandas` and `matplotlib`. Open it in Jupyter and choose Run All Cells in the Run menu.
+The notebook `results/footprint.ipynb` compares the soak runs that `RUNS` names, from each run's `soak.db`, the database of the soak logger that the collector replaced. For each run it draws the CPU use and memory of each component, and the whole router, link, service and Wi-Fi logs over time, into the run's folder. It shades the events of the run's `events.csv`. It draws the runs side by side, with a table of their medians and one of pings, requests and Wi-Fi per router, into `results/comparison`. The notebook reads each run from `soak.db` in the run's folder under `~/.local/share/kubeedge-testbed`, which `DATA_DIR` names. To make one, copy `/root/soak` of each router into `edge-1`, `edge-2` and `edge-3` of the run's folder, and import them. For the run that ends 14 December:
+
+```sh
+results/import-soak.sh ~/.local/share/kubeedge-testbed/soak-20261214
+``` It needs `pandas` and `matplotlib`. Open it in Jupyter and choose Run All Cells in the Run menu.
 
 ```sh
 jupyter lab results/footprint.ipynb
