@@ -22,6 +22,14 @@ ssh -J root@100.75.126.113 root@10.10.0.12
 ssh -J root@100.75.126.113 root@10.10.0.13
 ```
 
+On the Pi, only root's key reaches the routers, so log in with `sudo` and without `-J`. The routers refuse `vuhnger`, which has no key. With `-J`, the Pi logs in to itself and asks for a password, and the routers accept no password.
+
+```sh
+sudo ssh root@10.10.0.11
+sudo ssh root@10.10.0.12
+sudo ssh root@10.10.0.13
+```
+
 ## Install
 
 The first install follows `docs/setup.md`. These commands update an installed testbed.
