@@ -1,16 +1,16 @@
-thesis_parameter,measure,unit,edge-1,edge-2,edge-3,all
-Idle level,"Whole router CPU, median",% of one core,16.7,16.67,16.82,16.73
-Idle level,"Whole router memory, median",MiB,407.86,364.4,366.1,372.52
-"Idle baseline, 10 min","Spread of a 10 min window's median CPU, 95 % of windows",percentage points,,,,0.56
-"Steady window, 60 s","Difference between two adjacent 60 s windows' median CPU, 95 % of pairs",percentage points,,,,2.51
-"Rest between runs, 60 s",Longest time until CPU is back to normal after a labelled event,s,,,,51.0
-"Request deadline, 2 s",Slowest request,ms,652.13,511.91,635.32,652.13
-No failed requests in steady state,Failed requests,requests,0.0,0.0,0.0,0.0
-"Platform memory at idle, 70 MB to 1 GB","EdgeCore, EdgeMesh agent and containerd resident set, median",MiB,222.76,222.1,221.58,222.03
-"Platform CPU at idle, EdgeMesh agent above EdgeCore","EdgeCore CPU, median",% of one core,4.7,4.71,4.71,4.71
-"Platform CPU at idle, EdgeMesh agent above EdgeCore","EdgeMesh agent CPU, median",% of one core,0.92,0.92,0.92,0.92
-"Sampler overhead, 1 % CPU","Process collection script CPU, median",% of one core,0.73,0.73,0.73,0.73
-"Sampler overhead, 20 MB","Process collection script memory, median",MiB,1.06,1.06,1.06,1.06
-Station differences,"Wi-Fi signal since 13 December, median",dBm,-20.0,-31.0,-22.0,-22.0
-Station differences,"Wi-Fi link rate, median",Mbit/s,173.3,173.3,173.3,173.3
-To watch in long experiments,Process and kernel memory growth,MiB per day,6.25,6.06,5.97,
+metric,value
+Idle CPU (% of one core),16.73
+Idle memory (MiB),372.52
+Spread of a 10 min idle baseline (percentage points),0.56
+Noise between two 60 s steady windows (percentage points),2.51
+Longest recovery after a disturbance (s),51
+Slowest request (ms),652.13
+Failed requests,0
+"EdgeCore, EdgeMesh agent and containerd memory (MiB)",222.03
+EdgeCore CPU (% of one core),4.71
+EdgeMesh agent CPU (% of one core),0.92
+Sampler CPU (% of one core),0.73
+Sampler memory (MiB),1.06
+"Wi-Fi signal on edge-1, edge-2, edge-3 (dBm)",-20 / -31 / -22
+Wi-Fi link rate (Mbit/s),173.3
+Memory growth (MiB per day),6.09

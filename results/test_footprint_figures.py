@@ -120,17 +120,6 @@ class FootprintFigures(unittest.TestCase):
             self.assertIn(kind, events_chart)
         self.assertNotIn("Image pulled into RAM", events_chart)
 
-    def test_baselines_stay_unchanged(self):
-        baselines = self.namespace["baselines"].set_index("measure")
-        routers = ["edge-1", "edge-2", "edge-3"]
-        expected = {
-            "Wi-Fi signal since 13 December, median": [-20.0, -31.0, -22.0],
-            "Failed requests": [0.0, 0.0, 0.0],
-        }
-        for measure, values in expected.items():
-            with self.subTest(measure=measure):
-                self.assertEqual(baselines.loc[measure, routers].tolist(), values)
-
     def test_unexplained_disturbances_are_labelled(self):
         for moment in ["2026-12-08T09:56:00Z", "2026-12-11T13:54:00Z"]:
             with self.subTest(moment=moment):
@@ -140,57 +129,29 @@ class FootprintFigures(unittest.TestCase):
                 self.assertEqual(set(" ".join(unknown["nodes"]).split()), {"edge-1", "edge-2", "edge-3"})
         self.assertIn("Unknown", texts_in(self.saved["comparison/over-time.png"]))
 
-    def test_memory_growth_counts_anon_and_slab(self):
-        growth = self.namespace["baselines"].set_index("measure").loc["Process and kernel memory growth"]
-        for router, expected_mib_per_day in {"edge-1": 6.25, "edge-2": 6.06, "edge-3": 5.97}.items():
-            with self.subTest(router=router):
-                self.assertAlmostEqual(growth[router], expected_mib_per_day, delta=0.05)
-
-    def test_baselines_cover_only_thesis_parameters(self):
+    def test_baselines_are_metric_and_value(self):
         baselines = self.namespace["baselines"]
+        self.assertEqual(baselines.columns.tolist(), ["metric", "value"])
         self.assertEqual(
-            baselines["thesis_parameter"].tolist(),
-            [
-                "Idle level",
-                "Idle level",
-                "Idle baseline, 10 min",
-                "Steady window, 60 s",
-                "Rest between runs, 60 s",
-                "Request deadline, 2 s",
-                "No failed requests in steady state",
-                "Platform memory at idle, 70 MB to 1 GB",
-                "Platform CPU at idle, EdgeMesh agent above EdgeCore",
-                "Platform CPU at idle, EdgeMesh agent above EdgeCore",
-                "Sampler overhead, 1 % CPU",
-                "Sampler overhead, 20 MB",
-                "Station differences",
-                "Station differences",
-                "To watch in long experiments",
-            ],
+            dict(zip(baselines["metric"], baselines["value"])),
+            {
+                "Idle CPU (% of one core)": 16.73,
+                "Idle memory (MiB)": 372.52,
+                "Spread of a 10 min idle baseline (percentage points)": 0.56,
+                "Noise between two 60 s steady windows (percentage points)": 2.51,
+                "Longest recovery after a disturbance (s)": 51,
+                "Slowest request (ms)": 652.13,
+                "Failed requests": 0,
+                "EdgeCore, EdgeMesh agent and containerd memory (MiB)": 222.03,
+                "EdgeCore CPU (% of one core)": 4.71,
+                "EdgeMesh agent CPU (% of one core)": 0.92,
+                "Sampler CPU (% of one core)": 0.73,
+                "Sampler memory (MiB)": 1.06,
+                "Wi-Fi signal on edge-1, edge-2, edge-3 (dBm)": "-20 / -31 / -22",
+                "Wi-Fi link rate (Mbit/s)": 173.3,
+                "Memory growth (MiB per day)": 6.09,
+            },
         )
-        by_measure = baselines.set_index("measure")
-        expected = {
-            "Whole router CPU, median": ("all", 16.73),
-            "Spread of a 10 min window's median CPU, 95 % of windows": ("all", 0.56),
-            "Difference between two adjacent 60 s windows' median CPU, 95 % of pairs": ("all", 2.51),
-            "Longest time until CPU is back to normal after a labelled event": ("all", 51.0),
-            "Slowest request": ("all", 652.13),
-            "Failed requests": ("all", 0.0),
-            "EdgeCore, EdgeMesh agent and containerd resident set, median": ("all", 222.03),
-            "EdgeCore CPU, median": ("all", 4.71),
-            "EdgeMesh agent CPU, median": ("all", 0.92),
-            "Process collection script CPU, median": ("all", 0.73),
-            "Process collection script memory, median": ("all", 1.06),
-            "Wi-Fi link rate, median": ("all", 173.3),
-        }
-        for measure, (column, value) in expected.items():
-            with self.subTest(measure=measure):
-                self.assertEqual(by_measure.loc[measure, column], value)
-        self.assertLess(by_measure.loc["EdgeMesh agent CPU, median", "all"], by_measure.loc["EdgeCore CPU, median", "all"])
-        self.assertEqual(baselines.columns.tolist(), ["thesis_parameter", "measure", "unit", "edge-1", "edge-2", "edge-3", "all"])
-        cells = baselines.astype(str).to_numpy().ravel()
-        self.assertEqual([cell for cell in cells if "H0" in cell or "H7" in cell], [])
-
 
 class JupyterFolders(unittest.TestCase):
     def test_jupyter_folders_are_ignored(self):
