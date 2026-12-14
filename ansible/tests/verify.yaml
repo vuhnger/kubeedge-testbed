@@ -2,6 +2,17 @@
   hosts: edges
   gather_facts: false
   tasks:
+    - name: Check the operator key and collector service
+      community.openwrt.command:
+        cmd: |
+          set -eu
+          test -x /usr/bin/collector
+          test -x /etc/init.d/collector
+          test "$(grep -cF '{{ operator_public_key }}' /etc/dropbear/authorized_keys)" = 1
+          /usr/bin/collector -help
+        uses_shell: true
+      changed_when: false
+
     - name: Read the UCI configuration
       community.openwrt.command:
         cmd: uci show

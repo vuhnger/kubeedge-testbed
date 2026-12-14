@@ -1,0 +1,70 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: operator
+  namespace: testbed
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: operator
+  template:
+    metadata:
+      labels:
+        app: operator
+    spec:
+      serviceAccountName: operator
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      nodeSelector:
+        kubernetes.io/hostname: cloud
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: operator
+          image: "{{ operator_image }}"
+          env:
+            - name: IMAGE
+              value: "{{ operator_image }}"
+            - name: REVISION
+              value: "{{ operator_revision }}"
+            - name: HOME
+              value: /tmp
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: campaigns
+              mountPath: /var/lib/testbed/campaigns
+            - name: ssh
+              mountPath: /etc/testbed/ssh
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: campaigns
+          hostPath:
+            path: /var/lib/testbed/campaigns
+            type: Directory
+        - name: tmp
+          emptyDir: {}
+        - name: ssh
+          projected:
+            defaultMode: 0440
+            sources:
+              - secret:
+                  name: router-ssh
+                  items:
+                    - key: id_ed25519
+                      path: id_ed25519
+              - configMap:
+                  name: router-host-keys

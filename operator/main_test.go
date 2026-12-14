@@ -1,0 +1,213 @@
+package main
+
+import (
+	"context"
+	"io"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/vuhnger/kubeedge-testbed/operator/engine"
+	core "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/wait"
+	"k8s.io/apimachinery/pkg/util/yaml"
+	"k8s.io/client-go/rest"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/envtest"
+)
+
+func cluster(t *testing.T) (client.Client, *rest.Config) {
+	t.Helper()
+	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
+		t.Skip("set KUBEBUILDER_ASSETS to run the Kubernetes integration tests")
+	}
+	env := &envtest.Environment{CRDDirectoryPaths: []string{"crd"}, ErrorIfCRDPathMissing: true}
+	config, err := env.Start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := env.Stop(); err != nil {
+			t.Error(err)
+		}
+	})
+	api, err := client.New(config, client.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return api, config
+}
+
+func idle(name string) *unstructured.Unstructured {
+	obj := &unstructured.Unstructured{}
+	obj.SetGroupVersionKind(schema.GroupVersionKind{Group: "testbed.vuhnger.github.io", Version: "v1alpha1", Kind: "Campaign"})
+	obj.SetName(name)
+	obj.SetNamespace("default")
+	obj.Object["spec"] = map[string]any{"run": []any{map[string]any{"wait": "1s"}}, "record": []any{"resources"}}
+	return obj
+}
+
+func TestAdmissionRejectsInvalidCampaigns(t *testing.T) {
+	api, _ := cluster(t)
+	for name, fields := range map[string]map[string]any{
+		"unknown-step":     {"run": []any{map[string]any{"exec": "echo"}}},
+		"unknown-field":    {"typo": true},
+		"unknown-recorder": {"record": []any{"api"}},
+		"negative-wait":    {"run": []any{map[string]any{"wait": "-1s"}}},
+		"zero-wait":        {"run": []any{map[string]any{"wait": "0s"}}},
+		"empty":            {"run": []any{}},
+		"negative":         {"repetitions": int64(-1)},
+	} {
+		obj := idle(name)
+		for key, value := range fields {
+			obj.Object["spec"].(map[string]any)[key] = value
+		}
+		if err := api.Create(t.Context(), obj, client.FieldValidation("Strict")); err == nil {
+			t.Errorf("accepted %s", name)
+		}
+	}
+	valid := idle("valid")
+	if err := api.Create(t.Context(), valid, client.FieldValidation("Strict")); err != nil {
+		t.Fatal(err)
+	}
+	valid.Object["spec"].(map[string]any)["repetitions"] = int64(2)
+	if err := api.Update(t.Context(), valid); err == nil {
+		t.Fatal("changed accepted campaign")
+	}
+}
+
+type standInLab struct{}
+
+func (standInLab) Reset(context.Context, engine.Attempt) error   { return nil }
+func (standInLab) Start(context.Context, engine.Attempt) error   { return nil }
+func (standInLab) Collect(context.Context, engine.Attempt) error { return nil }
+func (standInLab) Close(context.Context) error                   { return nil }
+
+func phaseOf(t *testing.T, api client.Client, name, want string) *unstructured.Unstructured {
+	t.Helper()
+	obj := idle(name)
+	var phase string
+	err := wait.PollUntilContextTimeout(t.Context(), 20*time.Millisecond, 15*time.Second, true, func(ctx context.Context) (bool, error) {
+		if err := api.Get(ctx, client.ObjectKeyFromObject(obj), obj); err != nil {
+			return false, err
+		}
+		phase, _, _ = unstructured.NestedString(obj.Object, "status", "phase")
+		return phase == want, nil
+	})
+	if err != nil {
+		t.Fatalf("%s phase %q, want %q: %v", name, phase, want, err)
+	}
+	return obj
+}
+
+func TestCampaignWaitsForThePreviousOneToReleaseTheLab(t *testing.T) {
+	api, config := cluster(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	finished := make(chan error, 1)
+	folder := t.TempDir()
+	go func() {
+		finished <- serve(ctx, config, folder, func(string, string, []string) engine.Lab { return standInLab{} })
+	}()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-finished; err != nil {
+			t.Error(err)
+		}
+	})
+	first := idle("first")
+	first.Object["spec"].(map[string]any)["run"] = []any{map[string]any{"wait": "2s"}}
+	if err := api.Create(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	phaseOf(t, api, "first", "Measuring")
+	second := idle("second")
+	if err := api.Create(ctx, second); err != nil {
+		t.Fatal(err)
+	}
+	queued := phaseOf(t, api, "second", "Queued")
+	start, _, _ := unstructured.NestedString(queued.Object, "status", "start")
+	phaseOf(t, api, "first", "Done")
+	done := phaseOf(t, api, "second", "Done")
+	valid, _, _ := unstructured.NestedInt64(done.Object, "status", "valid")
+	seed, _, _ := unstructured.NestedInt64(done.Object, "status", "seed")
+	accepted, err := time.Parse(time.RFC3339Nano, start)
+	if err != nil || valid != 1 || seed != accepted.Unix() {
+		t.Fatalf("%v, queued at %q", done.Object, start)
+	}
+}
+
+func TestResetRequiresAllFourNodesReady(t *testing.T) {
+	var nodes []core.Node
+	for _, name := range []string{"cloud", "edge-1", "edge-2", "edge-3"} {
+		node := core.Node{}
+		node.Name = name
+		node.Status.Conditions = []core.NodeCondition{{Type: core.NodeReady, Status: core.ConditionTrue}}
+		nodes = append(nodes, node)
+	}
+	if err := checkNodes(nodes); err != nil {
+		t.Fatal(err)
+	}
+	if checkNodes(nodes[:3]) == nil {
+		t.Fatal("ignored a missing router")
+	}
+	nodes[0].Status.Conditions[0].Status = core.ConditionUnknown
+	if checkNodes(nodes) == nil {
+		t.Fatal("ignored unknown readiness")
+	}
+}
+
+func TestHeadlampCanObserveCampaignsButCannotChangeThemOrReadSecrets(t *testing.T) {
+	api, config := cluster(t)
+	ctx := t.Context()
+	file, err := os.Open("../manifests/operator/access.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = file.Close() }()
+	decoder := yaml.NewYAMLOrJSONDecoder(file, 4096)
+	for {
+		obj := &unstructured.Unstructured{}
+		err := decoder.Decode(obj)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := api.Create(ctx, obj); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := api.Create(ctx, idle("test")); err != nil {
+		t.Fatal(err)
+	}
+	viewer := rest.CopyConfig(config)
+	viewer.Impersonate.UserName = "system:serviceaccount:testbed:viewer"
+	reader, err := client.New(viewer, client.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	obj := idle("test")
+	if err := wait.PollUntilContextTimeout(ctx, 100*time.Millisecond, 5*time.Second, true, func(ctx context.Context) (bool, error) {
+		err := reader.Get(ctx, client.ObjectKeyFromObject(obj), obj)
+		if apierrors.IsForbidden(err) {
+			return false, nil
+		}
+		return err == nil, err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, err := range []error{
+		reader.Create(ctx, idle("other")),
+		reader.Status().Update(ctx, obj),
+		reader.Get(ctx, client.ObjectKey{Namespace: "testbed", Name: "router-ssh"}, &core.Secret{}),
+		reader.Delete(ctx, obj),
+	} {
+		if !apierrors.IsForbidden(err) {
+			t.Fatalf("expected forbidden, got %v", err)
+		}
+	}
+}

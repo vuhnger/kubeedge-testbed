@@ -42,8 +42,6 @@ uv run ansible-playbook cloud.yaml
 uv run ansible-playbook edges.yaml
 cd ..
 git archive HEAD | ssh root@100.75.126.113 'mkdir -p kubeedge-testbed && tar -x -C kubeedge-testbed'
-ssh-add -l
-ssh -A root@100.75.126.113 kubeedge-testbed/cloud/controller install
 ssh root@100.75.126.113 kubeedge-testbed/cloud/dashboard up
 ```
 
@@ -51,21 +49,29 @@ Grafana runs at http://100.75.126.113:3000.
 
 ## Run a campaign
 
-A campaign file lists dated runs, as in `experiments/example.yaml`. Times are Oslo time. The controller prepares the routers 7 minutes before each start, so leave at least 12 minutes between runs. Copy the repo to the cloud node, then schedule the campaign:
+The idle baseline needs the routers free of web, client and node-exporter containers. Use the cloud-only dashboard during measurement. On the Pi, run these commands in the repository.
 
 ```sh
-ssh root@100.75.126.113 kubeedge-testbed/cloud/controller schedule experiments/example.yaml
+kubectl apply -k experiments/idle-baseline
+kubectl get campaigns -w
 ```
 
-A systemd unit on the cloud node then starts and finishes each run at its times. EdgeCore on the routers logs only during a run. The cloud node records each run as started, finished or missed, with the cause, in `~/measure/<campaign>/runs.jsonl`. Follow it with `journalctl -u controller-follow@<campaign>`.
+The operator records resources and EdgeCore logs for ten minutes. Check the valid and invalid counts at completion. The status field `.folder` points to the journal, raw logs and `campaign.duckdb`. Give a new campaign a new name. Reapplying the same resource keeps its results.
+
+To view campaigns in Headlamp, forward the service through SSH and sign in with a short-lived viewer token. Run these commands on the Mac in separate terminals and open http://localhost:4466.
+
+```sh
+ssh -L 4466:localhost:4466 root@100.75.126.113 kubectl -n testbed port-forward service/headlamp 4466
+ssh root@100.75.126.113 kubectl -n testbed create token viewer
+```
 
 ## Folders
 
 - `ansible/` sets up the cloud node and the routers.
 - `router/` builds the router image.
-- `cloud/` has scripts that run on the cloud node: rollout, dashboard and the measurement controller.
+- `cloud/` has scripts that run on the cloud node: rollout and dashboard.
 - `manifests/` has the Kubernetes manifests.
 - `web/` is the test service that the routers run.
-- `collector/` is the measurement collector on the routers, and `controller/` starts and stops it.
+- `collector/` is the measurement collector on the routers, and `operator/` runs campaigns on the Pi.
 - `results/` has the soak data scripts and the analysis notebook.
 - `docs/` has the lab setup.

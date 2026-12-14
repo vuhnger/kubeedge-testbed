@@ -15,12 +15,12 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
-          go-version-file: web/go.mod
+          go-version-file: operator/go.mod
           cache: false
-      - run: shellcheck results/collect-soak.sh results/import-soak.sh cloud/rollout cloud/dashboard cloud/tests/dashboard-scope cloud/tests/controller-follow-unit cloud/controller router/files/usr/bin/install-to-disk router/files/etc/uci-defaults/99-testbed router/write-stick.sh
+      - run: shellcheck results/collect-soak.sh results/import-soak.sh cloud/rollout cloud/dashboard cloud/tests/dashboard-scope router/files/usr/bin/install-to-disk router/files/etc/uci-defaults/99-testbed router/write-stick.sh
       - run: shellcheck --external-sources --exclude=SC1091,SC2034,SC2329 router/tests/edgecore-log-switch
       - run: cloud/tests/dashboard-scope
-      - run: cloud/tests/controller-follow-unit
+      - run: kubectl kustomize experiments/idle-baseline
       - run: router/tests/edgecore-log-switch
       - name: install duckdb
         run: |
@@ -29,8 +29,11 @@ jobs:
           sudo tar -xzf "${RUNNER_TEMP}/duckdb.tar.gz" -C /usr/local/bin duckdb
       - name: check the Go modules
         run: |
-          for module in web client collector controller; do
-            (cd "${module}" && test -z "$(gofmt -l .)" && go vet ./... && go test ./...)
+          go install sigs.k8s.io/controller-runtime/tools/setup-envtest@v0.25.3
+          KUBEBUILDER_ASSETS="$(setup-envtest use -p path 1.32.0)"
+          export KUBEBUILDER_ASSETS
+          for module in web client collector operator; do
+            (cd "${module}" && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...)
           done
 
   ansible:
@@ -40,6 +43,10 @@ jobs:
         working-directory: ansible
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: collector/go.mod
+          cache: false
       - uses: astral-sh/setup-uv@v10.4.2
       - run: uv sync --locked
       - run: uv run ansible-galaxy collection install -r requirements.yaml

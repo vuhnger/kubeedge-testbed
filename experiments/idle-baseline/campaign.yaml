@@ -1,0 +1,9 @@
+apiVersion: testbed.vuhnger.github.io/v1alpha1
+kind: Campaign
+metadata:
+  name: idle-baseline
+  namespace: default
+spec:
+  record: [resources, edgecore]
+  run:
+    - wait: 10m

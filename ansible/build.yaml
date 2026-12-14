@@ -1,0 +1,45 @@
+- name: Compile and install {{ program }}
+  block:
+    - name: Reserve a temporary file on the Ansible host
+      ansible.builtin.tempfile:
+        state: file
+      register: binary
+      delegate_to: localhost
+      become: false
+      changed_when: false
+
+    - name: Compile the Linux binary for {{ program }}
+      ansible.builtin.command: go build -trimpath -buildvcs=false -ldflags="-s -w" -o '{{ binary.path }}' .
+      args:
+        chdir: "{{ playbook_dir }}/../{{ program }}"
+      environment:
+        GOOS: linux
+        GOARCH: "{{ architecture }}"
+        CGO_ENABLED: "0"
+      delegate_to: localhost
+      become: false
+      changed_when: false
+
+    - name: Copy the operator to the cloud node
+      ansible.builtin.copy:
+        src: "{{ binary.path }}"
+        dest: "{{ cache_dir }}/operator/operator"
+        mode: "0755"
+      when: program == 'operator'
+
+    - name: Install the collector on the router
+      community.openwrt.copy:
+        src: "{{ binary.path }}"
+        dest: /usr/bin/collector
+        mode: "0755"
+      when: program == 'collector'
+
+  always:
+    - name: Remove the temporary binary
+      ansible.builtin.file:
+        path: "{{ binary.path }}"
+        state: absent
+      delegate_to: localhost
+      become: false
+      when: binary.path is defined
+      changed_when: false

@@ -239,13 +239,6 @@
         state: started
         daemon_reload: true
 
-    - name: Install the unit that runs a measurement campaign on its schedule
-      ansible.builtin.copy:
-        src: files/controller-follow@.service
-        dest: /etc/systemd/system/controller-follow@.service
-        mode: "0644"
-      notify: Reload systemd
-
     - name: Download the DuckDB command line
       ansible.builtin.get_url:
         url: https://github.com/duckdb/duckdb/releases/download/{{ duckdb.version }}/duckdb-cli-linux-{{ arch }}.tar.gz
@@ -425,6 +418,12 @@
       args:
         chdir: "{{ cache_dir }}/client"
       changed_when: true
+
+    - name: Install the campaign operator
+      ansible.builtin.import_tasks: operator.yaml
+      vars:
+        operator_revision: "{{ lookup('ansible.builtin.pipe', 'git rev-parse HEAD') }}"
+      tags: operator
 
     - name: Create the EdgeMesh pre-shared key
       ansible.builtin.shell: umask 077 && openssl rand -base64 32 > /etc/edgemesh-psk

@@ -2,6 +2,12 @@
   hosts: cloud
   gather_facts: false
   tasks:
+    - name: Read the operator public key from the Pi
+      ansible.builtin.command: kubectl -n testbed get secret router-ssh -o 'jsonpath={.data.id_ed25519\.pub}'
+      register: operator_key
+      changed_when: false
+      tags: operator
+
     - name: Read the join token
       ansible.builtin.command: keadm gettoken --kube-config=/etc/rancher/k3s/k3s.yaml
       register: token
@@ -57,6 +63,36 @@
       when: storage_reboot is not defined or storage_reboot is skipped
 
   tasks:
+    - name: Install the campaign recorder
+      tags: operator
+      block:
+        - name: Allow the operator key without forwarding or a terminal
+          community.openwrt.lineinfile:
+            path: /etc/dropbear/authorized_keys
+            line: >-
+              no-port-forwarding,no-agent-forwarding,no-X11-forwarding,no-pty
+              {{ operator_public_key }}
+            mode: "0600"
+
+        - name: Build the collector for OpenWrt
+          ansible.builtin.import_tasks: build.yaml
+          vars:
+            program: collector
+            architecture: amd64
+
+        - name: Install the collector service
+          community.openwrt.copy:
+            src: files/collector.init
+            dest: /etc/init.d/collector
+            mode: "0755"
+
+        - name: Read each router's host key over its Ansible connection
+          community.openwrt.command:
+            cmd: dropbearkey -y -f /etc/dropbear/dropbear_ed25519_host_key
+          register: host_key
+          changed_when: false
+          when: "'cloud' in hostvars"
+
     - name: Find the device that holds the root file system
       community.openwrt.command:
         cmd: readlink -f "/sys/dev/block/$(awk '$5 == "/" { device = $3 } END { print device }' /proc/self/mountinfo)"
@@ -273,3 +309,32 @@
       when:
         - files_in_ram.rc == 0
         - reboot_after_storage_change | default(true) | bool
+
+- name: Pin router keys once all routers have joined
+  hosts: cloud
+  gather_facts: false
+  tags: operator
+  tasks:
+    - name: Publish the router host keys
+      when: groups['edges'] | map('extract', hostvars) | selectattr('host_key.stdout_lines', 'defined') | list | length == groups['edges'] | length
+      block:
+        - name: Install the router host keys
+          ansible.builtin.command: kubectl apply -f -
+          args:
+            stdin: |
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: router-host-keys
+                namespace: testbed
+              data:
+                known_hosts: |
+              {% for edge in groups['edges'] %}
+                  10.10.0.1{{ hostvars[edge].edge_number }} {{ hostvars[edge].host_key.stdout_lines | select('match', '^ssh-ed25519 ') | first }}
+              {% endfor %}
+          register: router_host_keys
+          changed_when: "'unchanged' not in router_host_keys.stdout"
+
+        - name: Wait for the operator
+          ansible.builtin.command: kubectl -n testbed rollout status deployment/operator --timeout=300s
+          changed_when: false
