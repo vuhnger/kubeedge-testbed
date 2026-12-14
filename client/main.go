@@ -193,6 +193,9 @@ func (p *probe) runSlots(ctx context.Context, interval time.Duration, next func(
 			break
 		}
 		if !reserveRequest(ctx, inFlight, due.Add(interval)) {
+			if ctx.Err() != nil {
+				break
+			}
 			missed++
 			now := time.Now()
 			log.write(missedSlot{Client: p.client, Seq: slots, MonoMs: due.Sub(start).Milliseconds(), Due: now.Add(due.Sub(now)).UTC(), Outcome: "dropped"})

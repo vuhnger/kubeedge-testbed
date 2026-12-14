@@ -485,3 +485,24 @@ func TestBriefSaturationCanClearBeforeTheNextSlot(t *testing.T) {
 		t.Fatal("lost request after a permit became available")
 	}
 }
+
+func TestShutdownBetweenSlotsDoesNotCountAsOverload(t *testing.T) {
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	var data bytes.Buffer
+	probe := newProbe("edge-1", "http://127.0.0.1", time.Second, &data)
+	next := func(ctx context.Context, due time.Time) bool {
+		if ctx.Err() != nil {
+			return false
+		}
+		stop()
+		return true
+	}
+	if err := probe.runSlots(ctx, 100*time.Millisecond, next); err != nil {
+		t.Fatal(err)
+	}
+	var final finalRecord
+	if err := json.Unmarshal(data.Bytes(), &final); err != nil || !final.Final || final.Slots != 0 || final.Missed != 0 {
+		t.Fatal(data.String(), err)
+	}
+}
