@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/vuhnger/kubeedge-testbed/operator/engine"
@@ -164,8 +165,9 @@ func TestCollectorImportRejectsSamplesDuckDBCannotIdentify(t *testing.T) {
 			t.Fatal(err)
 		}
 		writeCollectorFile(t, dir, "edge-1", fields)
-		if err := load(t.Context(), folder, "uid-1"); err == nil {
-			t.Errorf("accepted %s", fields)
+		const want = "invalid collector sample"
+		if err := load(t.Context(), folder, "uid-1"); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("load %s: got %v, want %q", fields, err, want)
 		}
 	}
 }
