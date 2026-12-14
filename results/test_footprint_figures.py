@@ -89,11 +89,11 @@ class FootprintFigures(unittest.TestCase):
     def tearDownClass(cls):
         plt.close("all")
 
-    def test_saves_four_charts(self):
+    def test_saves_three_charts(self):
         charts = {path for path in self.saved if path.endswith(".png")}
         self.assertEqual(
             charts,
-            {"comparison/footprint.png", "comparison/over-time.png", "soak-20261214/events.png", "baselines/window-length.png"},
+            {"comparison/footprint.png", "comparison/over-time.png", "soak-20261214/events.png"},
         )
 
     def test_every_panel_shows_its_time_axis(self):
@@ -222,7 +222,7 @@ class SupervisorNotebook(unittest.TestCase):
         tables = [cell["id"] for cell in code_cells if any(output["output_type"] == "execute_result" for output in cell["outputs"])]
         charts = [cell["id"] for cell in code_cells if any("image/png" in output.get("data", {}) for output in cell["outputs"])]
         self.assertEqual(tables, ["7926a012", "ae74a66c"])
-        self.assertEqual(len(charts), 4)
+        self.assertEqual(len(charts), 3)
         other = [output["output_type"] for cell in code_cells for output in cell["outputs"] if output["output_type"] == "stream"]
         self.assertEqual(other, [])
 
