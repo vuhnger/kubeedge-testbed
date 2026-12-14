@@ -137,6 +137,13 @@ func scheduleCampaign(schedulePath, measureDir string, enable func(campaign stri
 	if err != nil {
 		return fmt.Errorf("%s: %w", schedulePath, err)
 	}
+	if err := keepSchedule(schedulePath, measureDir, schedule, content); err != nil {
+		return err
+	}
+	return enable(schedule.campaign)
+}
+
+func keepSchedule(schedulePath, measureDir string, schedule campaignSchedule, content []byte) error {
 	unlock, err := lockMeasureDir(measureDir)
 	if err != nil {
 		return err
@@ -168,7 +175,7 @@ func scheduleCampaign(schedulePath, measureDir string, enable func(campaign stri
 	if !bytes.Equal(kept, content) {
 		return fmt.Errorf("campaign %s already runs the schedule in %s; name the new schedule another campaign", schedule.campaign, keptPath)
 	}
-	return enable(schedule.campaign)
+	return nil
 }
 
 func lockMeasureDir(measureDir string) (unlock func(), err error) {
