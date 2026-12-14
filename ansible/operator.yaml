@@ -1,0 +1,108 @@
+- name: Find the services on the cloud node
+  ansible.builtin.service_facts:
+
+- name: Refuse to retire a running campaign
+  ansible.builtin.assert:
+    that: ansible_facts.services.values() | selectattr('name', 'match', '^controller-follow@') | selectattr('state', 'eq', 'running') | list | length == 0
+
+- name: Retire the old schedule unit
+  ansible.builtin.file:
+    path: /etc/systemd/system/controller-follow@.service
+    state: absent
+  notify: Reload systemd
+
+- name: Create the campaign data directory
+  ansible.builtin.file:
+    path: /var/lib/testbed/campaigns
+    state: directory
+    owner: "65532"
+    group: "65532"
+    mode: "0700"
+
+- name: Create the operator build directory
+  ansible.builtin.file:
+    path: "{{ cache_dir }}/operator"
+    state: directory
+    mode: "0755"
+
+- name: Build the operator for the cloud node
+  ansible.builtin.import_tasks: build.yaml
+  vars:
+    program: operator
+    architecture: "{{ arch }}"
+
+- name: Copy the build files
+  ansible.builtin.copy:
+    src: "../operator/{{ item }}"
+    dest: "{{ cache_dir }}/operator/{{ item | basename }}"
+    mode: "0644"
+  loop:
+    - Dockerfile
+    - routers/load.sql
+
+- name: Include the pinned DuckDB command line in the operator image
+  ansible.builtin.copy:
+    src: /usr/local/bin/duckdb
+    dest: "{{ cache_dir }}/operator/duckdb"
+    remote_src: true
+    mode: "0755"
+
+- name: Build and push the operator image
+  ansible.builtin.shell: |
+    set -eu
+    buildah build --layers --tag registry.cloud:5000/operator:{{ operator_revision }} .
+    buildah push --tls-verify=false --digestfile ../operator.digest registry.cloud:5000/operator:{{ operator_revision }}
+  args:
+    chdir: "{{ cache_dir }}/operator"
+  changed_when: true
+
+- name: Read the pushed digest
+  ansible.builtin.command: cat {{ cache_dir }}/operator.digest
+  register: digest
+  changed_when: false
+
+- name: Install the campaign API and permissions
+  ansible.builtin.command: kubectl apply -f -
+  args:
+    stdin: "{{ lookup('ansible.builtin.file', item) }}"
+  loop:
+    - ../operator/crd/campaign.yaml
+    - ../manifests/operator/access.yaml
+  register: operator_access
+  changed_when: operator_access.stdout_lines | reject('search', ' unchanged$') | list | length > 0
+
+- name: Check for the operator SSH key
+  ansible.builtin.command: kubectl -n testbed get secret router-ssh --ignore-not-found -o name
+  register: router_key
+  changed_when: false
+
+- name: Create the dedicated operator key in memory and store it in a Secret
+  ansible.builtin.shell: |
+    set -eu
+    directory="$(mktemp -d /run/router-key.XXXXXXXX)"
+    trap 'rm -f "$directory/id_ed25519" "$directory/id_ed25519.pub"; rmdir "$directory"' EXIT
+    ssh-keygen -q -t ed25519 -N '' -C testbed-operator -f "$directory/id_ed25519"
+    kubectl -n testbed create secret generic router-ssh --from-file="$directory"
+  when: router_key.stdout == ""
+  changed_when: true
+  no_log: true
+
+- name: Deploy the operator and Headlamp
+  ansible.builtin.command: kubectl apply -f -
+  args:
+    stdin: "{{ item.manifest }}"
+  vars:
+    operator_image: "registry.cloud:5000/operator@{{ digest.stdout }}"
+  loop:
+    - name: operator
+      manifest: "{{ lookup('ansible.builtin.template', 'templates/operator.yaml.j2') }}"
+    - name: headlamp
+      manifest: "{{ lookup('ansible.builtin.file', '../manifests/operator/headlamp.yaml') }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: operator_deploy
+  changed_when: operator_deploy.stdout_lines | reject('search', ' unchanged$') | list | length > 0
+
+- name: Wait for Headlamp
+  ansible.builtin.command: kubectl -n testbed rollout status deployment/headlamp --timeout=300s
+  changed_when: false

@@ -1,0 +1,17 @@
+package routers_test
+
+import (
+	"os"
+	"os/exec"
+	"testing"
+)
+
+func TestRouterRejectsCommandsOutsideRecording(t *testing.T) {
+	for _, command := range []string{"id", "inventory; id", "copy ../../etc/passwd 0 1", "copy edgecore -1 2", "boot extra", "start collector/../foo", "inventory\nboot", "start", "stop fake", "remove edgecore", "describe edgecore 5x"} {
+		cmd := exec.Command("sh", "../../ansible/files/testbed-record")
+		cmd.Env = append(os.Environ(), "SSH_ORIGINAL_COMMAND="+command)
+		if err := cmd.Run(); err == nil || cmd.ProcessState.ExitCode() != 2 {
+			t.Errorf("unexpected result for %q: %v", command, err)
+		}
+	}
+}
