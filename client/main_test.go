@@ -427,9 +427,14 @@ func TestOverloadRecordsEveryMissedSlotWithoutStoppingOtherRequests(t *testing.T
 	probe := newProbe("edge-1", server.URL, 30*time.Second, &data)
 	const total = int64(maxInFlight) + 2
 	var slots int64
-	next := func(ctx context.Context, due time.Time) bool {
-		if slots == total || ctx.Err() != nil {
+	stoppedAtLimit := false
+	next := func(schedule context.Context, due time.Time) bool {
+		if schedule.Err() != nil {
+			return false
+		}
+		if slots == total {
 			release()
+			stoppedAtLimit = ctx.Err() == context.Canceled
 			return false
 		}
 		slots++
@@ -437,6 +442,9 @@ func TestOverloadRecordsEveryMissedSlotWithoutStoppingOtherRequests(t *testing.T
 	}
 	if err := probe.runSlots(ctx, 100*time.Millisecond, next); err != nil {
 		t.Fatal(err)
+	}
+	if !stoppedAtLimit {
+		t.Fatalf("scheduler stopped after %d slots before reaching its limit: %v", slots, ctx.Err())
 	}
 	rows := strings.Split(strings.TrimSpace(data.String()), "\n")
 	var final finalRecord
