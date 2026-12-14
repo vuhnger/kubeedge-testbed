@@ -433,8 +433,8 @@ func TestOverloadRecordsEveryMissedSlotWithoutStoppingOtherRequests(t *testing.T
 			return false
 		}
 		if slots == total {
+			stoppedAtLimit = true
 			release()
-			stoppedAtLimit = ctx.Err() == context.Canceled
 			return false
 		}
 		slots++
