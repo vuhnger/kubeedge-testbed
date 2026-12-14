@@ -419,18 +419,17 @@ func TestFinishStopsTheLogWorkerAfterTimingOut(t *testing.T) {
 }
 
 func TestOverloadRecordsEveryMissedSlotWithoutStoppingOtherRequests(t *testing.T) {
-	release := make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-release }))
+	ctx, release := context.WithTimeout(t.Context(), 10*time.Second)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-ctx.Done() }))
 	defer server.Close()
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
+	defer release()
 	var data bytes.Buffer
 	probe := newProbe("edge-1", server.URL, 30*time.Second, &data)
 	const total = int64(maxInFlight) + 2
 	var slots int64
 	next := func(ctx context.Context, due time.Time) bool {
 		if slots == total || ctx.Err() != nil {
-			close(release)
+			release()
 			return false
 		}
 		slots++
