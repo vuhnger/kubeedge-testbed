@@ -174,6 +174,7 @@ func checkRollouts(t *testing.T, folder string, obj *unstructured.Unstructured, 
 	query := `SELECT (FROM attempts SELECT count(*) WHERE valid), (FROM counts SELECT count(*) WHERE slots=completed AND dropped=0 AND missed=0), (FROM (SELECT run,client FROM requests WHERE outcome='answer' GROUP BY ALL HAVING count(DISTINCT version)=2) SELECT count(*)), (FROM switches SELECT count(*)),(FROM api SELECT count(DISTINCT source));`
 	rows, err := exec.CommandContext(t.Context(), "duckdb", "-no-agent", "-csv", "-noheader", database, query).CombinedOutput()
 	if err != nil || strings.TrimSpace(string(rows)) != "2,6,6,18,3" {
-		t.Fatalf("expected two runs, six complete logs, six switches between versions, eighteen pairs and three API streams: %s %v", rows, err)
+		diagnostics, _ := exec.CommandContext(t.Context(), "duckdb", "-no-agent", "-csv", database, "SELECT * FROM counts ORDER BY run, client;").CombinedOutput()
+		t.Fatalf("expected two runs, six complete logs, six switches between versions, eighteen pairs and three API streams: %s %v\n%s", rows, err, diagnostics)
 	}
 }

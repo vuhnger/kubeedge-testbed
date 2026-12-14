@@ -471,3 +471,17 @@ func TestOverloadRecordsEveryMissedSlotWithoutStoppingOtherRequests(t *testing.T
 		t.Fatal(len(seen), dropped, final)
 	}
 }
+
+func TestBriefSaturationCanClearBeforeTheNextSlot(t *testing.T) {
+	busy := make(chan struct{}, 1)
+	busy <- struct{}{}
+	if reserveRequest(t.Context(), busy, time.Now().Add(-time.Second)) {
+		t.Fatal("overcommitted a full slot")
+	}
+	ready := make(chan bool, 1)
+	go func() { ready <- reserveRequest(t.Context(), busy, time.Now().Add(2*time.Second)) }()
+	<-busy
+	if !<-ready || len(busy) != 1 {
+		t.Fatal("lost request after a permit became available")
+	}
+}
