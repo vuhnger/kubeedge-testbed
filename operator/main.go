@@ -84,6 +84,7 @@ func main() {
 	}
 	err = serve(ctrl.SetupSignalHandler(), config, "/var/lib/testbed/campaigns", func(folder, uid string, spec engine.Spec) engine.Lab {
 		lab := routers.NewLab(folder, uid, spec.Record, nodes)
+		lab.CalibrationOnly = spec.CalibrationOnly
 		if spec.Shared.ConfigMap != "" {
 			lab.ReadClock = routers.CloudClock
 		}

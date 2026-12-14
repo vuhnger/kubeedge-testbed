@@ -51,3 +51,13 @@ func TestProbeSettingsBoundTheLoad(t *testing.T) {
 		}
 	}
 }
+
+func TestCalibrationIsNeverCountedAsAValidMeasurement(t *testing.T) {
+	spec := rollout()
+	spec.CalibrationOnly = true
+	runner := engine.Runner{Folder: t.TempDir(), Lab: &rolloutLab{}}
+	status, err := runner.Run(t.Context(), spec)
+	if err != nil || status.Calibrated != 1 || status.Valid != 0 || status.Invalid != 0 || status.Phase != "Done" {
+		t.Fatal(status, err)
+	}
+}

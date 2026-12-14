@@ -270,6 +270,6 @@ func (l *Lab) results(ctx context.Context) error {
 		}
 		return err
 	}
-	vars := fmt.Sprintf("SET VARIABLE uid=%s; SET VARIABLE journal=%s;", quoteSQL(l.uid), quoteSQL(filepath.Join(l.folder, "journal", "*.json")))
+	vars := fmt.Sprintf("SET VARIABLE calibration=%t; SET VARIABLE uid=%s; SET VARIABLE journal=%s;", l.CalibrationOnly, quoteSQL(l.uid), quoteSQL(filepath.Join(l.folder, "journal", "*.json")))
 	return importSQL(ctx, l.folder, "results.sql", vars)
 }

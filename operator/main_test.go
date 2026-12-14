@@ -55,16 +55,18 @@ func idle(name string) *unstructured.Unstructured {
 func TestAdmissionRejectsInvalidCampaigns(t *testing.T) {
 	api, _ := cluster(t)
 	for name, fields := range map[string]map[string]any{
-		"two-steps":         {"run": []any{map[string]any{"deploy": map[string]any{}, "wait": "1s"}}},
-		"empty-step":        {"run": []any{map[string]any{}}},
-		"unknown-condition": {"run": []any{map[string]any{"waitUntil": map[string]any{"condition": "ready", "limit": "1s", "then": "1s"}}}},
-		"unknown-step":      {"run": []any{map[string]any{"exec": "echo"}}},
-		"unknown-field":     {"typo": true},
-		"unknown-recorder":  {"record": []any{"other"}},
-		"negative-wait":     {"run": []any{map[string]any{"wait": "-1s"}}},
-		"zero-wait":         {"run": []any{map[string]any{"wait": "0s"}}},
-		"empty":             {"run": []any{}},
-		"negative":          {"repetitions": int64(-1)},
+		"two-steps":                      {"run": []any{map[string]any{"deploy": map[string]any{}, "wait": "1s"}}},
+		"empty-step":                     {"run": []any{map[string]any{}}},
+		"unknown-condition":              {"run": []any{map[string]any{"waitUntil": map[string]any{"condition": "ready", "limit": "1s", "then": "1s"}}}},
+		"unknown-step":                   {"run": []any{map[string]any{"exec": "echo"}}},
+		"unknown-field":                  {"typo": true},
+		"calibration-outside-pilot":      {"calibrationOnly": true},
+		"rollout-pilot-calibration-idle": {"calibrationOnly": true},
+		"unknown-recorder":               {"record": []any{"other"}},
+		"negative-wait":                  {"run": []any{map[string]any{"wait": "-1s"}}},
+		"zero-wait":                      {"run": []any{map[string]any{"wait": "0s"}}},
+		"empty":                          {"run": []any{}},
+		"negative":                       {"repetitions": int64(-1)},
 	} {
 		obj := idle(name)
 		for key, value := range fields {
@@ -77,6 +79,37 @@ func TestAdmissionRejectsInvalidCampaigns(t *testing.T) {
 	rollout := rolloutCampaign(t)
 	if err := api.Create(t.Context(), rollout, client.FieldValidation("Strict")); err != nil {
 		t.Fatal(err)
+	}
+	for _, field := range []string{"shared", "workload", "run", "deployment", "daemonset"} {
+		incomplete := rolloutCampaign(t)
+		incomplete.SetName("rollout-pilot-calibration-invalid-" + field)
+		fields := incomplete.Object["spec"].(map[string]any)
+		fields["calibrationOnly"] = true
+		switch field {
+		case "deployment", "daemonset":
+			for _, item := range fields["variants"].([]any) {
+				item.(map[string]any)["workload"] = map[string]any{"configMap": "web-" + field}
+			}
+		case "workload":
+			delete(fields["variants"].([]any)[0].(map[string]any), "workload")
+		case "run":
+			fields["run"] = []any{map[string]any{"wait": "1s"}}
+		default:
+			delete(fields, field)
+		}
+		if err := api.Create(t.Context(), incomplete, client.FieldValidation("Strict")); err == nil {
+			t.Errorf("accepted invalid calibration input %s", field)
+		}
+	}
+	pilot := rolloutCampaign(t)
+	pilot.SetName("rollout-pilot-calibration")
+	pilot.Object["spec"].(map[string]any)["calibrationOnly"] = true
+	if err := api.Create(t.Context(), pilot, client.FieldValidation("Strict")); err != nil {
+		t.Fatal(err)
+	}
+	spec, err := specOf(pilot)
+	if err != nil || !spec.CalibrationOnly {
+		t.Fatalf("lost calibration flag: %v", err)
 	}
 	valid := idle("valid")
 	if err := api.Create(t.Context(), valid, client.FieldValidation("Strict")); err != nil {

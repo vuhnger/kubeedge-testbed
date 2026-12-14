@@ -2,6 +2,7 @@ package routers
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/vuhnger/kubeedge-testbed/operator/engine"
@@ -21,12 +21,14 @@ import (
 const clockLimit = 10 * time.Millisecond
 
 type clockReading struct {
-	Start, Finish          time.Time
-	Raw, Boot, PID, Source string
-	BoundMS, OffsetMS      float64
+	Start, Finish             time.Time
+	Raw, Boot, Daemon, Source string
+	BoundMS, OffsetMS         float64
 }
 
 type clockSet struct {
+	OverLimit     bool
+	MaxCombinedMS float64
 	Hosts         map[string]clockReading
 	Wall, Elapsed time.Duration
 	Failure       string
@@ -46,7 +48,7 @@ func parseClock(raw string) (clockReading, error) {
 	if len(lines) < 5 || lines[0] == "" || lines[1] == "" {
 		return r, errors.New("missing clock identity or readings")
 	}
-	r.Boot, r.PID = lines[0], lines[1]
+	r.Boot, r.Daemon = lines[0], lines[1]
 	tracking := strings.Split(lines[2], ",")
 	if len(tracking) != 14 || tracking[13] != "Normal" {
 		return r, errors.New("chrony is not synchronised")
@@ -101,15 +103,23 @@ func compareElapsed(wall, elapsed, limit time.Duration) error {
 	return nil
 }
 
-func checkClocks(readings, previous map[string]clockReading) error {
+func (s *clockSet) check(previous map[string]clockReading, calibrationOnly bool) error {
+	readings := s.Hosts
 	cloud, ok := readings["cloud"]
 	if !ok || len(readings) < 2 {
 		return errors.New("missing cloud or router clocks")
 	}
+	s.MaxCombinedMS = 0
+	for name, r := range readings {
+		if name != "cloud" {
+			s.MaxCombinedMS = max(s.MaxCombinedMS, r.BoundMS+cloud.BoundMS)
+		}
+	}
+	s.OverLimit = s.MaxCombinedMS >= float64(clockLimit.Milliseconds())
 	for name, r := range readings {
 		if previous != nil {
 			before, ok := previous[name]
-			if !ok || r.PID != before.PID || r.Boot != before.Boot {
+			if !ok || r.Daemon != before.Daemon || r.Boot != before.Boot {
 				return fmt.Errorf("%s: clock identity changed", name)
 			}
 			if name != "cloud" && math.Abs(r.OffsetMS-before.OffsetMS) > float64(clockLimit.Milliseconds()) {
@@ -122,11 +132,22 @@ func checkClocks(readings, previous map[string]clockReading) error {
 		if r.Source != "10.10.0.10" {
 			return fmt.Errorf("%s is not following the Pi", name)
 		}
-		if bound := r.BoundMS + cloud.BoundMS; bound >= float64(clockLimit.Milliseconds()) {
-			return fmt.Errorf("%s: combined clock allowance %.4fms", name, bound)
-		}
+	}
+	if s.OverLimit && !calibrationOnly {
+		return fmt.Errorf("combined clock allowance %.4fms", s.MaxCombinedMS)
 	}
 	return nil
+}
+
+func chronyInvocation(directory string) (string, error) {
+	id, err := os.Readlink(filepath.Join(directory, "invocation:chrony.service"))
+	if err != nil {
+		return "", err
+	}
+	if _, err := hex.DecodeString(id); err != nil || len(id) != 32 {
+		return "", errors.New("invalid chrony invocation ID")
+	}
+	return id, nil
 }
 
 func CloudClock(ctx context.Context) (string, error) {
@@ -134,20 +155,12 @@ func CloudClock(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	const file = "/run/chrony/chronyd.pid"
-	info, err := os.Stat(file)
-	if err != nil {
-		return "", err
-	}
-	if info.Sys().(*syscall.Stat_t).Nlink == 0 {
-		return "", errors.New("chrony PID file was replaced")
-	}
-	pid, err := os.ReadFile(file)
+	id, err := chronyInvocation("/run/host-units")
 	if err != nil {
 		return "", err
 	}
 	raw, err := exec.CommandContext(ctx, "chronyc", "-nc", "-h", "127.0.0.1", "-m", "tracking", "sources", "sourcestats").CombinedOutput()
-	return strings.TrimSpace(string(boot)) + "\n" + strings.TrimSpace(string(pid)) + "\n" + string(raw), err
+	return strings.TrimSpace(string(boot)) + "\n" + id + "\n" + string(raw), err
 }
 
 func readClock(ctx context.Context, read func(context.Context) (string, error)) (clockReading, error) {
@@ -181,7 +194,7 @@ func (l *Lab) before(ctx context.Context, a engine.Attempt) error {
 		start := time.Now()
 		set, err := l.clocks(ctx, a)
 		if err == nil {
-			err = checkClocks(set.Hosts, nil)
+			err = set.check(nil, l.CalibrationOnly)
 		}
 		if err == nil {
 			l.started = start
@@ -227,7 +240,7 @@ func (l *Lab) after(ctx context.Context, a engine.Attempt) error {
 		if readErr == nil {
 			readErr = json.Unmarshal(data, &before)
 		}
-		err = errors.Join(readErr, checkClocks(set.Hosts, before.Hosts), compareElapsed(set.Wall, set.Elapsed, clockLimit))
+		err = errors.Join(readErr, set.check(before.Hosts, l.CalibrationOnly), compareElapsed(set.Wall, set.Elapsed, clockLimit))
 	}
 	if err != nil {
 		set.Failure = err.Error()

@@ -32,13 +32,14 @@ type recorder interface {
 }
 
 type Lab struct {
-	folder, uid  string
-	nodes        map[string]Router
-	recorders    []recorder
-	logging      bool
-	ReadClock    func(context.Context) (string, error)
-	measurements bool
-	started      time.Time
+	CalibrationOnly bool
+	folder, uid     string
+	nodes           map[string]Router
+	recorders       []recorder
+	logging         bool
+	ReadClock       func(context.Context) (string, error)
+	measurements    bool
+	started         time.Time
 }
 
 func NewLab(folder, uid string, record []string, nodes map[string]Router) *Lab {

@@ -4,7 +4,8 @@ SELECT concat(getvariable('uid'), '-', json->>'attempt') AS run,
        (json->>'attempt')::INTEGER AS attempt, json->>'variant' AS variant,
        (json->>'Position')::INTEGER AS original_position, (json->>'Replacement')::INTEGER AS replacement,
        (json->>'end')::TIMESTAMP_NS AS t_end, json->>'stopReason' AS stop_reason,
-       json->>'cause' AS cause, (json->>'cause') IS NULL AS valid
+       json->>'cause' AS cause, getvariable('calibration') AS calibration_only,
+       (json->>'cause') IS NULL AND NOT getvariable('calibration') AS valid
 FROM read_json_objects(getvariable('journal')) WHERE (json->>'phase') = 'Resting';
 
 CREATE OR REPLACE VIEW switches AS

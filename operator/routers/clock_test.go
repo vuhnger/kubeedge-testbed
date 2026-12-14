@@ -35,14 +35,14 @@ func TestEveryPairMustStayWithinTheClockAllowance(t *testing.T) {
 		t.Fatal(err)
 	}
 	readings := map[string]clockReading{"cloud": r, "edge-1": r}
-	if err := checkClocks(readings, nil); err != nil {
+	if err := (&clockSet{Hosts: readings}).check(nil, false); err != nil {
 		t.Fatal(err)
 	}
 	for _, problem := range []string{"daemon", "boot", "skew", "bound", "source"} {
 		bad := r
 		switch problem {
 		case "daemon":
-			bad.PID = "124"
+			bad.Daemon = "124"
 		case "boot":
 			bad.Boot = "reboot"
 		case "skew":
@@ -52,7 +52,7 @@ func TestEveryPairMustStayWithinTheClockAllowance(t *testing.T) {
 		case "source":
 			bad.Source = "other"
 		}
-		if err := checkClocks(map[string]clockReading{"cloud": r, "edge-1": bad}, readings); err == nil {
+		if err := (&clockSet{Hosts: map[string]clockReading{"cloud": r, "edge-1": bad}}).check(readings, false); err == nil {
 			t.Fatal(problem)
 		}
 	}
@@ -96,5 +96,63 @@ func TestClockCheckKeepsARejectedReadingAndReusesPostRunEvidence(t *testing.T) {
 	node.sample = clockSample
 	if err := lab.after(t.Context(), a); err == nil {
 		t.Fatal("lost failed check during retry")
+	}
+}
+
+func TestReadTheCurrentChronyInvocationWithoutOpeningTheControlSocket(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "invocation:chrony.service")
+	if _, err := chronyInvocation(dir); err == nil {
+		t.Fatal("missing invocation accepted")
+	}
+	for _, id := range []string{"fbff81801cc441548b673adb74df26d2", "fecd81801cc441548b673adb74df26d2"} {
+		tmp := filepath.Join(dir, "new")
+		if err := os.Symlink(id, tmp); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(tmp, path); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := chronyInvocation(dir); err != nil || got != id {
+			t.Fatal(got, err)
+		}
+	}
+}
+
+func TestRejectedSourceStillReportsTheWorstBound(t *testing.T) {
+	set := clockSet{Hosts: map[string]clockReading{
+		"cloud":  {BoundMS: 4},
+		"edge-1": {Source: "10.10.0.10", BoundMS: 2},
+		"edge-2": {Source: "other", BoundMS: 7},
+	}}
+	if err := set.check(nil, true); err == nil || !set.OverLimit || set.MaxCombinedMS != 11 {
+		t.Fatal(err, set)
+	}
+}
+
+func TestOnlyTheCombinedBoundCanBeFlaggedInCalibration(t *testing.T) {
+	node := &clockRouter{sample: strings.Replace(clockSample, ",0.004,", ",0.04,", 1)}
+	folder := t.TempDir()
+	lab := NewLab(folder, "uid", nil, map[string]Router{"edge-1": node})
+	lab.ReadClock = func(context.Context) (string, error) { return clockSample, nil }
+	lab.CalibrationOnly = true
+	a := engine.Attempt{Number: 1}
+	if err := lab.before(t.Context(), a); err != nil {
+		t.Fatal(err)
+	}
+	if err := lab.after(t.Context(), a); err != nil {
+		t.Fatal(err)
+	}
+	for _, when := range []string{"before", "after"} {
+		data, err := os.ReadFile(filepath.Join(folder, "uid-1", "clock-"+when+".json"))
+		if err != nil || !strings.Contains(string(data), `"OverLimit":true`) {
+			t.Fatal(string(data), err)
+		}
+	}
+	node.sample = strings.Replace(node.sample, "Normal", "Not synchronised", 1)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := lab.before(ctx, engine.Attempt{Number: 2}); err == nil {
+		t.Fatal("unsynchronised host admitted")
 	}
 }

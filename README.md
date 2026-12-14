@@ -73,6 +73,8 @@ kubectl get campaign rollout-pilot -w
 
 The Pi needs a synchronised external reference. Each router must follow the Pi. The pilot requires the sum of the two [chrony error bounds](https://chrony-project.org/doc/latest/chronyc.html#tracking) to be below 10 ms for each pair, one tenth of the request interval. The operator waits before the run and checks again during collection. Inspect the raw clock readings and the journal if a check fails. The endpoints alone cannot rule out changes between readings.
 
+If only the combined bound prevents a pilot, `kubectl apply -k experiments/rollout-pilot-calibration` runs a separately named calibration campaign. It still requires synchronised clocks and stable boot and daemon identities. Read `over_limit` and `max_combined_ms` in the clocks view. Successful attempts increment Calibrated instead of Valid. Every calibration attempt has `valid = false` in DuckDB. Exclude the entire campaign from timing conclusions. The warm-up and measured campaigns always enforce the bound.
+
 After completion, inspect every attempt before comparing variants.
 
 ```sh

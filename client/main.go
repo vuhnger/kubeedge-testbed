@@ -192,9 +192,10 @@ func (p *probe) runSlots(ctx context.Context, interval time.Duration, next func(
 		if !next(ctx, due) {
 			break
 		}
-		select {
-		case inFlight <- struct{}{}:
-		default:
+		if !reserveRequest(ctx, inFlight, due.Add(interval)) {
+			if ctx.Err() != nil {
+				break
+			}
 			missed++
 			now := time.Now()
 			log.write(missedSlot{Client: p.client, Seq: slots, MonoMs: due.Sub(start).Milliseconds(), Due: now.Add(due.Sub(now)).UTC(), Outcome: "dropped"})
@@ -204,8 +205,9 @@ func (p *probe) runSlots(ctx context.Context, interval time.Duration, next func(
 		requests.Add(1)
 		go func(seq int64) {
 			defer requests.Done()
-			defer func() { <-inFlight }()
-			log.write(p.send(seq, due, start))
+			record := p.send(seq, due, start)
+			<-inFlight
+			log.write(record)
 			completed.Add(1)
 		}(slots)
 		slots++
@@ -213,6 +215,27 @@ func (p *probe) runSlots(ctx context.Context, interval time.Duration, next func(
 	requests.Wait()
 	counts := finalRecord{Client: p.client, Final: true, Slots: slots, Completed: completed.Load(), Missed: missed, Dropped: log.dropped.Load()}
 	return log.finish(counts, p.logDrainLimit)
+}
+
+func reserveRequest(ctx context.Context, inFlight chan struct{}, next time.Time) bool {
+	until := time.Until(next)
+	if until <= 0 || ctx.Err() != nil {
+		return false
+	}
+	timer := time.NewTimer(until)
+	defer timer.Stop()
+	select {
+	case inFlight <- struct{}{}:
+		if ctx.Err() != nil || !time.Now().Before(next) {
+			<-inFlight
+			return false
+		}
+		return true
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return false
+	}
 }
 
 func sleepUntil(ctx context.Context, due time.Time) bool {
