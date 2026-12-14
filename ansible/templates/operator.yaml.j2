@@ -44,8 +44,8 @@ spec:
               drop:
                 - ALL
           volumeMounts:
-            - name: chrony-pid
-              mountPath: /run/chronyd.pid
+            - name: chrony-run
+              mountPath: /run/chrony
               readOnly: true
             - name: campaigns
               mountPath: /var/lib/testbed/campaigns
@@ -55,10 +55,10 @@ spec:
             - name: tmp
               mountPath: /tmp
       volumes:
-        - name: chrony-pid
+        - name: chrony-run
           hostPath:
-            path: /run/chrony/chronyd.pid
-            type: File
+            path: /run/chrony
+            type: Directory
         - name: campaigns
           hostPath:
             path: /var/lib/testbed/campaigns

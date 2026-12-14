@@ -132,35 +132,68 @@ func quoteSQL(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "''") + "'"
 }
 
-type collectorImport struct {
+type runImport struct {
 	database os.FileInfo
 	files    []string
 }
 
-var lastImport atomic.Pointer[collectorImport]
+var lastImport atomic.Pointer[runImport]
+
+func alreadyLoaded(database string, files []string) bool {
+	last := lastImport.Load()
+	if last == nil || !slices.Equal(last.files, files) {
+		return false
+	}
+	info, err := os.Stat(database)
+	return err == nil && os.SameFile(info, last.database) && info.Size() == last.database.Size() && info.ModTime().Equal(last.database.ModTime())
+}
+
+func verifiedFiles(dir string, markers []string) (collectors, observations []string) {
+	for _, path := range markers {
+		name := filepath.Base(path)
+		switch {
+		case name == "api.verified":
+			for _, stream := range []string{"nodes", "pods", "events"} {
+				observations = append(observations, quoteSQL(filepath.Join(dir, stream+".jsonl")))
+			}
+		case strings.HasPrefix(name, "client-"):
+			observations = append(observations, quoteSQL(strings.TrimSuffix(path, ".verified")))
+		case strings.HasPrefix(name, "collector-"):
+			collectors = append(collectors, quoteSQL(strings.TrimSuffix(path, ".verified")))
+		}
+	}
+	return collectors, observations
+}
 
 func load(ctx context.Context, folder, run string) error {
-	verified, err := filepath.Glob(filepath.Join(folder, run, "collector-*.jsonl.verified"))
-	if err != nil || len(verified) == 0 {
+	dir := filepath.Join(folder, run)
+	markers, err := filepath.Glob(filepath.Join(dir, "*.verified"))
+	if err != nil || len(markers) == 0 {
+		return err
+	}
+	snapshots, err := filepath.Glob(filepath.Join(dir, "*.json"))
+	if err != nil {
 		return err
 	}
 	database := filepath.Join(folder, "campaign.duckdb")
-	if last := lastImport.Load(); last != nil && slices.Equal(last.files, verified) {
-		info, err := os.Stat(database)
-		if err == nil && os.SameFile(info, last.database) && info.Size() == last.database.Size() && info.ModTime().Equal(last.database.ModTime()) {
-			return nil
-		}
+	files := slices.Concat(markers, snapshots)
+	if alreadyLoaded(database, files) {
+		return nil
 	}
-	files := make([]string, 0, len(verified))
-	for _, path := range verified {
-		files = append(files, quoteSQL(strings.TrimSuffix(path, ".verified")))
+	collectors, observations := verifiedFiles(dir, markers)
+	vars := "SET VARIABLE run=" + quoteSQL(run) + ";\n"
+	var failures []error
+	if len(collectors) > 0 {
+		failures = append(failures, importSQL(ctx, folder, "load.sql", vars+"SET VARIABLE collector_files=["+strings.Join(collectors, ",")+"];"))
 	}
-	variables := fmt.Sprintf("SET VARIABLE run = %s;\nSET VARIABLE collector_files = [%s];\n", quoteSQL(run), strings.Join(files, ","))
-	if err := importSQL(ctx, folder, "load.sql", variables); err != nil {
+	if len(observations) > 0 {
+		failures = append(failures, loadMeasurements(ctx, folder, vars, observations, snapshots))
+	}
+	if err := errors.Join(failures...); err != nil {
 		return err
 	}
 	if info, err := os.Stat(database); err == nil {
-		lastImport.Store(&collectorImport{database: info, files: verified})
+		lastImport.Store(&runImport{database: info, files: files})
 	}
 	return nil
 }
@@ -218,31 +251,16 @@ func importSQL(ctx context.Context, folder, script, variables string) error {
 	return nil
 }
 
-func (l *Lab) loadMeasurements(ctx context.Context, run string) error {
-	dir := filepath.Join(l.folder, run)
-	verified, err := filepath.Glob(filepath.Join(dir, "client-*.jsonl.verified"))
-	if err != nil {
+func loadMeasurements(ctx context.Context, folder, vars string, files, snapshots []string) error {
+	var paths []string
+	for _, path := range snapshots {
+		paths = append(paths, quoteSQL(path))
+	}
+	vars += fmt.Sprintf("SET VARIABLE files=[%s]; SET VARIABLE snapshots=[%s]::VARCHAR[];", strings.Join(files, ","), strings.Join(paths, ","))
+	if err := importSQL(ctx, folder, "measure.sql", vars); err != nil {
 		return err
 	}
-	var files []string
-	for _, path := range verified {
-		files = append(files, quoteSQL(strings.TrimSuffix(path, ".verified")))
-	}
-	if _, err := os.Stat(filepath.Join(dir, "api.verified")); err == nil {
-		for _, name := range []string{"nodes", "pods", "events"} {
-			files = append(files, quoteSQL(filepath.Join(dir, name+".jsonl")))
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if len(files) == 0 {
-		return nil
-	}
-	vars := fmt.Sprintf("SET VARIABLE run=%s; SET VARIABLE files=[%s]; SET VARIABLE snapshots=%s;", quoteSQL(run), strings.Join(files, ","), quoteSQL(filepath.Join(dir, "*.json")))
-	if err := importSQL(ctx, l.folder, "measure.sql", vars); err != nil {
-		return err
-	}
-	return engine.WriteFile(filepath.Join(l.folder, "measurements.loaded"), nil)
+	return engine.WriteFile(filepath.Join(folder, "measurements.loaded"), nil)
 }
 
 func (l *Lab) results(ctx context.Context) error {

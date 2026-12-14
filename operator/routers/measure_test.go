@@ -22,6 +22,7 @@ func TestMeasurementImportReplaysWithoutDuplicatesAndUsesTheLastV1(t *testing.T)
 	for seq, version := range []string{"v1", "v2", "v1", "v2", "v1"} {
 		rows = append(rows, fmt.Sprintf(`{"client":"a","node":"a","seq":%d,"sent":"2026-12-14T12:00:0%dZ","mono_ms":%d,"outcome":"answer","version":"%s","lag_ms":0,"latency_ms":1}`, seq, seq, seq*1000, version))
 	}
+	rows[2] = strings.Replace(rows[2], `"latency_ms":1`, `"latency_ms":1250`, 1)
 	rows = append(rows, `{"client":"a","final":true,"slots":5,"completed":5,"missed":0,"dropped":0}`)
 	for name, data := range map[string]string{
 		"client-a.jsonl": strings.Join(rows, "\n"), "client-a.jsonl.verified": "",
@@ -40,16 +41,48 @@ func TestMeasurementImportReplaysWithoutDuplicatesAndUsesTheLastV1(t *testing.T)
 	}
 	lab := NewLab(root, "uid", []string{"api", "clients"}, nil)
 	for range 2 {
-		if err := lab.loadMeasurements(t.Context(), "uid-1"); err != nil {
+		if err := load(t.Context(), lab.folder, "uid-1"); err != nil {
 			t.Fatal(err)
 		}
 		if err := lab.Close(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 	}
-	query := `SELECT (FROM requests SELECT count(*)), (FROM api SELECT count(*)),(FROM clocks SELECT count(*)),(FROM counts SELECT sum(completed)),delay_ms FROM switches;`
+	query := `SELECT (FROM requests SELECT count(*)), (FROM api SELECT count(*)),(FROM clocks SELECT count(*)),(FROM counts SELECT sum(completed)),delay_ms,overlapping_reply, t_v2_after_reply IS NULL FROM switches;`
 	data, err := exec.Command("duckdb", "-no-agent", "-noheader", "-csv", filepath.Join(root, "campaign.duckdb"), query).CombinedOutput()
-	if err != nil || strings.TrimSpace(string(data)) != "5,1,1,5,-250.0" {
+	if err != nil || strings.TrimSpace(string(data)) != "5,1,1,5,-250.0,true,true" {
 		t.Fatal(string(data), err)
 	}
+}
+
+func TestAPIOnlyImportWithNoSnapshotsReusesOnlyTheSameInputs(t *testing.T) {
+	folder := t.TempDir()
+	dir := filepath.Join(folder, "uid-1")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{"api.verified", "nodes.jsonl", "events.jsonl", "pods.jsonl"} {
+		if err := os.WriteFile(filepath.Join(dir, file), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "nodes.jsonl"), []byte(`{"at":"2026-12-14T12:00:01Z","type":"LIST","resourceVersion":"1","object":{"items":[]}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	lab := NewLab(folder, "uid", []string{"api"}, nil)
+	if err := load(t.Context(), lab.folder, "uid-1"); err != nil {
+		t.Fatal(err)
+	}
+	path := os.Getenv("PATH")
+	t.Setenv("PATH", t.TempDir())
+	if err := load(t.Context(), lab.folder, "uid-1"); err != nil {
+		t.Fatal("repeated unchanged import", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "client-a.jsonl.verified"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := load(t.Context(), lab.folder, "uid-1"); err == nil {
+		t.Fatal("skipped new input")
+	}
+	t.Setenv("PATH", path)
 }

@@ -134,7 +134,7 @@ func CloudClock(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	const file = "/run/chronyd.pid"
+	const file = "/run/chrony/chronyd.pid"
 	info, err := os.Stat(file)
 	if err != nil {
 		return "", err

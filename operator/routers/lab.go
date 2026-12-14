@@ -140,15 +140,7 @@ func (l *Lab) Collect(ctx context.Context, a engine.Attempt) error {
 		}
 		return engine.WriteFile(r.path("collected"), nil)
 	})
-	if l.measurements {
-		err = errors.Join(err, l.loadMeasurements(ctx, l.runID(a)))
-	}
-	for _, rec := range l.recorders {
-		if _, ok := rec.(resources); ok {
-			return errors.Join(clockErr, err, load(ctx, l.folder, l.runID(a)))
-		}
-	}
-	return errors.Join(clockErr, err)
+	return errors.Join(clockErr, err, load(ctx, l.folder, l.runID(a)))
 }
 
 func (l *Lab) Close(ctx context.Context) error {

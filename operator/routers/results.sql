@@ -9,15 +9,17 @@ FROM read_json_objects(getvariable('journal')) WHERE (json->>'phase') = 'Resting
 
 CREATE OR REPLACE VIEW switches AS
 WITH answers AS (
-    SELECT run, client, node, version, sent,
+    SELECT run, client, node, version, sent, latency_ms,
            row_number() OVER (PARTITION BY run, client, node ORDER BY sent, mono_ms, seq) AS ordinal
     FROM requests JOIN timing USING (run) JOIN attempts USING (run)
     WHERE outcome = 'answer' AND sent BETWEEN steady_start AND t_end
 ), last_old AS (
-    SELECT run, client, node, max(ordinal) AS last_v1
+    SELECT run, client, node, max(ordinal) AS last_v1,
+           max(make_timestamp_ns(epoch_ns(sent) + round(latency_ms * 1000000)::BIGINT)) AS last_v1_reply
     FROM answers WHERE version = 'v1' GROUP BY ALL
 ), first_new AS (
-    SELECT run, client, node, min(sent) AS t_v2
+    SELECT run, client, node, min(sent) AS t_v2,
+           min(sent) FILTER (WHERE sent > last_v1_reply) AS t_v2_after_reply
     FROM answers JOIN last_old USING (run, client, node)
     WHERE version = 'v2' AND ordinal > last_v1 GROUP BY ALL
 ), pairs AS (
@@ -26,7 +28,8 @@ WITH answers AS (
 )
 SELECT run, variant, client, node, valid, t_apply, t_end, t_conv, t_v2,
        (epoch_ns(t_v2) - epoch_ns(t_conv)) / 1000000.0 AS delay_ms,
-       last_v1 IS NOT NULL AS has_v1
+       last_v1 IS NOT NULL AS has_v1, last_v1_reply, t_v2_after_reply,
+       t_v2 < last_v1_reply AS overlapping_reply
 FROM pairs
 JOIN attempts USING (run)
 JOIN timing USING (run)
