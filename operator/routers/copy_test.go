@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 )
@@ -53,5 +54,45 @@ func TestResumeCopiesOnlyTheVerifiedByteRange(t *testing.T) {
 	data, err := os.ReadFile(target)
 	if err != nil || string(data) != "new" || router.descriptions != 1 {
 		t.Fatalf("%q %d %v", data, router.descriptions, err)
+	}
+}
+
+func TestCollectorImportRunsOnlyWhenTheVerifiedSetChanges(t *testing.T) {
+	folder := t.TempDir()
+	dir := filepath.Join(folder, "uid-1")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	add := func(node string) {
+		t.Helper()
+		path := filepath.Join(dir, "collector-uid-1-"+node+".jsonl")
+		row := fmt.Sprintf("{\"run\":\"uid-1\",\"node\":%q,\"seq\":0}\n", node)
+		if err := os.WriteFile(path, []byte(row), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path+".verified", nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("edge-1")
+	if err := load(t.Context(), folder, "uid-1"); err != nil {
+		t.Fatal(err)
+	}
+	path := os.Getenv("PATH")
+	t.Setenv("PATH", t.TempDir())
+	if err := load(t.Context(), folder, "uid-1"); err != nil {
+		t.Fatalf("unchanged retry called DuckDB: %v", err)
+	}
+	add("edge-2")
+	if err := load(t.Context(), folder, "uid-1"); err == nil {
+		t.Fatal("skipped import after another router recovered")
+	}
+	t.Setenv("PATH", path)
+	if err := load(t.Context(), folder, "uid-1"); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := exec.Command("duckdb", "-no-agent", "-csv", "-noheader", filepath.Join(folder, "campaign.duckdb"), "select count(*), count(distinct node) from collector").CombinedOutput()
+	if err != nil || string(rows) != "2,2\n" {
+		t.Fatalf("%s %v", rows, err)
 	}
 }

@@ -124,12 +124,24 @@ func quoteSQL(value string) string {
 }
 
 func load(ctx context.Context, folder, run string) error {
-	sql, err := os.ReadFile("load.sql")
-	if err != nil {
-		return err
-	}
 	verified, err := filepath.Glob(filepath.Join(folder, run, "collector-*.jsonl.verified"))
 	if err != nil || len(verified) == 0 {
+		return err
+	}
+	database := filepath.Join(folder, "campaign.duckdb")
+	manifest := filepath.Join(folder, run, "imported")
+	current := strings.Join(verified, "\n")
+	previous, err := os.ReadFile(manifest)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if string(previous) == current {
+		if _, err := os.Stat(database); !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	sql, err := os.ReadFile("load.sql")
+	if err != nil {
 		return err
 	}
 	files := make([]string, 0, len(verified))
@@ -137,12 +149,12 @@ func load(ctx context.Context, folder, run string) error {
 		files = append(files, quoteSQL(strings.TrimSuffix(path, ".verified")))
 	}
 	variables := fmt.Sprintf("SET VARIABLE run = %s;\nSET VARIABLE collector_files = [%s];\n", quoteSQL(run), strings.Join(files, ","))
-	command := exec.CommandContext(ctx, "duckdb", "-no-agent", "-bail", filepath.Join(folder, "campaign.duckdb"))
+	command := exec.CommandContext(ctx, "duckdb", "-no-agent", "-bail", database)
 	command.Stdin = strings.NewReader(variables + string(sql))
 	if output, err := command.CombinedOutput(); err != nil {
 		return fmt.Errorf("load %s: %w: %s", run, err, output)
 	}
-	return nil
+	return engine.WriteFile(manifest, []byte(current))
 }
 
 func (r recording) checkSamples(path string) error {

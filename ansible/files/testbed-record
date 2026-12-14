@@ -42,8 +42,8 @@ connected() {
 	pidof edgecore >/dev/null && grep -q ' 0A000A0A:2710 01 ' /proc/net/tcp
 }
 
-logging() {
-	pid="$(pidof edgecore)" && [ "$(readlink "/proc/$pid/fd/2")" = /root/measure/edgecore.log ]
+edgecore_stderr() {
+	pid="$(pidof edgecore)" && readlink "/proc/$pid/fd/2"
 }
 
 wait_for_state() {
@@ -56,11 +56,11 @@ wait_for_state() {
 }
 
 logging_enabled() {
-	logging && connected
+	[ "$(edgecore_stderr)" = /root/measure/edgecore.log ] && connected
 }
 
 logging_disabled() {
-	connected && ! logging
+	[ "$(edgecore_stderr)" = /dev/null ]
 }
 
 collector_stopped() {
@@ -106,7 +106,7 @@ enable)
 	else
 		echo "$id" > edgecore-logging
 	fi
-	if ! logging; then /etc/init.d/edgecore restart >&2; fi
+	if [ "$(edgecore_stderr)" != /root/measure/edgecore.log ]; then /etc/init.d/edgecore restart >&2; fi
 	wait_for_state logging_enabled
 	wc -c < edgecore.log
 	;;
@@ -115,7 +115,7 @@ disable)
 		mv edgecore-logging edgecore-logging-stopping
 	fi
 	if [ -f edgecore-logging-stopping ] && [ "$(cat edgecore-logging-stopping)" = "$id" ]; then
-		/etc/init.d/edgecore restart
+		if ! logging_disabled; then /etc/init.d/edgecore restart; fi
 		wait_for_state logging_disabled
 		rm -f edgecore-logging-stopping
 	fi
