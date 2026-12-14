@@ -20,7 +20,25 @@ run_id() {
 	echo "$id" | grep -Eq '^[a-z0-9][a-z0-9-]{0,62}-[1-9][0-9]{0,8}$' || exit 2
 }
 
+digest() {
+	echo "$1" | grep -Eq '^[0-9a-f]{64}$' || exit 2
+}
+
 case "$action" in
+warm)
+	case "$id" in web|client) ;; *) exit 2 ;; esac
+	digest "$offset"
+	[ -z "$length" ] || exit 2
+	;;
+evict)
+	digest "$id"
+	[ -z "$offset" ] || exit 2
+	;;
+absent)
+	digest "$id"
+	digest "$offset"
+	digest "$length"
+	;;
 inventory|ready|boot) [ -z "$id" ] || exit 2 ;;
 enable|disable)
 	echo "$id" | grep -Eq '^[a-z0-9][a-z0-9-]{0,62}$' || exit 2
@@ -76,9 +94,45 @@ read_range() {
 cd /root/measure
 node="$(cat /proc/sys/kernel/hostname)"
 file="collector-$id-$node.jsonl"
-if [ "$id" = edgecore ]; then file=edgecore.log; fi
+case "$id" in
+edgecore) file=edgecore.log ;;
+client-*)
+	case "$action" in describe|copy|remove) ;; *) exit 2 ;; esac
+	file="client/$id-$node.jsonl"
+	;;
+esac
+
+image_absent() {
+	images="$(ctr -n k8s.io images ls -q)" || exit 1
+	content="$(ctr -n k8s.io content ls -q)" || exit 1
+	if echo "$images" | grep -Fxq -e registry.cloud:5000/web:v2 -e "$ref"; then return 1; fi
+	! echo "$content" | grep -Fxq "sha256:$id"
+}
+
+layer_absent() {
+	content="$(ctr -n k8s.io content ls -q)" || exit 1
+	snapshots="$(ctr -n k8s.io snapshots ls)" || exit 1
+	if echo "$content" | grep -Fxq -e "sha256:$id" -e "sha256:$length"; then return 1; fi
+	! echo "$snapshots" | grep -Fq "sha256:$offset"
+}
+
+client_stopped() {
+	clients="$(crictl ps -q --name '^client$' --label io.kubernetes.pod.namespace=default)" || exit 1
+	[ -z "$clients" ]
+}
 
 case "$action" in
+warm)
+	ref="registry.cloud:5000/$id@sha256:$offset"
+	if ! crictl inspecti "$ref" >/dev/null 2>&1; then crictl pull "$ref"; fi
+	crictl inspecti "$ref" >/dev/null
+	;;
+evict)
+	ref="registry.cloud:5000/web@sha256:$id"
+	if crictl inspecti "$ref" >/dev/null 2>&1; then crictl rmi "$ref"; fi
+	wait_for_state image_absent
+	;;
+absent) wait_for_state layer_absent ;;
 ready)
 	connected || { echo "EdgeCore disconnected" >&2; exit 1; }
 	running="$(crictl ps -q)"
@@ -138,10 +192,19 @@ remove)
 	rm -f "$file"
 	;;
 describe)
+	case "$id" in
+	client-*)
+		wait_for_state client_stopped
+		exec /usr/bin/collector read-client "$file" "$offset" ""
+		;;
+	esac
 	size="$(wc -c < "$file")"
 	length="$((size - offset))"
 	echo "$length"
 	read_range | sha256sum | cut -d' ' -f1
 	;;
-copy) read_range ;;
+copy)
+	case "$id" in client-*) exec /usr/bin/collector read-client "$file" "$offset" "$length" ;; esac
+	read_range
+	;;
 esac

@@ -3,7 +3,14 @@ package main
 import (
 	"context"
 	"fmt"
+	"github.com/vuhnger/kubeedge-testbed/operator/registry"
+	"github.com/vuhnger/kubeedge-testbed/operator/rollout"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 	"log"
+	"maps"
+	"net/http"
+	"slices"
 
 	"github.com/vuhnger/kubeedge-testbed/operator/engine"
 	"github.com/vuhnger/kubeedge-testbed/operator/routers"
@@ -66,8 +73,18 @@ func main() {
 	for name, address := range addresses {
 		nodes[name] = routers.SSH{Address: address, Config: sshConfig}
 	}
-	err = serve(ctrl.SetupSignalHandler(), config, "/var/lib/testbed/campaigns", func(folder, uid string, record []string) engine.Lab {
-		return testbed{Lab: routers.NewLab(folder, uid, record, nodes), api: api}
+	transport, err := rest.HTTPClientFor(config)
+	if err != nil {
+		log.Fatal(err)
+	}
+	transport.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	kube, err := kubernetes.NewForConfigAndClient(config, transport)
+	if err != nil {
+		log.Fatal(err)
+	}
+	err = serve(ctrl.SetupSignalHandler(), config, "/var/lib/testbed/campaigns", func(folder, uid string, spec engine.Spec) engine.Lab {
+		lab := routers.NewLab(folder, uid, spec.Record, nodes)
+		return &rollout.Lab{Lab: testbed{Lab: lab, api: api}, API: kube, Nodes: slices.Sorted(maps.Keys(nodes)), Spec: spec, Folder: folder, UID: uid, ManifestDir: "/manifests", Resolve: registry.Resolve, Prepare: lab.Prepare}
 	})
 	if err != nil {
 		log.Fatal(err)

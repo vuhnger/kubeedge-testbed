@@ -21,6 +21,7 @@ import (
 
 const (
 	answerBodyLimit    = 4096
+	maxInFlight        = 2*time.Second/(100*time.Millisecond) + 1
 	pendingRecordLimit = 600
 	logDrainLimit      = 5 * time.Second
 )
@@ -28,6 +29,7 @@ const (
 type requestRecord struct {
 	Client    string  `json:"client"`
 	Seq       int64   `json:"seq"`
+	MonoMs    int64   `json:"mono_ms"`
 	Sent      string  `json:"sent"`
 	Outcome   string  `json:"outcome"`
 	LagMs     float64 `json:"lag_ms"`
@@ -37,7 +39,16 @@ type requestRecord struct {
 	Error     *string `json:"error"`
 }
 
+type missedSlot struct {
+	Client  string    `json:"client"`
+	Seq     int64     `json:"seq"`
+	MonoMs  int64     `json:"mono_ms"`
+	Due     time.Time `json:"due"`
+	Outcome string    `json:"outcome"`
+}
+
 type finalRecord struct {
+	Missed    int64  `json:"missed"`
 	Client    string `json:"client"`
 	Final     bool   `json:"final"`
 	Slots     int64  `json:"slots"`
@@ -77,11 +88,12 @@ func newProbe(client, url string, deadline time.Duration, log io.Writer) *probe 
 	}
 }
 
-func (p *probe) send(seq int64, due time.Time) requestRecord {
+func (p *probe) send(seq int64, due, origin time.Time) requestRecord {
 	start := time.Now()
 	record := requestRecord{
 		Client: p.client,
 		Seq:    seq,
+		MonoMs: start.Sub(origin).Milliseconds(),
 		Sent:   start.UTC().Format("2006-01-02T15:04:05.000Z"),
 		LagMs:  milliseconds(start.Sub(due)),
 	}
@@ -125,8 +137,8 @@ func (p *probe) request(ctx context.Context) (webAnswer, error) {
 	if err != nil {
 		return webAnswer{}, err
 	}
-	defer response.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(response.Body, answerBodyLimit+1))
+	err = errors.Join(err, response.Body.Close())
 	if err != nil {
 		return webAnswer{}, err
 	}
@@ -163,28 +175,43 @@ func milliseconds(duration time.Duration) float64 {
 }
 
 func (p *probe) run(ctx context.Context, interval time.Duration) error {
+	return p.runSlots(ctx, interval, sleepUntil)
+}
+
+func (p *probe) runSlots(ctx context.Context, interval time.Duration, next func(context.Context, time.Time) bool) error {
 	ctx, stopSending := context.WithCancel(ctx)
 	defer stopSending()
 	log := startRequestLog(p.log, p.pendingRecordLimit, time.Second, stopSending)
 	var requests sync.WaitGroup
+	inFlight := make(chan struct{}, maxInFlight)
 	var completed atomic.Int64
 	start := time.Now()
-	var slots int64
+	var slots, missed int64
 	for {
 		due := start.Add(time.Duration(slots) * interval)
-		if !sleepUntil(ctx, due) {
+		if !next(ctx, due) {
 			break
+		}
+		select {
+		case inFlight <- struct{}{}:
+		default:
+			missed++
+			now := time.Now()
+			log.write(missedSlot{Client: p.client, Seq: slots, MonoMs: due.Sub(start).Milliseconds(), Due: now.Add(due.Sub(now)).UTC(), Outcome: "dropped"})
+			slots++
+			continue
 		}
 		requests.Add(1)
 		go func(seq int64) {
 			defer requests.Done()
-			log.write(p.send(seq, due))
+			defer func() { <-inFlight }()
+			log.write(p.send(seq, due, start))
 			completed.Add(1)
 		}(slots)
 		slots++
 	}
 	requests.Wait()
-	counts := finalRecord{Client: p.client, Final: true, Slots: slots, Completed: completed.Load(), Dropped: log.dropped.Load()}
+	counts := finalRecord{Client: p.client, Final: true, Slots: slots, Completed: completed.Load(), Missed: missed, Dropped: log.dropped.Load()}
 	return log.finish(counts, p.logDrainLimit)
 }
 

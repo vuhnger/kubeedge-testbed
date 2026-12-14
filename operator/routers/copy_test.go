@@ -3,6 +3,7 @@ package routers
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -16,6 +17,7 @@ import (
 
 type remoteLog struct {
 	data         string
+	copyErr      error
 	descriptions int
 }
 
@@ -31,8 +33,23 @@ func (r *remoteLog) CopyRange(_ context.Context, _ string, offset, length int64,
 	if offset != 3 || length != 3 {
 		return fmt.Errorf("wrong byte range %d %d", offset, length)
 	}
+	if r.copyErr != nil {
+		return r.copyErr
+	}
 	_, err := io.WriteString(w, r.data)
 	return err
+}
+
+func TestOnlyTransportFailuresWaitForTheRouter(t *testing.T) {
+	for _, problem := range []error{errInvalidRange, io.ErrUnexpectedEOF} {
+		router := &remoteLog{copyErr: problem}
+		attempt := recording{Router: router}
+		err := attempt.fetch(t.Context(), edgeLog, 3, filepath.Join(t.TempDir(), "log"))
+		var unavailable engine.Unaccounted
+		if !errors.Is(err, problem) || errors.As(err, &unavailable) != (problem != errInvalidRange) {
+			t.Fatal(problem, err)
+		}
+	}
 }
 
 func TestResumeCopiesOnlyTheVerifiedByteRange(t *testing.T) {

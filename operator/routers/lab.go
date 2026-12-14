@@ -44,6 +44,9 @@ func NewLab(folder, uid string, record []string, nodes map[string]Router) *Lab {
 		lab.logging = true
 		lab.recorders = append(lab.recorders, edgecore{})
 	}
+	if slices.Contains(record, "clients") {
+		lab.recorders = append(lab.recorders, clients{})
+	}
 	if slices.Contains(record, "resources") {
 		lab.recorders = append(lab.recorders, resources{})
 	}

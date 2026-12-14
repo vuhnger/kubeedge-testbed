@@ -33,12 +33,16 @@
 
 - name: Copy the build files
   ansible.builtin.copy:
-    src: "../operator/{{ item }}"
+    src: "../{{ item }}"
     dest: "{{ cache_dir }}/operator/{{ item | basename }}"
     mode: "0644"
   loop:
-    - Dockerfile
-    - routers/load.sql
+    - operator/Dockerfile
+    - operator/routers/load.sql
+    - manifests/web-deployment.yaml
+    - manifests/web-daemonset.yaml
+    - manifests/web-service.yaml
+    - manifests/kustomization.yaml
 
 - name: Include the pinned DuckDB command line in the operator image
   ansible.builtin.copy:
@@ -70,6 +74,13 @@
     - ../manifests/operator/access.yaml
   register: operator_access
   changed_when: operator_access.stdout_lines | reject('search', ' unchanged$') | list | length > 0
+
+- name: Publish the approved rollout manifests
+  ansible.builtin.command: kubectl apply -k .
+  args:
+    chdir: "{{ cache_dir }}/operator"
+  register: campaign_manifests
+  changed_when: campaign_manifests.stdout_lines | reject('search', ' unchanged$') | list | length > 0
 
 - name: Check for the operator SSH key
   ansible.builtin.command: kubectl -n testbed get secret router-ssh --ignore-not-found -o name

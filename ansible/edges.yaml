@@ -267,12 +267,14 @@
       notify: Restart EdgeCore
 
     - name: Create the folder the client writes its request log to
+      tags: operator
       community.openwrt.file:
         path: /root/measure/client
         state: directory
         mode: "0755"
 
     - name: Look for files in the client's log folder that user nobody does not own
+      tags: operator
       community.openwrt.command:
         cmd: set -o pipefail && ls -lnRa /root/measure/client | awk 'NF > 4 && $NF != ".." && ($3 != 65534 || $4 != 65534)'
         uses_shell: true
@@ -280,6 +282,7 @@
       changed_when: false
 
     - name: Give the client's log folder and its files to user nobody, which the client runs as
+      tags: operator
       community.openwrt.command:
         cmd: chown -R 65534:65534 /root/measure/client
       when: client_log_files_of_others.stdout != ''

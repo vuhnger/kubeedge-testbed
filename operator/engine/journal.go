@@ -63,7 +63,7 @@ func Publish(file *os.File, path string) error {
 	return errors.Join(dir.Sync(), dir.Close())
 }
 
-func saveJSON(path string, value any) error {
+func SaveJSON(path string, value any) error {
 	data, err := json.Marshal(value)
 	if err != nil {
 		return err
@@ -106,7 +106,7 @@ func (r Runner) open(spec Spec) (*journal, error) {
 	}
 	if errors.Is(err, fs.ErrNotExist) {
 		j.Order = j.Spec.order()
-		if err := saveJSON(path, j.inputs); err != nil {
+		if err := SaveJSON(path, j.inputs); err != nil {
 			return nil, err
 		}
 	}
@@ -132,7 +132,7 @@ func (r Runner) open(spec Spec) (*journal, error) {
 func (j *journal) save(phase string) error {
 	j.At = time.Now().UTC()
 	j.Phase = phase
-	if err := saveJSON(j.nextPath(), j.event); err != nil {
+	if err := SaveJSON(j.nextPath(), j.event); err != nil {
 		return err
 	}
 	j.entries++

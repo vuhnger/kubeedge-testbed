@@ -403,12 +403,14 @@
       changed_when: true
 
     - name: Copy the source of client
+      tags: operator
       ansible.builtin.copy:
         src: ../client/
         dest: "{{ cache_dir }}/client/"
         mode: preserve
 
     - name: Build and push client
+      tags: operator
       ansible.builtin.shell: |
         set -eu
         CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags "-s -w" -o client .
