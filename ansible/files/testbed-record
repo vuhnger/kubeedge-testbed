@@ -83,8 +83,10 @@ ready)
 	connected || { echo "EdgeCore disconnected" >&2; exit 1; }
 	running="$(crictl ps -q)"
 	mesh="$(crictl ps -q --name '^edgemesh-agent$' --label io.kubernetes.pod.namespace=kubeedge)"
-	[ -n "$mesh" ] && [ "$running" = "$mesh" ] && [ "$(echo "$mesh" | wc -l)" -eq 1 ] ||
-		{ echo "expected only one EdgeMesh container" >&2; exit 1; }
+	if [ -z "$mesh" ] || [ "$running" != "$mesh" ] || [ "$(echo "$mesh" | wc -l)" -ne 1 ]; then
+		echo "expected only one EdgeMesh container" >&2
+		exit 1
+	fi
 	if pidof collector >/dev/null || ls collector-*.jsonl >/dev/null 2>&1; then
 		echo "finish the earlier collection first" >&2
 		exit 1
@@ -119,7 +121,7 @@ disable)
 	fi
 	;;
 start)
-	[ ! -e "$file" ] && ! pidof collector >/dev/null || exit 1
+	if [ -e "$file" ] || pidof collector >/dev/null; then exit 1; fi
 	/etc/init.d/collector start "$id" >&2
 	sleep 1
 	[ -s "$file" ] || { echo "collector did not start" >&2; exit 1; }
