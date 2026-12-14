@@ -55,13 +55,16 @@ func idle(name string) *unstructured.Unstructured {
 func TestAdmissionRejectsInvalidCampaigns(t *testing.T) {
 	api, _ := cluster(t)
 	for name, fields := range map[string]map[string]any{
-		"unknown-step":     {"run": []any{map[string]any{"exec": "echo"}}},
-		"unknown-field":    {"typo": true},
-		"unknown-recorder": {"record": []any{"api"}},
-		"negative-wait":    {"run": []any{map[string]any{"wait": "-1s"}}},
-		"zero-wait":        {"run": []any{map[string]any{"wait": "0s"}}},
-		"empty":            {"run": []any{}},
-		"negative":         {"repetitions": int64(-1)},
+		"two-steps":         {"run": []any{map[string]any{"deploy": map[string]any{}, "wait": "1s"}}},
+		"empty-step":        {"run": []any{map[string]any{}}},
+		"unknown-condition": {"run": []any{map[string]any{"waitUntil": map[string]any{"condition": "ready", "limit": "1s", "then": "1s"}}}},
+		"unknown-step":      {"run": []any{map[string]any{"exec": "echo"}}},
+		"unknown-field":     {"typo": true},
+		"unknown-recorder":  {"record": []any{"other"}},
+		"negative-wait":     {"run": []any{map[string]any{"wait": "-1s"}}},
+		"zero-wait":         {"run": []any{map[string]any{"wait": "0s"}}},
+		"empty":             {"run": []any{}},
+		"negative":          {"repetitions": int64(-1)},
 	} {
 		obj := idle(name)
 		for key, value := range fields {
@@ -70,6 +73,10 @@ func TestAdmissionRejectsInvalidCampaigns(t *testing.T) {
 		if err := api.Create(t.Context(), obj, client.FieldValidation("Strict")); err == nil {
 			t.Errorf("accepted %s", name)
 		}
+	}
+	rollout := rolloutCampaign()
+	if err := api.Create(t.Context(), rollout, client.FieldValidation("Strict")); err != nil {
+		t.Fatal(err)
 	}
 	valid := idle("valid")
 	if err := api.Create(t.Context(), valid, client.FieldValidation("Strict")); err != nil {
@@ -111,7 +118,7 @@ func TestCampaignWaitsForThePreviousOneToReleaseTheLab(t *testing.T) {
 	finished := make(chan error, 1)
 	folder := t.TempDir()
 	go func() {
-		finished <- serve(ctx, config, folder, func(string, string, []string) engine.Lab { return standInLab{} })
+		finished <- serve(ctx, config, folder, func(string, string, engine.Spec) engine.Lab { return standInLab{} })
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -159,6 +166,7 @@ func TestResetRequiresAllFourNodesReady(t *testing.T) {
 	if checkNodes(nodes) == nil {
 		t.Fatal("ignored unknown readiness")
 	}
+
 }
 
 func TestHeadlampCanObserveCampaignsButCannotChangeThemOrReadSecrets(t *testing.T) {
@@ -207,9 +215,27 @@ func TestHeadlampCanObserveCampaignsButCannotChangeThemOrReadSecrets(t *testing.
 		reader.Status().Update(ctx, obj),
 		reader.Get(ctx, client.ObjectKey{Namespace: "testbed", Name: "router-ssh"}, &core.Secret{}),
 		reader.Delete(ctx, obj),
+		reader.List(ctx, &core.PodList{}, client.InNamespace("default")),
 	} {
 		if !apierrors.IsForbidden(err) {
 			t.Fatalf("expected forbidden, got %v", err)
+		}
+	}
+	operatorConfig := rest.CopyConfig(config)
+	operatorConfig.Impersonate.UserName = "system:serviceaccount:testbed:operator"
+	executor, err := client.New(operatorConfig, client.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := client.ObjectKey{Namespace: "default", Name: "unrelated"}
+	for _, err := range []error{
+		executor.Get(ctx, key, &core.Secret{}),
+		executor.Get(ctx, key, &core.ConfigMap{}),
+		executor.Get(ctx, key, &apps.Deployment{}),
+		executor.Get(ctx, client.ObjectKey{Namespace: "testbed", Name: "web"}, &core.Service{}),
+	} {
+		if !apierrors.IsForbidden(err) {
+			t.Fatalf("operator expected forbidden, got %v", err)
 		}
 	}
 }

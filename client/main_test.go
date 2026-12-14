@@ -31,7 +31,7 @@ func TestSendRecordsTheVersionAndNodeOfAnAnswer(t *testing.T) {
 	server := serveBody(`{"version": "v2", "node": "edge-2"}`)
 	defer server.Close()
 
-	record := newTestProbe(server.URL, 2*time.Second).send(7, time.Now())
+	record := newTestProbe(server.URL, 2*time.Second).send(7, time.Now(), time.Now())
 
 	if record.Outcome != "answer" || record.Version == nil || *record.Version != "v2" ||
 		record.Node == nil || *record.Node != "edge-2" || record.Error != nil {
@@ -54,7 +54,7 @@ func closedPortURL(t *testing.T) string {
 }
 
 func TestSendLabelsAClosedPortRefused(t *testing.T) {
-	record := newTestProbe(closedPortURL(t), 2*time.Second).send(0, time.Now())
+	record := newTestProbe(closedPortURL(t), 2*time.Second).send(0, time.Now(), time.Now())
 
 	if record.Outcome != "refused" || record.Error == nil || !strings.Contains(*record.Error, "connection refused") {
 		t.Fatalf("record %+v, want refused with the dial error", record)
@@ -76,7 +76,7 @@ func TestSendLabelsAServerThatClosesAfterConnectingReset(t *testing.T) {
 	}))
 	defer server.Close()
 
-	record := newTestProbe(server.URL, 2*time.Second).send(0, time.Now())
+	record := newTestProbe(server.URL, 2*time.Second).send(0, time.Now(), time.Now())
 
 	if record.Outcome != "reset" || record.Error == nil {
 		t.Fatalf("record %+v, want reset with an error", record)
@@ -108,7 +108,7 @@ func TestSendLabelsAnAnswerThatIsNotAValidWebAnswerReset(t *testing.T) {
 			}))
 			defer server.Close()
 
-			record := newTestProbe(server.URL, 2*time.Second).send(0, time.Now())
+			record := newTestProbe(server.URL, 2*time.Second).send(0, time.Now(), time.Now())
 
 			if record.Outcome != "reset" || record.Error == nil || *record.Error != c.error {
 				t.Fatalf("record %+v, want reset with error %q", record, c.error)
@@ -123,7 +123,7 @@ func TestSendLabelsAnAnswerAfterTheDeadlineTimeout(t *testing.T) {
 	defer server.Close()
 	defer close(release)
 
-	record := newTestProbe(server.URL, 100*time.Millisecond).send(0, time.Now())
+	record := newTestProbe(server.URL, 100*time.Millisecond).send(0, time.Now(), time.Now())
 
 	if record.Outcome != "timeout" || record.Error == nil {
 		t.Fatalf("record %+v, want timeout with an error", record)
@@ -148,7 +148,7 @@ func TestSendOpensANewConnectionForEveryRequest(t *testing.T) {
 
 	client := newTestProbe(server.URL, 2*time.Second)
 	for seq := range int64(3) {
-		if record := client.send(seq, time.Now()); record.Outcome != "answer" {
+		if record := client.send(seq, time.Now(), time.Now()); record.Outcome != "answer" {
 			t.Fatalf("slot %d: %+v, want an answer", seq, record)
 		}
 	}
@@ -162,7 +162,7 @@ func TestSendMeasuresLagFromTheDueTimeOfTheSlot(t *testing.T) {
 	server := serveBody(`{"version": "v1", "node": "edge-1"}`)
 	defer server.Close()
 
-	record := newTestProbe(server.URL, 2*time.Second).send(0, time.Now().Add(-250*time.Millisecond))
+	record := newTestProbe(server.URL, 2*time.Second).send(0, time.Now().Add(-250*time.Millisecond), time.Now())
 
 	if record.LagMs < 250 || record.LagMs > 400 {
 		t.Fatalf("lag %.1f ms, want about 250 ms", record.LagMs)
@@ -253,6 +253,12 @@ func TestRunDrainsRequestsInFlightAndEndsWithTheCounts(t *testing.T) {
 	for _, request := range lines[:2] {
 		if request["outcome"] != "answer" {
 			t.Fatalf("request %v was cut off instead of drained", request)
+		}
+	}
+	for _, request := range lines[:2] {
+		elapsed, ok := request["mono_ms"].(float64)
+		if !ok || elapsed < request["seq"].(float64)*100 {
+			t.Fatalf("missing monotonic send time: %v", request)
 		}
 	}
 	counts := lines[2]

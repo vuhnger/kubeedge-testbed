@@ -17,7 +17,7 @@ jobs:
         with:
           go-version-file: operator/go.mod
           cache: false
-      - run: shellcheck ansible/files/testbed-record results/collect-soak.sh results/import-soak.sh cloud/rollout cloud/dashboard cloud/tests/dashboard-scope router/files/usr/bin/install-to-disk router/files/etc/uci-defaults/99-testbed router/write-stick.sh
+      - run: shellcheck operator/tests/k3d ansible/files/testbed-record results/collect-soak.sh results/import-soak.sh cloud/dashboard cloud/tests/dashboard-scope router/files/usr/bin/install-to-disk router/files/etc/uci-defaults/99-testbed router/write-stick.sh
       - run: shellcheck --external-sources --exclude=SC1091,SC2034,SC2329 router/tests/edgecore-log-switch
       - run: cloud/tests/dashboard-scope
       - run: kubectl kustomize experiments/idle-baseline
@@ -35,6 +35,13 @@ jobs:
           for module in web client collector operator; do
             (cd "${module}" && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...)
           done
+
+      - name: run both rollouts on three edge nodes
+        run: |
+          curl -fsSL -o "${RUNNER_TEMP}/k3d" https://github.com/k3d-io/k3d/releases/download/v5.9.0/k3d-linux-amd64
+          echo "06d8f25bc3a971c4eb29e0ff08429b180402db0f4dec838c9eac427e296800a0  ${RUNNER_TEMP}/k3d" | sha256sum --check
+          chmod +x "${RUNNER_TEMP}/k3d"
+          PATH="${RUNNER_TEMP}:$PATH" operator/tests/k3d
 
   ansible:
     runs-on: ubuntu-24.04

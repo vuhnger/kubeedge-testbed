@@ -10,6 +10,8 @@ import (
 
 type Spec struct {
 	Start          time.Time  `json:"start"`
+	Shared         Reference  `json:"shared,omitzero"`
+	Images         Images     `json:"images,omitzero"`
 	Variants       []Variant  `json:"variants,omitempty"`
 	Repetitions    int        `json:"repetitions"`
 	Record         []string   `json:"record"`
@@ -20,14 +22,9 @@ type Spec struct {
 }
 
 type Variant struct {
-	Name string `json:"name"`
+	Workload Reference `json:"workload,omitzero"`
+	Name     string    `json:"name"`
 }
-type StepSpec struct {
-	Wait string `json:"wait"`
-}
-
-type Step interface{ Execute(context.Context) error }
-
 type Wait time.Duration
 
 func (wait Wait) Execute(ctx context.Context) error {
@@ -101,7 +98,7 @@ func (s Spec) Validate() error {
 	if len(s.Run) == 0 || s.Repetitions < 0 {
 		return errors.New("expected steps and positive repetitions")
 	}
-	if _, err := s.steps(); err != nil {
+	if err := s.validateRun(); err != nil {
 		return err
 	}
 	if timeout, err := time.ParseDuration(s.StepTimeout); s.StepTimeout != "" && (err != nil || timeout <= 0) {
@@ -113,22 +110,9 @@ func (s Spec) Validate() error {
 	return nil
 }
 
-func (s Spec) steps() ([]Step, error) {
-	steps := make([]Step, 0, len(s.Run))
-	for _, step := range s.Run {
-		wait, err := time.ParseDuration(step.Wait)
-		if err != nil || wait <= 0 {
-			return nil, fmt.Errorf("invalid wait %q", step.Wait)
-		}
-		steps = append(steps, Wait(wait))
-	}
-	return steps, nil
-}
-
 type campaign struct {
 	Runner
 	*journal
-	steps         []Step
 	timeout, rest time.Duration
 }
 
@@ -138,9 +122,6 @@ func (r Runner) Run(ctx context.Context, spec Spec) (Status, error) {
 		return Status{}, err
 	}
 	c := campaign{Runner: r, journal: journal}
-	if c.steps, err = c.Spec.steps(); err != nil {
-		return c.Status, err
-	}
 	if c.timeout, err = time.ParseDuration(c.Spec.StepTimeout); err != nil {
 		return c.Status, err
 	}
@@ -214,14 +195,7 @@ func (c *campaign) advance(ctx context.Context) error {
 		c.Step = 1
 		return c.save("Measuring")
 	case "Measuring":
-		if err := c.steps[c.Step-1].Execute(ctx); err != nil {
-			return err
-		}
-		if c.Step == len(c.steps) {
-			return c.finishMeasurement(time.Now().UTC())
-		}
-		c.Step++
-		return c.save("Measuring")
+		return c.measure(ctx, limited, a)
 	case "Collecting":
 		if err := c.failure(ctx, c.Lab.Collect(limited, a)); err != nil {
 			return err
@@ -247,7 +221,9 @@ func (c *campaign) advance(ctx context.Context) error {
 
 func (c *campaign) finishMeasurement(end time.Time) error {
 	c.End = &end
-	c.StopReason = "completed"
+	if c.StopReason == "" {
+		c.StopReason = "completed"
+	}
 	if c.Cause != "" {
 		c.StopReason = c.Cause
 	}

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vuhnger/kubeedge-testbed/operator/engine"
 	"github.com/vuhnger/kubeedge-testbed/operator/routers"
@@ -239,5 +240,37 @@ func TestLoggingStopsOfflineAndRetriesWithoutAnExtraRestart(t *testing.T) {
 	}
 	if _, err := os.Stat(stopping); !os.IsNotExist(err) {
 		t.Fatal("left a stopping marker")
+	}
+}
+
+func TestColdCheckRejectsContentAndUnpackedSnapshots(t *testing.T) {
+	r := newRouter(t, "edge-1")
+	script := `#!/bin/sh
+case "$3" in
+ content) cat content ;;
+ snapshots) cat snapshots ;;
+ *) exit 1 ;;
+esac`
+	if err := os.WriteFile(filepath.Join(r.root, "ctr"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	digest := strings.Repeat("a", 64)
+	command := "absent " + digest + " " + digest + " " + digest
+	for _, dirty := range []string{"", "snapshots", "content"} {
+		for _, name := range []string{"snapshots", "content"} {
+			value := ""
+			if dirty == name {
+				value = "sha256:" + digest + "\n"
+			}
+			if err := os.WriteFile(filepath.Join(r.root, name), []byte(value), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 350*time.Millisecond)
+		_, err := r.Command(ctx, command)
+		cancel()
+		if (err == nil) != (dirty == "") {
+			t.Errorf("remaining %s: %v", dirty, err)
+		}
 	}
 }

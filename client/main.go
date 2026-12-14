@@ -28,6 +28,7 @@ const (
 type requestRecord struct {
 	Client    string  `json:"client"`
 	Seq       int64   `json:"seq"`
+	MonoMs    int64   `json:"mono_ms"`
 	Sent      string  `json:"sent"`
 	Outcome   string  `json:"outcome"`
 	LagMs     float64 `json:"lag_ms"`
@@ -77,11 +78,12 @@ func newProbe(client, url string, deadline time.Duration, log io.Writer) *probe 
 	}
 }
 
-func (p *probe) send(seq int64, due time.Time) requestRecord {
+func (p *probe) send(seq int64, due, origin time.Time) requestRecord {
 	start := time.Now()
 	record := requestRecord{
 		Client: p.client,
 		Seq:    seq,
+		MonoMs: start.Sub(origin).Milliseconds(),
 		Sent:   start.UTC().Format("2006-01-02T15:04:05.000Z"),
 		LagMs:  milliseconds(start.Sub(due)),
 	}
@@ -178,7 +180,7 @@ func (p *probe) run(ctx context.Context, interval time.Duration) error {
 		requests.Add(1)
 		go func(seq int64) {
 			defer requests.Done()
-			log.write(p.send(seq, due))
+			log.write(p.send(seq, due, start))
 			completed.Add(1)
 		}(slots)
 		slots++

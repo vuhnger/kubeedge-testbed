@@ -33,12 +33,15 @@
 
 - name: Copy the build files
   ansible.builtin.copy:
-    src: "../operator/{{ item }}"
+    src: "../{{ item }}"
     dest: "{{ cache_dir }}/operator/{{ item | basename }}"
     mode: "0644"
   loop:
-    - Dockerfile
-    - routers/load.sql
+    - operator/Dockerfile
+    - operator/routers/load.sql
+    - manifests/web-deployment.yaml
+    - manifests/web-daemonset.yaml
+    - manifests/web-service.yaml
 
 - name: Include the pinned DuckDB command line in the operator image
   ansible.builtin.copy:

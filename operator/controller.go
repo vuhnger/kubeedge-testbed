@@ -27,7 +27,7 @@ var campaignKind = schema.GroupVersionKind{Group: "testbed.vuhnger.github.io", V
 const finalizer = "testbed.vuhnger.github.io/collect"
 const namespace = "default"
 
-type labFactory func(folder, uid string, record []string) engine.Lab
+type labFactory func(folder, uid string, spec engine.Spec) engine.Lab
 
 type operator struct {
 	api    client.Client
@@ -213,7 +213,7 @@ func (o *operator) run(ctx context.Context, obj *unstructured.Unstructured) erro
 		}
 	}()
 	runner := engine.Runner{Folder: folder, Revision: os.Getenv("REVISION"), Image: os.Getenv("IMAGE"),
-		Lab: o.newLab(folder, string(obj.GetUID()), spec.Record),
+		Lab: o.newLab(folder, string(obj.GetUID()), spec),
 		Report: func(s engine.Status) {
 			if s.Phase != "Done" && s.Phase != "Blocked" {
 				select {
@@ -223,6 +223,13 @@ func (o *operator) run(ctx context.Context, obj *unstructured.Unstructured) erro
 				updates <- s
 			}
 		},
+	}
+	if lab, ok := runner.Lab.(interface{ Stop() error }); ok {
+		defer func() {
+			if err := lab.Stop(); err != nil {
+				log.Print(err)
+			}
+		}()
 	}
 	status, err := runner.Run(ctx, spec)
 	close(updates)
