@@ -18,6 +18,7 @@ WITH answers AS (
     WHERE outcome = 'answer' AND sent BETWEEN steady_start AND t_end
 ), last_old AS (
     SELECT run, client, node, max(ordinal) AS last_v1,
+           max(reply) AS latest_known_reply,
            CASE WHEN count(reply) = count(*) THEN max(reply) END AS last_v1_reply
     FROM answers WHERE version = 'v1' GROUP BY ALL
 ), first_new AS (
@@ -32,7 +33,9 @@ WITH answers AS (
 SELECT run, variant, client, node, valid, t_apply, t_end, t_conv, t_v2,
        (epoch_ns(t_v2) - epoch_ns(t_conv)) / 1000000.0 AS delay_ms,
        last_v1 IS NOT NULL AS has_v1, last_v1_reply, t_v2_after_reply,
-       t_v2 < last_v1_reply AS overlapping_reply
+       CASE WHEN t_v2 < latest_known_reply THEN true
+            WHEN t_v2 IS NOT NULL AND last_v1_reply IS NOT NULL THEN false
+       END AS overlapping_reply
 FROM pairs
 JOIN attempts USING (run)
 JOIN timing USING (run)

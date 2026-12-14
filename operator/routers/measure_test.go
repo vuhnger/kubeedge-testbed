@@ -54,9 +54,13 @@ func TestMeasurementImportReplaysWithoutDuplicatesAndUsesTheLastV1(t *testing.T)
 		t.Fatal(string(data), err)
 	}
 	broken := `UPDATE records SET payload=json_merge_patch(payload,'{"latency_ms":1e30}') WHERE source='client-a' AND (payload->>'seq')='0';
- SELECT delay_ms,last_v1_reply IS NULL,t_v2_after_reply IS NULL FROM switches;`
+ SELECT delay_ms,last_v1_reply IS NULL,t_v2_after_reply IS NULL,overlapping_reply FROM switches;
+ UPDATE records SET payload=json_merge_patch(payload,'{"latency_ms":1}') WHERE source='client-a' AND (payload->>'seq')='2';
+ SELECT overlapping_reply IS NULL FROM switches;
+ UPDATE records SET payload=json_merge_patch(payload,'{"latency_ms":1}') WHERE source='client-a' AND (payload->>'seq')='0';
+ SELECT overlapping_reply IS FALSE FROM switches;`
 	data, err = exec.Command("duckdb", "-no-agent", "-noheader", "-csv", filepath.Join(root, "campaign.duckdb"), broken).CombinedOutput()
-	if err != nil || strings.TrimSpace(string(data)) != "-250.0,true,true" {
+	if err != nil || strings.TrimSpace(string(data)) != "-250.0,true,true,true\ntrue\ntrue" {
 		t.Fatal(string(data), err)
 	}
 }
