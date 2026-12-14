@@ -9,16 +9,17 @@ import (
 )
 
 type Spec struct {
-	Start          time.Time  `json:"start"`
-	Shared         Reference  `json:"shared,omitzero"`
-	Images         Images     `json:"images,omitzero"`
-	Variants       []Variant  `json:"variants,omitempty"`
-	Repetitions    int        `json:"repetitions"`
-	Record         []string   `json:"record"`
-	Run            []StepSpec `json:"run"`
-	StepTimeout    string     `json:"stepTimeout"`
-	Rest           string     `json:"rest,omitempty"`
-	ReplaceInvalid bool       `json:"replaceInvalid"`
+	CalibrationOnly bool       `json:"calibrationOnly,omitempty"`
+	Start           time.Time  `json:"start"`
+	Shared          Reference  `json:"shared,omitzero"`
+	Images          Images     `json:"images,omitzero"`
+	Variants        []Variant  `json:"variants,omitempty"`
+	Repetitions     int        `json:"repetitions"`
+	Record          []string   `json:"record"`
+	Run             []StepSpec `json:"run"`
+	StepTimeout     string     `json:"stepTimeout"`
+	Rest            string     `json:"rest,omitempty"`
+	ReplaceInvalid  bool       `json:"replaceInvalid"`
 }
 
 type Variant struct {
@@ -46,6 +47,7 @@ type Attempt struct {
 }
 
 type Status struct {
+	Calibrated int        `json:"calibrated"`
 	Cause      string     `json:"cause,omitempty"`
 	End        *time.Time `json:"end,omitempty"`
 	StopReason string     `json:"stopReason,omitempty"`
@@ -258,7 +260,11 @@ func (c *campaign) failure(ctx context.Context, err error) error {
 
 func (c *campaign) complete() error {
 	if c.Cause == "" {
-		c.Valid++
+		if c.Spec.CalibrationOnly {
+			c.Calibrated++
+		} else {
+			c.Valid++
+		}
 		c.ConsecutiveInvalid = 0
 	} else {
 		c.Invalid++

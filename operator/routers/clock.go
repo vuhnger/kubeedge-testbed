@@ -27,6 +27,8 @@ type clockReading struct {
 }
 
 type clockSet struct {
+	OverLimit     bool
+	MaxCombinedMS float64
 	Hosts         map[string]clockReading
 	Wall, Elapsed time.Duration
 	Failure       string
@@ -101,7 +103,8 @@ func compareElapsed(wall, elapsed, limit time.Duration) error {
 	return nil
 }
 
-func checkClocks(readings, previous map[string]clockReading) error {
+func (s *clockSet) check(previous map[string]clockReading, calibrationOnly bool) error {
+	readings := s.Hosts
 	cloud, ok := readings["cloud"]
 	if !ok || len(readings) < 2 {
 		return errors.New("missing cloud or router clocks")
@@ -122,9 +125,11 @@ func checkClocks(readings, previous map[string]clockReading) error {
 		if r.Source != "10.10.0.10" {
 			return fmt.Errorf("%s is not following the Pi", name)
 		}
-		if bound := r.BoundMS + cloud.BoundMS; bound >= float64(clockLimit.Milliseconds()) {
-			return fmt.Errorf("%s: combined clock allowance %.4fms", name, bound)
-		}
+		s.MaxCombinedMS = max(s.MaxCombinedMS, r.BoundMS+cloud.BoundMS)
+	}
+	s.OverLimit = s.MaxCombinedMS >= float64(clockLimit.Milliseconds())
+	if s.OverLimit && !calibrationOnly {
+		return fmt.Errorf("combined clock allowance %.4fms", s.MaxCombinedMS)
 	}
 	return nil
 }
@@ -184,7 +189,7 @@ func (l *Lab) before(ctx context.Context, a engine.Attempt) error {
 		start := time.Now()
 		set, err := l.clocks(ctx, a)
 		if err == nil {
-			err = checkClocks(set.Hosts, nil)
+			err = set.check(nil, l.CalibrationOnly)
 		}
 		if err == nil {
 			l.started = start
@@ -230,7 +235,7 @@ func (l *Lab) after(ctx context.Context, a engine.Attempt) error {
 		if readErr == nil {
 			readErr = json.Unmarshal(data, &before)
 		}
-		err = errors.Join(readErr, checkClocks(set.Hosts, before.Hosts), compareElapsed(set.Wall, set.Elapsed, clockLimit))
+		err = errors.Join(readErr, set.check(before.Hosts, l.CalibrationOnly), compareElapsed(set.Wall, set.Elapsed, clockLimit))
 	}
 	if err != nil {
 		set.Failure = err.Error()

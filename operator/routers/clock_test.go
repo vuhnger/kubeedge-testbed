@@ -35,7 +35,7 @@ func TestEveryPairMustStayWithinTheClockAllowance(t *testing.T) {
 		t.Fatal(err)
 	}
 	readings := map[string]clockReading{"cloud": r, "edge-1": r}
-	if err := checkClocks(readings, nil); err != nil {
+	if err := (&clockSet{Hosts: readings}).check(nil, false); err != nil {
 		t.Fatal(err)
 	}
 	for _, problem := range []string{"daemon", "boot", "skew", "bound", "source"} {
@@ -52,7 +52,7 @@ func TestEveryPairMustStayWithinTheClockAllowance(t *testing.T) {
 		case "source":
 			bad.Source = "other"
 		}
-		if err := checkClocks(map[string]clockReading{"cloud": r, "edge-1": bad}, readings); err == nil {
+		if err := (&clockSet{Hosts: map[string]clockReading{"cloud": r, "edge-1": bad}}).check(readings, false); err == nil {
 			t.Fatal(problem)
 		}
 	}
@@ -116,5 +116,32 @@ func TestReadTheCurrentChronyInvocationWithoutOpeningTheControlSocket(t *testing
 		if got, err := chronyInvocation(dir); err != nil || got != id {
 			t.Fatal(got, err)
 		}
+	}
+}
+
+func TestOnlyTheCombinedBoundCanBeFlaggedInCalibration(t *testing.T) {
+	node := &clockRouter{sample: strings.Replace(clockSample, ",0.004,", ",0.04,", 1)}
+	folder := t.TempDir()
+	lab := NewLab(folder, "uid", nil, map[string]Router{"edge-1": node})
+	lab.ReadClock = func(context.Context) (string, error) { return clockSample, nil }
+	lab.CalibrationOnly = true
+	a := engine.Attempt{Number: 1}
+	if err := lab.before(t.Context(), a); err != nil {
+		t.Fatal(err)
+	}
+	if err := lab.after(t.Context(), a); err != nil {
+		t.Fatal(err)
+	}
+	for _, when := range []string{"before", "after"} {
+		data, err := os.ReadFile(filepath.Join(folder, "uid-1", "clock-"+when+".json"))
+		if err != nil || !strings.Contains(string(data), `"OverLimit":true`) {
+			t.Fatal(string(data), err)
+		}
+	}
+	node.sample = strings.Replace(node.sample, "Normal", "Not synchronised", 1)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := lab.before(ctx, engine.Attempt{Number: 2}); err == nil {
+		t.Fatal("unsynchronised host admitted")
 	}
 }

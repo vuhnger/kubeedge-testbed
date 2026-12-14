@@ -31,6 +31,9 @@ spec:
         - name: Valid
           type: integer
           jsonPath: .status.valid
+        - name: Calibrated
+          type: integer
+          jsonPath: .status.calibrated
         - name: Invalid
           type: integer
           jsonPath: .status.invalid
@@ -40,6 +43,12 @@ spec:
           required:
             - spec
           x-kubernetes-validations:
+            - rule: >-
+                !has(self.spec.calibrationOnly) || !self.spec.calibrationOnly ||
+                (self.metadata.name.startsWith('rollout-pilot-calibration') &&
+                self.spec.repetitions == 2 && has(self.spec.variants) && size(self.spec.variants) == 2 &&
+                self.spec.variants.exists(v, v.name == 'deployment') && self.spec.variants.exists(v, v.name == 'daemonset'))
+              message: Calibration requires a named pilot with two repetitions of Deployment and DaemonSet.
             - rule: size(self.metadata.name) <= 63
               message: Use a short campaign name so the name and UID fit in one directory.
           properties:
@@ -174,6 +183,8 @@ spec:
                   format: duration
                   pattern: ^([0-9]+(\.[0-9]+)?(h|m|s|ms|us|ns))+$
                   default: 0s
+                calibrationOnly:
+                  type: boolean
                 replaceInvalid:
                   type: boolean
                   default: false
@@ -197,6 +208,8 @@ spec:
                 step:
                   type: integer
                 valid:
+                  type: integer
+                calibrated:
                   type: integer
                 invalid:
                   type: integer

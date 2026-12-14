@@ -22,6 +22,7 @@ jobs:
       - run: cloud/tests/dashboard-scope
       - run: kubectl kustomize experiments/idle-baseline
       - run: kubectl kustomize experiments/rollout-pilot
+      - run: kubectl kustomize experiments/rollout-pilot-calibration
       - run: kubectl kustomize experiments/rollout-warmup
       - run: kubectl kustomize experiments/rollout-measured
       - run: router/tests/edgecore-log-switch
