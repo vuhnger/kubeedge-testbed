@@ -44,6 +44,9 @@ spec:
               drop:
                 - ALL
           volumeMounts:
+            - name: chrony-run
+              mountPath: /run/chrony
+              readOnly: true
             - name: campaigns
               mountPath: /var/lib/testbed/campaigns
             - name: ssh
@@ -52,6 +55,10 @@ spec:
             - name: tmp
               mountPath: /tmp
       volumes:
+        - name: chrony-run
+          hostPath:
+            path: /run/chrony
+            type: Directory
         - name: campaigns
           hostPath:
             path: /var/lib/testbed/campaigns

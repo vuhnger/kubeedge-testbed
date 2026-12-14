@@ -169,7 +169,7 @@ func TestFailedStartDoesNotWaitForeverForAMissingCollectorLog(t *testing.T) {
 
 func TestIdleRequiresOnlyOneEdgeMeshContainer(t *testing.T) {
 	node := newRouter(t, "edge-1")
-	for _, extra := range []string{"sidecar", "edgemesh-agent"} {
+	for _, extra := range []string{"sidecar", "edgemesh-agent", "node-exporter"} {
 		script := "#!/bin/sh\necho mesh\ncase \"$*\" in *--name*) exit 0;; esac\necho " + extra + "\n"
 		if err := os.WriteFile(filepath.Join(node.root, "crictl"), []byte(script), 0755); err != nil {
 			t.Fatal(err)
