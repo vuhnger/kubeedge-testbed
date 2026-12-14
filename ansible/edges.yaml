@@ -229,16 +229,17 @@
         state: directory
         mode: "0755"
 
-    - name: Read the owner of the client's log folder
+    - name: Look for files in the client's log folder that user nobody does not own
       community.openwrt.command:
-        cmd: ls -ldn /root/measure/client
-      register: client_log_folder
+        cmd: ls -lnRa /root/measure/client | awk 'NF > 4 && $NF != ".." && ($3 != 65534 || $4 != 65534)'
+        uses_shell: true
+      register: client_log_files_of_others
       changed_when: false
 
-    - name: Give the client's log folder to user nobody, which the client runs as
+    - name: Give the client's log folder and its files to user nobody, which the client runs as
       community.openwrt.command:
-        cmd: chown 65534:65534 /root/measure/client
-      when: client_log_folder.stdout.split()[2:4] != ['65534', '65534']
+        cmd: chown -R 65534:65534 /root/measure/client
+      when: client_log_files_of_others.stdout != ''
       changed_when: true
 
     - name: Start containerd and EdgeCore when the router boots

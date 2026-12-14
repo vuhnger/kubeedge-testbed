@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptrace"
+	"net/url"
 	"os"
 	"os/signal"
 	"sync"
@@ -18,7 +19,10 @@ import (
 	"time"
 )
 
-const answerBodyLimit = 4096
+const (
+	answerBodyLimit    = 4096
+	pendingRecordLimit = 600
+)
 
 type requestRecord struct {
 	Client    string  `json:"client"`
@@ -45,11 +49,12 @@ type webAnswer struct {
 }
 
 type probe struct {
-	client   string
-	url      string
-	deadline time.Duration
-	http     *http.Client
-	log      io.Writer
+	client             string
+	url                string
+	deadline           time.Duration
+	http               *http.Client
+	log                io.Writer
+	pendingRecordLimit int
 }
 
 func newProbe(client, url string, deadline time.Duration, log io.Writer) *probe {
@@ -63,7 +68,8 @@ func newProbe(client, url string, deadline time.Duration, log io.Writer) *probe 
 				return http.ErrUseLastResponse
 			},
 		},
-		log: log,
+		log:                log,
+		pendingRecordLimit: pendingRecordLimit,
 	}
 }
 
@@ -116,9 +122,12 @@ func (p *probe) request(ctx context.Context) (webAnswer, error) {
 		return webAnswer{}, err
 	}
 	defer response.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(response.Body, answerBodyLimit))
+	body, err := io.ReadAll(io.LimitReader(response.Body, answerBodyLimit+1))
 	if err != nil {
 		return webAnswer{}, err
+	}
+	if len(body) > answerBodyLimit {
+		return webAnswer{}, fmt.Errorf("answer longer than %d bytes", answerBodyLimit)
 	}
 	if response.StatusCode != http.StatusOK {
 		return webAnswer{}, fmt.Errorf("http %d", response.StatusCode)
@@ -137,6 +146,10 @@ func (p *probe) request(ctx context.Context) (webAnswer, error) {
 }
 
 func errorText(err error) *string {
+	var requestErr *url.Error
+	if errors.As(err, &requestErr) {
+		err = requestErr.Err
+	}
 	text := err.Error()
 	return &text
 }
@@ -146,8 +159,9 @@ func milliseconds(duration time.Duration) float64 {
 }
 
 func (p *probe) run(ctx context.Context, interval time.Duration) error {
-	log := &requestLog{writer: bufio.NewWriter(p.log)}
-	stopFlushing := log.flushEvery(time.Second)
+	ctx, stopSending := context.WithCancel(ctx)
+	defer stopSending()
+	log := startRequestLog(p.log, p.pendingRecordLimit, time.Second, stopSending)
 	var requests sync.WaitGroup
 	var completed atomic.Int64
 	start := time.Now()
@@ -166,9 +180,8 @@ func (p *probe) run(ctx context.Context, interval time.Duration) error {
 		slots++
 	}
 	requests.Wait()
-	stopFlushing()
 	log.write(finalRecord{Client: p.client, Final: true, Slots: slots, Completed: completed.Load()})
-	return log.flush()
+	return log.close()
 }
 
 func sleepUntil(ctx context.Context, due time.Time) bool {
@@ -186,46 +199,68 @@ func sleepUntil(ctx context.Context, due time.Time) bool {
 }
 
 type requestLog struct {
-	mutex  sync.Mutex
-	writer *bufio.Writer
+	records chan any
+	failed  func()
+	failure sync.Once
+	err     error
+	done    chan struct{}
+}
+
+func startRequestLog(destination io.Writer, pendingLimit int, flushPeriod time.Duration, failed func()) *requestLog {
+	log := &requestLog{records: make(chan any, pendingLimit), failed: failed, done: make(chan struct{})}
+	go log.writeUntilClosed(bufio.NewWriter(destination), flushPeriod)
+	return log
 }
 
 func (l *requestLog) write(record any) {
-	line, err := json.Marshal(record)
-	if err != nil {
-		panic(err)
+	select {
+	case l.records <- record:
+		return
+	default:
 	}
-	l.mutex.Lock()
-	defer l.mutex.Unlock()
-	_, _ = l.writer.Write(append(line, '\n'))
+	l.fail(fmt.Errorf("the log fell %d records behind", cap(l.records)))
+	l.records <- record
 }
 
-func (l *requestLog) flush() error {
-	l.mutex.Lock()
-	defer l.mutex.Unlock()
-	return l.writer.Flush()
+func (l *requestLog) fail(err error) {
+	l.failure.Do(func() {
+		l.err = err
+		l.failed()
+	})
 }
 
-func (l *requestLog) flushEvery(period time.Duration) (stop func()) {
-	ticker := time.NewTicker(period)
-	stopping := make(chan struct{})
-	stopped := make(chan struct{})
-	go func() {
-		defer close(stopped)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ticker.C:
-				_ = l.flush()
-			case <-stopping:
+func (l *requestLog) writeUntilClosed(writer *bufio.Writer, flushPeriod time.Duration) {
+	defer close(l.done)
+	flushes := time.NewTicker(flushPeriod)
+	defer flushes.Stop()
+	for {
+		select {
+		case record, open := <-l.records:
+			if !open {
+				if err := writer.Flush(); err != nil {
+					l.fail(err)
+				}
 				return
 			}
+			line, err := json.Marshal(record)
+			if err != nil {
+				panic(err)
+			}
+			if _, err := writer.Write(append(line, '\n')); err != nil {
+				l.fail(err)
+			}
+		case <-flushes.C:
+			if err := writer.Flush(); err != nil {
+				l.fail(err)
+			}
 		}
-	}()
-	return func() {
-		close(stopping)
-		<-stopped
 	}
+}
+
+func (l *requestLog) close() error {
+	close(l.records)
+	<-l.done
+	return l.err
 }
 
 func main() {

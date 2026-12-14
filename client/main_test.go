@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -57,6 +58,9 @@ func TestSendLabelsAClosedPortRefused(t *testing.T) {
 	if record.Outcome != "refused" || record.Error == nil || !strings.Contains(*record.Error, "connection refused") {
 		t.Fatalf("record %+v, want refused with the dial error", record)
 	}
+	if strings.Contains(*record.Error, "http://") {
+		t.Fatalf("error %q names the request URL, want only the transport error", *record.Error)
+	}
 	if record.Version != nil || record.Node != nil {
 		t.Fatalf("record %+v carries a version or node without an answer", record)
 	}
@@ -90,6 +94,7 @@ func TestSendLabelsAnAnswerThatIsNotAValidWebAnswerReset(t *testing.T) {
 		{"invalid JSON", http.StatusOK, `{"version": `, "unexpected end of JSON input"},
 		{"unknown version", http.StatusOK, `{"version": "v3", "node": "edge-1"}`, `invalid version "v3"`},
 		{"empty node", http.StatusOK, `{"version": "v1", "node": ""}`, "missing node"},
+		{"answer over the limit", http.StatusOK, `{"version": "v1", "node": "edge-1"}` + strings.Repeat(" ", 4096) + "x", "answer longer than 4096 bytes"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -181,27 +186,48 @@ func readLogLines(t *testing.T, log *bytes.Buffer) []map[string]any {
 
 func TestRunSendsOnFixedSlotsWithoutWaitingForSlowAnswers(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		time.Sleep(300 * time.Millisecond)
+		time.Sleep(600 * time.Millisecond)
 		_, _ = w.Write([]byte(`{"version": "v1", "node": "edge-1"}`))
 	}))
 	defer server.Close()
 	var log bytes.Buffer
-	ctx, cancel := context.WithTimeout(context.Background(), 450*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 900*time.Millisecond)
 	defer cancel()
 
-	if err := newProbe("client-1", server.URL, 2*time.Second, &log).run(ctx, 100*time.Millisecond); err != nil {
+	if err := newProbe("client-1", server.URL, 2*time.Second, &log).run(ctx, 200*time.Millisecond); err != nil {
 		t.Fatal(err)
 	}
 
 	lines := readLogLines(t, &log)
 	requests := lines[:len(lines)-1]
 	if len(requests) != 5 {
-		t.Fatalf("got %d requests in 450 ms at 100 ms slots, want 5 (slots 0 to 4)", len(requests))
+		t.Fatalf("got %d requests in 900 ms at 200 ms slots, want 5 (slots 0 to 4)", len(requests))
 	}
 	for _, request := range requests {
-		if request["outcome"] != "answer" || request["lag_ms"].(float64) > 50 {
-			t.Fatalf("request %v, want an answer that started within 50 ms of its slot", request)
+		if request["outcome"] != "answer" || request["lag_ms"].(float64) >= 100 {
+			t.Fatalf("request %v, want an answer that started less than half a slot late, not after the 600 ms answer before it", request)
 		}
+	}
+}
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("no space left on device") }
+
+func TestRunStopsSendingAndReturnsTheErrorWhenTheLogCannotBeWritten(t *testing.T) {
+	server := serveBody(`{"version": "v1", "node": "edge-1"}`)
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	started := time.Now()
+
+	err := newProbe("client-1", server.URL, 2*time.Second, failingWriter{}).run(ctx, 100*time.Millisecond)
+
+	if err == nil || !strings.Contains(err.Error(), "no space left on device") {
+		t.Fatalf("run returned %v, want the write error", err)
+	}
+	if elapsed := time.Since(started); elapsed > 3*time.Second {
+		t.Fatalf("run kept sending for %v after the log failed, want it to stop at the next flush", elapsed)
 	}
 }
 
@@ -268,5 +294,40 @@ func TestRunWritesCompletedRequestsWithinASecondWhileRunning(t *testing.T) {
 
 	if !strings.Contains(written, `"seq":0,`) || strings.Contains(written, `"final"`) {
 		t.Fatalf("log after 1.3 s holds %q, want slot 0 flushed and no final line yet", written)
+	}
+}
+
+type hangingWriter struct{ release chan struct{} }
+
+func (w hangingWriter) Write(p []byte) (int, error) {
+	<-w.release
+	return len(p), nil
+}
+
+func TestRunStopsSendingWhenTheLogHangsAndReportsIt(t *testing.T) {
+	var requests atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		_, _ = w.Write([]byte(`{"version": "v1", "node": "edge-1"}`))
+	}))
+	defer server.Close()
+	log := hangingWriter{release: make(chan struct{})}
+	probe := newProbe("client-1", server.URL, 2*time.Second, log)
+	probe.pendingRecordLimit = 5
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	done := make(chan error)
+	go func() { done <- probe.run(ctx, 10*time.Millisecond) }()
+
+	time.Sleep(1500 * time.Millisecond)
+	sent := requests.Load()
+	close(log.release)
+	err := <-done
+
+	if sent > 40 {
+		t.Fatalf("sent %d requests in 1.5 s while the log hung, want sending to stop once 5 records wait", sent)
+	}
+	if err == nil || !strings.Contains(err.Error(), "5 records") {
+		t.Fatalf("run returned %v, want an error saying the log fell 5 records behind", err)
 	}
 }
