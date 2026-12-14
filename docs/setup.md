@@ -73,11 +73,23 @@ The routers reach the access point over Wi-Fi and need only power once they have
    uv run ansible-playbook edges.yaml
    ```
 
-4. Copy the repo to the Pi for the scripts under `cloud/`. Check that all four nodes are Ready, then roll `web` out.
+4. Copy the repo to the Pi for the scripts under `cloud/`. Check that all four nodes are Ready. Leave the routers free for campaigns.
 
    ```sh
    cd ..
    git archive HEAD | ssh root@100.75.126.113 'mkdir -p kubeedge-testbed && tar -x -C kubeedge-testbed'
    ssh root@100.75.126.113 kubectl get nodes
-   ssh root@100.75.126.113 kubeedge-testbed/cloud/rollout deployment
    ```
+
+For a separate web demo, run the following on the Pi from the repository. Skip it when preparing a campaign.
+
+```sh
+kubectl apply -f manifests/web-service.yaml -f manifests/web-deployment.yaml
+```
+
+The operator refuses to replace a demo. If you started it, verify that both objects are still yours, then remove them and wait for the pods to disappear before starting a campaign.
+
+```sh
+kubectl delete -f manifests/web-deployment.yaml -f manifests/web-service.yaml --wait=true
+kubectl wait --for=delete pod -l app=web --timeout=5m
+```

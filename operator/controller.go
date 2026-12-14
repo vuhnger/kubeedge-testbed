@@ -27,7 +27,7 @@ var campaignKind = schema.GroupVersionKind{Group: "testbed.vuhnger.github.io", V
 const finalizer = "testbed.vuhnger.github.io/collect"
 const namespace = "default"
 
-type labFactory func(folder, uid string, record []string) engine.Lab
+type labFactory func(folder, uid string, spec engine.Spec) engine.Lab
 
 type operator struct {
 	api    client.Client
@@ -86,25 +86,37 @@ func (o *operator) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result
 		if !obj.GetDeletionTimestamp().IsZero() {
 			return ctrl.Result{}, nil
 		}
-		spec, err := specOf(obj)
-		if err != nil {
-			return ctrl.Result{}, err
-		}
-		if spec.Start.IsZero() {
-			spec.Start = time.Now().UTC()
-		}
-		status := engine.Status{Phase: "Queued", Start: spec.Start, Seed: spec.Start.Unix(), Folder: o.folder(obj)}
-		return ctrl.Result{}, o.writeStatus(ctx, obj, status)
+		return ctrl.Result{}, o.queue(ctx, obj)
 	case "Queued":
 		if delay := time.Until(startOf(obj)); delay > 0 {
 			return ctrl.Result{RequeueAfter: delay}, nil
 		}
 	}
+	o.signal()
+	return ctrl.Result{}, nil
+}
+
+func (o *operator) signal() {
 	select {
 	case o.wake <- struct{}{}:
 	default:
 	}
-	return ctrl.Result{}, nil
+}
+
+func (o *operator) queue(ctx context.Context, obj *unstructured.Unstructured) error {
+	spec, err := specOf(obj)
+	if err != nil {
+		return err
+	}
+	if spec.Start.IsZero() {
+		spec.Start = time.Now().UTC()
+	}
+	status := engine.Status{Phase: "Queued", Start: spec.Start, Seed: spec.Start.Unix(), Folder: o.folder(obj)}
+	if err := o.writeStatus(ctx, obj, status); err != nil {
+		return err
+	}
+	o.signal()
+	return nil
 }
 
 func specOf(obj *unstructured.Unstructured) (engine.Spec, error) {
@@ -133,6 +145,7 @@ func (o *operator) work(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case <-o.wake:
+		case <-time.After(5 * time.Second):
 		}
 		for ctx.Err() == nil {
 			obj, err := o.next(ctx)
@@ -166,6 +179,12 @@ func (o *operator) next(ctx context.Context) (*unstructured.Unstructured, error)
 				continue
 			}
 			return obj, nil
+		}
+		if phase(obj) == "" && obj.GetDeletionTimestamp().IsZero() {
+			if err := o.queue(ctx, obj); err != nil {
+				return nil, err
+			}
+			continue
 		}
 		if phase(obj) != "Queued" || !obj.GetDeletionTimestamp().IsZero() || startOf(obj).After(time.Now()) {
 			continue
@@ -213,7 +232,7 @@ func (o *operator) run(ctx context.Context, obj *unstructured.Unstructured) erro
 		}
 	}()
 	runner := engine.Runner{Folder: folder, Revision: os.Getenv("REVISION"), Image: os.Getenv("IMAGE"),
-		Lab: o.newLab(folder, string(obj.GetUID()), spec.Record),
+		Lab: o.newLab(folder, string(obj.GetUID()), spec),
 		Report: func(s engine.Status) {
 			if s.Phase != "Done" && s.Phase != "Blocked" {
 				select {
@@ -223,6 +242,13 @@ func (o *operator) run(ctx context.Context, obj *unstructured.Unstructured) erro
 				updates <- s
 			}
 		},
+	}
+	if lab, ok := runner.Lab.(interface{ Stop() error }); ok {
+		defer func() {
+			if err := lab.Stop(); err != nil {
+				log.Print(err)
+			}
+		}()
 	}
 	status, err := runner.Run(ctx, spec)
 	close(updates)
@@ -246,6 +272,9 @@ func (o *operator) writeStatus(ctx context.Context, obj *unstructured.Unstructur
 	}
 	if current.GetUID() != obj.GetUID() {
 		return fmt.Errorf("%s has a different UID", obj.GetName())
+	}
+	if status.Phase == "Queued" && phase(current) != "" {
+		return nil
 	}
 	data, err := json.Marshal(status)
 	if err != nil {

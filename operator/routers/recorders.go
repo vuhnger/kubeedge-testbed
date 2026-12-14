@@ -108,6 +108,9 @@ func (r recording) fetch(ctx context.Context, remote string, offset int64, local
 	checksum := sha256.New()
 	if length > 0 {
 		if err := r.CopyRange(ctx, remote, offset, length, io.MultiWriter(partial, checksum)); err != nil {
+			if errors.Is(err, errInvalidRange) {
+				return err
+			}
 			return engine.Unaccounted{Err: err}
 		}
 	}

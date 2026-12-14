@@ -1,0 +1,14 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+generatorOptions:
+  disableNameSuffixHash: true
+configMapGenerator:
+  - name: web-service
+    files:
+      - manifest.yaml=web-service.yaml
+  - name: web-deployment
+    files:
+      - manifest.yaml=web-deployment.yaml
+  - name: web-daemonset
+    files:
+      - manifest.yaml=web-daemonset.yaml

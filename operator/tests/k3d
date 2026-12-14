@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+work=$(mktemp -d)
+export KUBECONFIG="$work/config"
+cluster="rollout-$$"
+export TEST_CLUSTER="$cluster"
+images=()
+cleanup() {
+  k3d cluster delete "$cluster"
+  if (( ${#images[@]} )); then docker image rm "${images[@]}"; fi
+  rm -rf "$work"
+}
+trap cleanup EXIT
+
+k3d cluster create "$cluster" --agents 3 --image rancher/k3s:v1.32.13-k3s1 \
+  --kubeconfig-update-default=false --kubeconfig-switch-context=false --timeout 3m \
+  --k3s-arg '--disable=traefik,servicelb,metrics-server@server:*'
+k3d kubeconfig get "$cluster" > "$KUBECONFIG"
+kubectl apply -f operator/crd/campaign.yaml -f manifests/operator/access.yaml
+kubectl apply -k manifests
+kubectl wait --for=condition=Established crd/campaigns.testbed.vuhnger.github.io --timeout=60s
+case "$(docker info --format '{{.Architecture}}')" in
+  aarch64|arm64) arch=arm64 ;;
+  x86_64|amd64) arch=amd64 ;;
+  *) exit 1 ;;
+esac
+for tag in web:v1 web:v2 client:1; do
+  module=${tag%:*}
+  version=${tag#*:}
+  (cd "$module"; CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -ldflags "-X main.version=$version" -o "$work/$module" .)
+  image="test.invalid/$cluster/$tag"
+  docker build -f "$module/Dockerfile" -t "$image" "$work"
+  images+=("$image")
+done
+docker save "${images[@]}" > "$work/images.tar"
+for n in 0 1 2; do
+  node="k3d-$cluster-agent-$n"
+  kubectl wait --for=condition=Ready "node/$node" --timeout=120s
+  kubectl label node "$node" node-role.kubernetes.io/edge=
+  docker exec "$node" sh -ec 'mkdir -p /root/measure/client && chown 65534:65534 /root/measure/client'
+  docker exec -i "$node" ctr -n k8s.io images import - < "$work/images.tar"
+done
+cd operator
+go test -race -count=1 -timeout=7m -v -run '^TestK3dRollout$' . || {
+  kubectl get campaigns,pods,deployments,ds -o wide
+  kubectl get events --sort-by=.lastTimestamp | tail -30
+  exit 1
+}
