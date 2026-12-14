@@ -53,6 +53,12 @@ func TestMeasurementImportReplaysWithoutDuplicatesAndUsesTheLastV1(t *testing.T)
 	if err != nil || strings.TrimSpace(string(data)) != "5,1,1,5,-250.0,true,true" {
 		t.Fatal(string(data), err)
 	}
+	broken := `UPDATE records SET payload=json_merge_patch(payload,'{"latency_ms":1e30}') WHERE source='client-a' AND (payload->>'seq')='0';
+ SELECT delay_ms,last_v1_reply IS NULL,t_v2_after_reply IS NULL FROM switches;`
+	data, err = exec.Command("duckdb", "-no-agent", "-noheader", "-csv", filepath.Join(root, "campaign.duckdb"), broken).CombinedOutput()
+	if err != nil || strings.TrimSpace(string(data)) != "-250.0,true,true" {
+		t.Fatal(string(data), err)
+	}
 }
 
 func TestAPIOnlyImportWithNoSnapshotsReusesOnlyTheSameInputs(t *testing.T) {

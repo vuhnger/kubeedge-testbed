@@ -9,13 +9,16 @@ FROM read_json_objects(getvariable('journal')) WHERE (json->>'phase') = 'Resting
 
 CREATE OR REPLACE VIEW switches AS
 WITH answers AS (
-    SELECT run, client, node, version, sent, latency_ms,
+    SELECT run, client, node, version, sent,
+           CASE WHEN latency_ms >= 0 THEN
+               try(make_timestamp_ns(epoch_ns(sent) + round(latency_ms * 1000000)::BIGINT))
+           END AS reply,
            row_number() OVER (PARTITION BY run, client, node ORDER BY sent, mono_ms, seq) AS ordinal
     FROM requests JOIN timing USING (run) JOIN attempts USING (run)
     WHERE outcome = 'answer' AND sent BETWEEN steady_start AND t_end
 ), last_old AS (
     SELECT run, client, node, max(ordinal) AS last_v1,
-           max(make_timestamp_ns(epoch_ns(sent) + round(latency_ms * 1000000)::BIGINT)) AS last_v1_reply
+           CASE WHEN count(reply) = count(*) THEN max(reply) END AS last_v1_reply
     FROM answers WHERE version = 'v1' GROUP BY ALL
 ), first_new AS (
     SELECT run, client, node, min(sent) AS t_v2,
