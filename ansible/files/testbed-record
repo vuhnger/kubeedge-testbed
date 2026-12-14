@@ -39,7 +39,7 @@ absent)
 	digest "$offset"
 	digest "$length"
 	;;
-inventory|ready|boot) [ -z "$id" ] || exit 2 ;;
+inventory|ready|boot|clock) [ -z "$id" ] || exit 2 ;;
 enable|disable)
 	echo "$id" | grep -Eq '^[a-z0-9][a-z0-9-]{0,62}$' || exit 2
 	[ -z "$offset" ] || exit 2
@@ -133,7 +133,15 @@ evict)
 	wait_for_state image_absent
 	;;
 absent) wait_for_state layer_absent ;;
+clock)
+	cat /proc/sys/kernel/random/boot_id /var/run/chrony/chronyd.pid
+	chronyc -nc -h 127.0.0.1 -m tracking sources sourcestats
+	;;
 ready)
+	if pidof node_exporter >/dev/null || pidof node-exporter >/dev/null; then
+		echo "stop node-exporter before recording" >&2
+		exit 1
+	fi
 	connected || { echo "EdgeCore disconnected" >&2; exit 1; }
 	running="$(crictl ps -q)"
 	mesh="$(crictl ps -q --name '^edgemesh-agent$' --label io.kubernetes.pod.namespace=kubeedge)"

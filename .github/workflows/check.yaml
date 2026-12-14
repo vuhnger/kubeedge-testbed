@@ -21,6 +21,9 @@ jobs:
       - run: shellcheck --external-sources --exclude=SC1091,SC2034,SC2329 router/tests/edgecore-log-switch
       - run: cloud/tests/dashboard-scope
       - run: kubectl kustomize experiments/idle-baseline
+      - run: kubectl kustomize experiments/rollout-pilot
+      - run: kubectl kustomize experiments/rollout-warmup
+      - run: kubectl kustomize experiments/rollout-measured
       - run: router/tests/edgecore-log-switch
       - name: install duckdb
         run: |

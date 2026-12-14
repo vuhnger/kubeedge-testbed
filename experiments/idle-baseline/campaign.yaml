@@ -5,6 +5,7 @@ metadata:
   namespace: default
 spec:
   record:
+    - api
     - resources
     - edgecore
   run:

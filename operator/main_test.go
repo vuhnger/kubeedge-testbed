@@ -74,7 +74,7 @@ func TestAdmissionRejectsInvalidCampaigns(t *testing.T) {
 			t.Errorf("accepted %s", name)
 		}
 	}
-	rollout := rolloutCampaign()
+	rollout := rolloutCampaign(t)
 	if err := api.Create(t.Context(), rollout, client.FieldValidation("Strict")); err != nil {
 		t.Fatal(err)
 	}

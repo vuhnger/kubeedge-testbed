@@ -2,8 +2,12 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"github.com/vuhnger/kubeedge-testbed/operator/routers"
+	"io"
+	"k8s.io/apimachinery/pkg/util/yaml"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,25 +27,65 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-func rolloutCampaign() *unstructured.Unstructured {
-	obj := idle("rollout")
-	obj.Object["spec"] = map[string]any{
-		"record": []any{"api", "clients"},
-		"shared": map[string]any{"configMap": "web-service"},
-		"variants": []any{
-			map[string]any{"name": "deployment", "workload": map[string]any{"configMap": "web-deployment"}},
-			map[string]any{"name": "daemonset", "workload": map[string]any{"configMap": "web-daemonset"}},
-		},
-		"images": map[string]any{"present": []any{registry.Old, registry.Client}, "absent": []any{registry.Next}},
-		"run": []any{
-			map[string]any{"deploy": map[string]any{}},
-			map[string]any{"startClients": map[string]any{"image": registry.Client, "interval": "100ms", "deadline": "2s"}},
-			map[string]any{"wait": "3s"},
-			map[string]any{"patchImage": map[string]any{"container": "web", "image": registry.Next}},
-			map[string]any{"waitUntil": map[string]any{"condition": "converged", "then": "3s", "limit": "2m"}},
-		},
-		"stepTimeout": "90s",
+func rolloutCampaign(t *testing.T) *unstructured.Unstructured {
+	t.Helper()
+	file, err := os.Open("../experiments/rollout-pilot/campaign.yaml")
+	if err != nil {
+		t.Fatal(err)
 	}
+	defer func() { _ = file.Close() }()
+	obj := &unstructured.Unstructured{}
+	if err := yaml.NewYAMLOrJSONDecoder(file, 4096).Decode(obj); err != nil {
+		t.Fatal(err)
+	}
+	return obj
+}
+
+type k3dRouter string
+
+func (r k3dRouter) log(ctx context.Context, id string) ([]byte, error) {
+	return exec.CommandContext(ctx, "docker", "exec", string(r), "cat", fmt.Sprintf("/root/measure/client/%s-%s.jsonl", id, r)).Output()
+}
+func (r k3dRouter) Command(ctx context.Context, cmd string) (string, error) {
+	fields := strings.Fields(cmd)
+	switch fields[0] {
+	case "ready", "remove":
+		return "", nil
+	case "boot":
+		return "boot", nil
+	case "inventory":
+		return string(r) + " boot", nil
+	case "describe":
+		data, err := r.log(ctx, fields[1])
+		return fmt.Sprintf("%d %x", len(data), sha256.Sum256(data)), err
+	default:
+		return "", fmt.Errorf("unexpected command %s", cmd)
+	}
+}
+func (r k3dRouter) CopyRange(ctx context.Context, id string, start, length int64, out io.Writer) error {
+	data, err := r.log(ctx, id)
+	if err != nil {
+		return err
+	}
+	if start != 0 || length != int64(len(data)) {
+		return fmt.Errorf("log changed: %s", id)
+	}
+	_, err = out.Write(data)
+	return err
+}
+
+func shortCampaign(t *testing.T) *unstructured.Unstructured {
+	t.Helper()
+	obj := rolloutCampaign(t)
+	spec := obj.Object["spec"].(map[string]any)
+	spec["record"] = []any{"api", "clients"}
+	spec["repetitions"] = int64(1)
+	spec["rest"] = "0s"
+	spec["replaceInvalid"] = false
+	spec["stepTimeout"] = "90s"
+	steps := spec["run"].([]any)
+	steps[2] = map[string]any{"wait": "3s"}
+	steps[4] = map[string]any{"waitUntil": map[string]any{"condition": "converged", "then": "3s", "limit": "2m"}}
 	return obj
 }
 
@@ -75,18 +119,22 @@ func TestK3dRollout(t *testing.T) {
 	for i := range 3 {
 		nodes = append(nodes, fmt.Sprintf("k3d-%s-agent-%d", cluster, i))
 	}
+	edges := map[string]routers.Router{}
+	for _, node := range nodes {
+		edges[node] = k3dRouter(node)
+	}
 	folder := t.TempDir()
 	done := make(chan error, 1)
 	go func() {
 		done <- serve(ctx, cfg, folder, func(dir, uid string, spec engine.Spec) engine.Lab {
-			return &rollout.Lab{Lab: standInLab{}, Nodes: nodes, Spec: spec, Folder: dir, UID: uid, ManifestDir: "../manifests", API: kube,
+			return &rollout.Lab{Lab: routers.NewLab(dir, uid, spec.Record, edges), Nodes: nodes, Spec: spec, Folder: dir, UID: uid, ManifestDir: "../manifests", API: kube,
 				Resolve: func(ctx context.Context, tag string) (registry.Image, error) {
 					return registry.Image{Reference: strings.Replace(tag, "registry.cloud:5000", "test.invalid/"+cluster, 1)}, nil
 				},
 				Prepare: func(context.Context, engine.Attempt, map[string]registry.Image) error { return nil }}
 		})
 	}()
-	obj := rolloutCampaign()
+	obj := shortCampaign(t)
 	if err := api.Create(ctx, obj); err != nil {
 		t.Fatal(err)
 	}
@@ -115,22 +163,17 @@ func TestK3dRollout(t *testing.T) {
 func checkRollouts(t *testing.T, folder string, obj *unstructured.Unstructured, nodes []string) {
 	t.Helper()
 	for attempt := 1; attempt <= 2; attempt++ {
-		path := filepath.Join(folder, "rollout-"+string(obj.GetUID()), fmt.Sprintf("%s-%d", obj.GetUID(), attempt), "convergence.json")
+		path := filepath.Join(folder, obj.GetName()+"-"+string(obj.GetUID()), fmt.Sprintf("%s-%d", obj.GetUID(), attempt), "convergence.json")
 		data, err := os.ReadFile(path)
 		var result struct{ First map[string]time.Time }
 		if err != nil || json.Unmarshal(data, &result) != nil || len(result.First) != len(nodes) {
 			t.Errorf("attempt %d did not converge: %s %v", attempt, data, err)
 		}
 	}
-	for _, node := range nodes {
-		for attempt := 1; attempt <= 2; attempt++ {
-			log := fmt.Sprintf("/root/measure/client/client-%s-%d-%s.jsonl", obj.GetUID(), attempt, node)
-			data, err := exec.CommandContext(t.Context(), "docker", "exec", node, "cat", log).Output()
-			for _, part := range []string{`"version":"v1"`, `"version":"v2"`, `"final":true`} {
-				if err != nil || !strings.Contains(string(data), part) {
-					t.Errorf("%s missing %s: %v", log, part, err)
-				}
-			}
-		}
+	database := filepath.Join(folder, obj.GetName()+"-"+string(obj.GetUID()), "campaign.duckdb")
+	query := `SELECT (FROM attempts SELECT count(*) WHERE valid), (FROM counts SELECT count(*) WHERE slots=completed AND dropped=0 AND missed=0), (FROM (SELECT run,client FROM requests WHERE outcome='answer' GROUP BY ALL HAVING count(DISTINCT version)=2) SELECT count(*)), (FROM switches SELECT count(*)),(FROM api SELECT count(DISTINCT source));`
+	rows, err := exec.CommandContext(t.Context(), "duckdb", "-no-agent", "-csv", "-noheader", database, query).CombinedOutput()
+	if err != nil || strings.TrimSpace(string(rows)) != "2,6,6,18,3" {
+		t.Fatalf("expected two runs, six complete logs, six switches between versions, eighteen pairs and three API streams: %s %v", rows, err)
 	}
 }

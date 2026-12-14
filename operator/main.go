@@ -84,6 +84,9 @@ func main() {
 	}
 	err = serve(ctrl.SetupSignalHandler(), config, "/var/lib/testbed/campaigns", func(folder, uid string, spec engine.Spec) engine.Lab {
 		lab := routers.NewLab(folder, uid, spec.Record, nodes)
+		if spec.Shared.ConfigMap != "" {
+			lab.ReadClock = routers.CloudClock
+		}
 		return &rollout.Lab{Lab: testbed{Lab: lab, api: api}, API: kube, Nodes: slices.Sorted(maps.Keys(nodes)), Spec: spec, Folder: folder, UID: uid, ManifestDir: "/manifests", Resolve: registry.Resolve, Prepare: lab.Prepare}
 	})
 	if err != nil {

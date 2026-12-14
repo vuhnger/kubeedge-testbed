@@ -49,14 +49,43 @@ Grafana runs at http://100.75.126.113:3000.
 
 ## Run a campaign
 
-The idle baseline needs the routers free of web, client and node-exporter containers. Use the cloud-only dashboard during measurement. On the Pi, run these commands in the repository.
+Run campaigns on the Pi from the repository. Start with no web or client workloads. [Remove the demo](docs/setup.md) if you deployed it. Switch the dashboard to the Pi so node-exporter stops on the routers. The operator checks for one EdgeMesh agent and no other running containers on each router.
+
+### Idle baseline
 
 ```sh
+cloud/dashboard up
 kubectl apply -k experiments/idle-baseline
 kubectl get campaigns -w
 ```
 
 The operator records resources and EdgeCore logs for ten minutes. Check the valid and invalid counts at completion. The status field `.folder` points to the journal, raw logs and `campaign.duckdb`. Give a new campaign a new name. Reapplying the same resource keeps its results.
+
+### Rollout pilot
+
+```sh
+cloud/dashboard up
+kubectl apply -k experiments/rollout-pilot
+kubectl get campaign rollout-pilot -w
+```
+
+[The pilot](experiments/rollout-pilot/campaign.yaml) runs two Deployments and two DaemonSets in seeded order. The operator pins the manifests and image digests, warms v1 and the client and checks that v2 is absent on each router. It waits for one Ready v1 pod per router, starts the clients and sends one patch after the steady window. A timeout after the patch is a result. A failed setup or measurement is recorded and replaced. Three consecutive invalid attempts block the campaign.
+
+The Pi needs a synchronised external reference. Each router must follow the Pi. The pilot requires the sum of the two [chrony error bounds](https://chrony-project.org/doc/latest/chronyc.html#tracking) to be below 10 ms for each pair, one tenth of the request interval. The operator waits before the run and checks again during collection. Inspect the raw clock readings and the journal if a check fails. The endpoints alone cannot rule out changes between readings.
+
+After completion, inspect every attempt before comparing variants.
+
+```sh
+folder=$(kubectl get campaign rollout-pilot -o jsonpath='{.status.folder}')
+duckdb -readonly "$folder/campaign.duckdb" 'SELECT * FROM attempts ORDER BY attempt'
+duckdb -readonly "$folder/campaign.duckdb" 'SELECT run, client, node, has_v1, t_conv, t_v2, delay_ms FROM switches ORDER BY run, client, node'
+```
+
+The switch is the first successful v2 send after the last v1 answer for the same client and serving node, within the steady start and cutoff. The delay is signed relative to first cloud convergence. Check coverage and timing ties before interpreting it. A missing switch stays null. For a sensitivity check, `last_v1_reply` estimates the latest v1 response from send time and latency. The `overlapping_reply` flag marks a response arriving after the qualifying v2 send. The `t_v2_after_reply` column gives the first subsequent v2 send using the response cutoff. The requests view distinguishes unsent slots from failed requests. The counts view reports lost records separately. The api, clocks and collector views or tables retain observations from the recorders.
+
+Keep pilot data separate from [warm-up](experiments/rollout-warmup/kustomization.yaml) and [measurement](experiments/rollout-measured/kustomization.yaml). Those campaigns use the same procedure with two and thirty runs per variant respectively. Restore router monitoring with `cloud/dashboard routers` after the last campaign.
+
+### Headlamp
 
 To view campaigns in Headlamp, forward the service through SSH and sign in with a short-lived viewer token. Run these commands on the Mac in separate terminals and open http://localhost:4466.
 
@@ -69,7 +98,7 @@ ssh root@100.75.126.113 kubectl -n testbed create token viewer
 
 - `ansible/` sets up the cloud node and the routers.
 - `router/` builds the router image.
-- `cloud/` has scripts that run on the cloud node: rollout and dashboard.
+- `cloud/` controls dashboard scope on the Pi.
 - `manifests/` has the Kubernetes manifests.
 - `web/` is the test service that the routers run.
 - `collector/` is the measurement collector on the routers, and `operator/` runs campaigns on the Pi.
