@@ -39,7 +39,16 @@ type requestRecord struct {
 	Error     *string `json:"error"`
 }
 
+type missedSlot struct {
+	Client  string    `json:"client"`
+	Seq     int64     `json:"seq"`
+	MonoMs  int64     `json:"mono_ms"`
+	Due     time.Time `json:"due"`
+	Outcome string    `json:"outcome"`
+}
+
 type finalRecord struct {
+	Missed    int64  `json:"missed"`
 	Client    string `json:"client"`
 	Final     bool   `json:"final"`
 	Slots     int64  `json:"slots"`
@@ -183,8 +192,7 @@ func (p *probe) run(ctx context.Context, interval time.Duration) error {
 		case inFlight <- struct{}{}:
 		default:
 			missed++
-			now := time.Now()
-			log.write(requestRecord{Client: p.client, Seq: slots, MonoMs: now.Sub(start).Milliseconds(), Sent: now.UTC().Format("2006-01-02T15:04:05.000Z"), LagMs: milliseconds(now.Sub(due)), Outcome: "dropped", Error: errorText(errors.New("request concurrency limit reached"))})
+			log.write(missedSlot{Client: p.client, Seq: slots, MonoMs: due.Sub(start).Milliseconds(), Due: due.UTC(), Outcome: "dropped"})
 			slots++
 			continue
 		}
@@ -198,7 +206,7 @@ func (p *probe) run(ctx context.Context, interval time.Duration) error {
 		slots++
 	}
 	requests.Wait()
-	counts := finalRecord{Client: p.client, Final: true, Slots: slots, Completed: completed.Load(), Dropped: missed + log.dropped.Load()}
+	counts := finalRecord{Client: p.client, Final: true, Slots: slots, Completed: completed.Load(), Missed: missed, Dropped: log.dropped.Load()}
 	return log.finish(counts, p.logDrainLimit)
 }
 

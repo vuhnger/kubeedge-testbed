@@ -30,6 +30,8 @@ func (clients) collect(ctx context.Context, r recording) error {
 }
 
 type clientRecord struct {
+	Missed                         int64
+	Due                            time.Time
 	Client                         string
 	Final                          bool
 	Slots, Completed, Dropped, Seq *int64
@@ -42,7 +44,13 @@ type clientRecord struct {
 }
 
 func (r clientRecord) valid() bool {
-	if r.Seq == nil || *r.Seq < 0 || r.Mono == nil || *r.Mono < 0 || r.Sent.IsZero() || r.Lag == nil || r.Latency == nil {
+	if r.Seq == nil || *r.Seq < 0 || r.Mono == nil || *r.Mono < 0 {
+		return false
+	}
+	if r.Outcome == "dropped" {
+		return !r.Due.IsZero() && r.Sent.IsZero() && r.Version == nil && r.Node == nil && r.Latency == nil
+	}
+	if r.Sent.IsZero() || r.Lag == nil || r.Latency == nil {
 		return false
 	}
 	switch r.Outcome {
@@ -63,7 +71,7 @@ func checkRequests(path, node string) error {
 	defer func() { _ = file.Close() }()
 	lines := bufio.NewScanner(file)
 	seen := map[int64]bool{}
-	var last int64
+	var last, missed int64
 	var drained bool
 	for lines.Scan() {
 		var r clientRecord
@@ -75,7 +83,7 @@ func checkRequests(path, node string) error {
 		}
 		if r.Final {
 			count := int64(len(seen))
-			drained = count > 0 && count == last+1 && r.Slots != nil && *r.Slots == count && r.Completed != nil && *r.Completed == count && r.Dropped != nil && *r.Dropped == 0
+			drained = count > missed && r.Missed == missed && count == last+1 && r.Slots != nil && *r.Slots == count && r.Completed != nil && *r.Completed == count-missed && r.Dropped != nil && *r.Dropped == 0
 			if !drained {
 				return errors.New("incomplete client counts")
 			}
@@ -83,6 +91,9 @@ func checkRequests(path, node string) error {
 		}
 		if !r.valid() || seen[*r.Seq] {
 			return errors.New("invalid or repeated request")
+		}
+		if r.Outcome == "dropped" {
+			missed++
 		}
 		last = max(last, *r.Seq)
 		seen[*r.Seq] = true

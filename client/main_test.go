@@ -432,7 +432,7 @@ func TestOverloadRecordsEveryMissedSlotWithoutStoppingOtherRequests(t *testing.T
 	}
 	rows := strings.Split(strings.TrimSpace(data.String()), "\n")
 	var final finalRecord
-	if err := json.Unmarshal([]byte(rows[len(rows)-1]), &final); err != nil || !final.Final || final.Dropped < 2 || final.Completed != int64(maxInFlight) || final.Slots != final.Completed+final.Dropped {
+	if err := json.Unmarshal([]byte(rows[len(rows)-1]), &final); err != nil || !final.Final || final.Missed < 2 || final.Dropped != 0 || final.Completed != int64(maxInFlight) || final.Slots != final.Completed+final.Missed {
 		t.Fatal(err, final)
 	}
 	seen := map[int64]bool{}
@@ -444,10 +444,14 @@ func TestOverloadRecordsEveryMissedSlotWithoutStoppingOtherRequests(t *testing.T
 		}
 		seen[r.Seq] = true
 		if r.Outcome == "dropped" {
+			var missed missedSlot
+			if err := json.Unmarshal([]byte(line), &missed); err != nil || missed.Due.IsZero() || r.Sent != "" {
+				t.Fatal("missed slot marked as sent", line)
+			}
 			dropped++
 		}
 	}
-	if int64(len(seen)) != final.Slots || dropped != final.Dropped {
+	if int64(len(seen)) != final.Slots || dropped != final.Missed {
 		t.Fatal(len(seen), dropped, final)
 	}
 }
