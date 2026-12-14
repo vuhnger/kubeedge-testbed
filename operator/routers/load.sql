@@ -1,5 +1,5 @@
-CREATE OR REPLACE TEMP MACRO read_collector(files) AS TABLE
-SELECT * FROM read_json(files, format = 'newline_delimited', columns = {
+CREATE OR REPLACE TEMP TABLE verified AS
+SELECT * FROM read_json(getvariable('collector_files'), format = 'newline_delimited', columns = {
 	run: 'VARCHAR',
 	node: 'VARCHAR',
 	seq: 'BIGINT',
@@ -14,10 +14,18 @@ SELECT * FROM read_json(files, format = 'newline_delimited', columns = {
 	self: 'STRUCT(utime BIGINT, stime BIGINT, rss_kb BIGINT)'
 });
 
-CREATE TABLE IF NOT EXISTS collector AS FROM read_collector(getvariable('collector_files')) LIMIT 0;
+BEGIN;
+CREATE TABLE IF NOT EXISTS collector AS FROM verified LIMIT 0;
 
-MERGE INTO collector AS stored
-USING read_collector(getvariable('collector_files')) AS sample
-ON stored.run = sample.run AND stored.node = sample.node AND stored.seq = sample.seq
-WHEN NOT MATCHED THEN INSERT
-WHEN NOT MATCHED BY SOURCE AND stored.run = getvariable('run') THEN DELETE;
+SET VARIABLE changed = (
+	SELECT EXISTS (
+		WITH stored AS (FROM collector WHERE run = getvariable('run'))
+		(FROM verified EXCEPT ALL FROM stored)
+		UNION ALL
+		(FROM stored EXCEPT ALL FROM verified)
+	)
+);
+
+DELETE FROM collector WHERE run = getvariable('run') AND getvariable('changed');
+INSERT INTO collector FROM verified WHERE getvariable('changed');
+COMMIT;

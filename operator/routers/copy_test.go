@@ -68,7 +68,7 @@ func TestCollectorImportRetriesWhenVerifiedFilesOrTheDatabaseChange(t *testing.T
 	add := func(node string) {
 		t.Helper()
 		path := filepath.Join(dir, "collector-uid-1-"+node+".jsonl")
-		row := fmt.Sprintf("{\"run\":\"uid-1\",\"node\":%q,\"seq\":0}\n", node)
+		row := fmt.Sprintf("{\"run\":\"uid-1\",\"node\":%q,\"seq\":0,\"mono_ms\":0}\n", node)
 		if err := os.WriteFile(path, []byte(row), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -123,4 +123,14 @@ func TestCollectorImportRetriesWhenVerifiedFilesOrTheDatabaseChange(t *testing.T
 		t.Fatal(err)
 	}
 	checkRows()
+	if output, err := exec.Command("duckdb", "-no-agent", database, "insert into collector (run,node,seq,mono_ms) values ('older','edge-1',0,800); update collector set mono_ms=900 where run='uid-1'").CombinedOutput(); err != nil {
+		t.Fatalf("%s %v", output, err)
+	}
+	if err := load(t.Context(), folder, "uid-1"); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := exec.Command("duckdb", "-no-agent", "-csv", "-noheader", database, "select run,count(*),sum(mono_ms) from collector group by run order by run").CombinedOutput()
+	if err != nil || string(rows) != "older,1,800\nuid-1,2,0\n" {
+		t.Fatalf("%s %v", rows, err)
+	}
 }
