@@ -59,6 +59,18 @@ func TestResumeCopiesOnlyTheVerifiedByteRange(t *testing.T) {
 	}
 }
 
+func writeCollectorFile(t *testing.T, dir, node, fields string) {
+	t.Helper()
+	path := filepath.Join(dir, "collector-uid-1-"+node+".jsonl")
+	row := "{" + fields + `,"ts":"2026-12-14T12:00:00Z","mono_ms":0}` + "\n"
+	if err := os.WriteFile(path, []byte(row), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path+".verified", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCollectorImportRetriesWhenVerifiedFilesOrTheDatabaseChange(t *testing.T) {
 	folder := t.TempDir()
 	dir := filepath.Join(folder, "uid-1")
@@ -67,14 +79,7 @@ func TestCollectorImportRetriesWhenVerifiedFilesOrTheDatabaseChange(t *testing.T
 	}
 	add := func(node string) {
 		t.Helper()
-		path := filepath.Join(dir, "collector-uid-1-"+node+".jsonl")
-		row := fmt.Sprintf("{\"run\":\"uid-1\",\"node\":%q,\"seq\":0,\"mono_ms\":0}\n", node)
-		if err := os.WriteFile(path, []byte(row), 0600); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path+".verified", nil, 0600); err != nil {
-			t.Fatal(err)
-		}
+		writeCollectorFile(t, dir, node, fmt.Sprintf(`"run":"uid-1","node":%q,"seq":0`, node))
 	}
 	if err := os.Mkdir(filepath.Join(dir, "imported"), 0700); err != nil {
 		t.Fatal(err)
@@ -144,5 +149,23 @@ func TestCollectorImportRetriesWhenVerifiedFilesOrTheDatabaseChange(t *testing.T
 	rows, err := exec.Command("duckdb", "-no-agent", "-csv", "-noheader", database, "select run,count(*),sum(mono_ms) from collector group by run order by run").CombinedOutput()
 	if err != nil || string(rows) != "older,1,800\nuid-1,2,0\n" {
 		t.Fatalf("%s %v", rows, err)
+	}
+}
+
+func TestCollectorImportRejectsSamplesDuckDBCannotIdentify(t *testing.T) {
+	for _, fields := range []string{
+		`"run":"uid-1","node":"edge-1","Seq":0`,
+		`"run":"uid-1","node":null,"seq":0`,
+		`"run":"another","node":"edge-1","seq":0`,
+	} {
+		folder := t.TempDir()
+		dir := filepath.Join(folder, "uid-1")
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		writeCollectorFile(t, dir, "edge-1", fields)
+		if err := load(t.Context(), folder, "uid-1"); err == nil {
+			t.Errorf("accepted %s", fields)
+		}
 	}
 }

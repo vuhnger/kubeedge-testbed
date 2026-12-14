@@ -14,6 +14,14 @@ SELECT * FROM read_json(getvariable('collector_files'), format = 'newline_delimi
 	self: 'STRUCT(utime BIGINT, stime BIGINT, rss_kb BIGINT)'
 });
 
+SELECT error('invalid collector sample')
+WHERE NOT EXISTS (FROM verified)
+   OR EXISTS (
+	SELECT 1 FROM verified
+	WHERE run IS DISTINCT FROM getvariable('run')
+	   OR node IS NULL OR seq IS NULL OR ts IS NULL OR mono_ms IS NULL
+   );
+
 BEGIN;
 CREATE TABLE IF NOT EXISTS collector AS FROM verified LIMIT 0;
 
@@ -36,5 +44,8 @@ WHERE stored.run = getvariable('run')
 
 INSERT INTO collector
 SELECT verified.* FROM verified
-SEMI JOIN changed_keys USING (run, node, seq);
+SEMI JOIN changed_keys AS changed
+  ON verified.run = changed.run
+ AND verified.node IS NOT DISTINCT FROM changed.node
+ AND verified.seq IS NOT DISTINCT FROM changed.seq;
 COMMIT;
