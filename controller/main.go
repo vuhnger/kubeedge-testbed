@@ -15,16 +15,23 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
-	kubeconfigPath    = "/etc/rancher/k3s/k3s.yaml"
-	collectorLogDir   = "/root/measure"
-	edgeCoreLogPath   = "/root/measure/edgecore.log"
-	collectorInitPath = "collector.init"
-	loadQueryPath     = "load.sql"
-	collectorSource   = "../collector"
-	listEdgeNodesPath = `{range .items[*]}{.metadata.name} {.status.addresses[?(@.type=="InternalIP")].address}{"\n"}{end}`
+	kubeconfigPath              = "/etc/rancher/k3s/k3s.yaml"
+	collectorLogDir             = "/root/measure"
+	edgeCoreLogPath             = "/root/measure/edgecore.log"
+	edgeCoreLoggingFlag         = "/root/measure/edgecore-logging"
+	edgeCoreLoggingStopping     = "/root/measure/edgecore-logging-stopping"
+	edgeCoreConnectedLine       = "Websocket connect to cloud access successful"
+	edgeCoreConnectLimit        = 120
+	edgeCoreLoggingHeldExitCode = 3
+	collectorInitPath           = "collector.init"
+	loadQueryPath               = "load.sql"
+	collectorSource             = "../collector"
+	repoRootFromController      = ".."
+	listEdgeNodesPath           = `{range .items[*]}{.metadata.name} {.status.addresses[?(@.type=="InternalIP")].address}{"\n"}{end}`
 )
 
 const installCollectorScript = `set -eu
@@ -49,6 +56,34 @@ fi`
 const stopCollectorScript = `set -eu
 /etc/init.d/collector stop
 while pidof collector > /dev/null; do sleep 1; done`
+
+var turnOnEdgeCoreLoggingScript = fmt.Sprintf(`set -eu
+if [ -e %[1]s ] || [ -e %[5]s ]; then
+	echo "another run has EdgeCore logging on, finish it first" >&2
+	exit %[6]d
+fi
+touch %[1]s
+: > %[2]s
+/etc/init.d/edgecore restart
+waited=0
+until grep -q %[3]s %[2]s; do
+	if [ "${waited}" -ge %[4]d ]; then
+		echo "EdgeCore did not reconnect to CloudCore within %[4]d s" >&2
+		exit 1
+	fi
+	sleep 1
+	waited=$((waited + 1))
+done`, quoteShell(edgeCoreLoggingFlag), quoteShell(edgeCoreLogPath), quoteShell(edgeCoreConnectedLine), edgeCoreConnectLimit,
+	quoteShell(edgeCoreLoggingStopping), edgeCoreLoggingHeldExitCode)
+
+var turnOffEdgeCoreLoggingScript = fmt.Sprintf(`set -eu
+if [ -e %[1]s ]; then
+	mv %[1]s %[3]s
+fi
+if [ -e %[3]s ]; then
+	/etc/init.d/edgecore restart
+	rm -f %[2]s %[3]s
+fi`, quoteShell(edgeCoreLoggingFlag), quoteShell(edgeCoreLogPath), quoteShell(edgeCoreLoggingStopping))
 
 var namePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
 
@@ -161,7 +196,11 @@ func edgeCoreOffsetPath(runDir string, node edgeNode) string {
 	return filepath.Join(runDir, "edgecore-offset-"+node.name)
 }
 
-func startCollectors(shell remoteShell, nodes []edgeNode, runDir, run string) error {
+func edgeCoreLoggingOffPath(runDir string, node edgeNode) string {
+	return filepath.Join(runDir, "edgecore-logging-off-"+node.name)
+}
+
+func checkRunCanStart(shell remoteShell, nodes []edgeNode, runDir, run string) error {
 	collected, err := filepath.Glob(filepath.Join(runDir, "collector-*.jsonl"))
 	if err != nil {
 		return err
@@ -173,6 +212,45 @@ func startCollectors(shell remoteShell, nodes []edgeNode, runDir, run string) er
 		if err := shell(node, checkNeutralStateScript, nil, os.Stderr); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func startRun(shell remoteShell, nodes []edgeNode, runDir, run string, waitForStart func()) error {
+	if err := checkRunCanStart(shell, nodes, runDir, run); err != nil {
+		return err
+	}
+	for turnedOn, node := range nodes {
+		if err := shell(node, turnOnEdgeCoreLoggingScript, nil, os.Stderr); err != nil {
+			if isHeldByAnotherRun(err) {
+				return errors.Join(err, turnOffEdgeCoreLogging(shell, nodes[:turnedOn]))
+			}
+			return errors.Join(err, turnOffEdgeCoreLogging(shell, nodes[:turnedOn+1]))
+		}
+	}
+	waitForStart()
+	if err := startCollectors(shell, nodes, runDir, run); err != nil {
+		return errors.Join(err, turnOffEdgeCoreLogging(shell, nodes))
+	}
+	return nil
+}
+
+func isHeldByAnotherRun(err error) bool {
+	var exitErr *exec.ExitError
+	return errors.As(err, &exitErr) && exitErr.ExitCode() == edgeCoreLoggingHeldExitCode
+}
+
+func turnOffEdgeCoreLogging(shell remoteShell, nodes []edgeNode) error {
+	var failures []error
+	for _, node := range nodes {
+		failures = append(failures, shell(node, turnOffEdgeCoreLoggingScript, nil, os.Stderr))
+	}
+	return errors.Join(failures...)
+}
+
+func startCollectors(shell remoteShell, nodes []edgeNode, runDir, run string) error {
+	if err := checkRunCanStart(shell, nodes, runDir, run); err != nil {
+		return err
 	}
 	if err := os.MkdirAll(runDir, 0o755); err != nil {
 		return err
@@ -271,7 +349,8 @@ func finishRun(shell remoteShell, nodes []edgeNode, runDir, run string) error {
 		if offsets[node], err = strconv.ParseInt(strings.TrimSpace(string(offsetText)), 10, 64); err != nil {
 			return err
 		}
-		if !isCopied(filepath.Join(runDir, collectorLogName(run, node))) || !isCopied(edgeCoreLogCopy(runDir, run, node)) {
+		if !isCopied(filepath.Join(runDir, collectorLogName(run, node))) || !isCopied(edgeCoreLogCopy(runDir, run, node)) ||
+			!isCopied(edgeCoreLoggingOffPath(runDir, node)) {
 			unfinished = append(unfinished, node)
 		}
 	}
@@ -289,6 +368,12 @@ func finishRun(shell remoteShell, nodes []edgeNode, runDir, run string) error {
 			return err
 		}
 		if err := fetchRange(shell, node, edgeCoreLogPath, offsets[node], edgeCoreLogCopy(runDir, run, node)); err != nil {
+			return err
+		}
+		if err := shell(node, turnOffEdgeCoreLoggingScript, nil, os.Stderr); err != nil {
+			return err
+		}
+		if err := os.WriteFile(edgeCoreLoggingOffPath(runDir, node), nil, 0o644); err != nil {
 			return err
 		}
 	}
@@ -330,26 +415,130 @@ func runCommand(arguments []string) error {
 	if len(arguments) == 1 && arguments[0] == "install" {
 		return installOnEdgeNodes()
 	}
+	if len(arguments) == 2 && arguments[0] == "schedule" {
+		return scheduleFromRepo(arguments[1])
+	}
+	if len(arguments) == 2 && arguments[0] == "follow" {
+		return followCampaign(arguments[1])
+	}
 	if len(arguments) != 3 || (arguments[0] != "start" && arguments[0] != "finish") {
-		return errors.New("usage: cloud/controller install | start <campaign> <run> | finish <campaign> <run>")
+		return errors.New("usage: cloud/controller install | schedule <campaign file> | follow <campaign> | start <campaign> <run> | finish <campaign> <run>")
 	}
 	campaign, run := arguments[1], arguments[2]
 	if !namePattern.MatchString(campaign) || !namePattern.MatchString(run) {
 		return errors.New("a campaign and a run are named with letters, digits, - and _")
 	}
-	home, err := os.UserHomeDir()
+	measureDir, err := measureDirectory()
 	if err != nil {
 		return err
 	}
-	campaignDir := filepath.Join(home, "measure", campaign)
+	campaignDir := filepath.Join(measureDir, campaign)
 	runDir := filepath.Join(campaignDir, run)
 	nodes, err := listEdgeNodes()
 	if err != nil {
 		return err
 	}
 	if arguments[0] == "start" {
-		return startCollectors(runOverSSH, nodes, runDir, run)
+		return startRun(runOverSSH, nodes, runDir, run, func() {})
 	}
+	return finishAndLoadRun(nodes, campaignDir, run)
+}
+
+func measureDirectory() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, "measure"), nil
+}
+
+func pathFromRepoRoot(path string) string {
+	if filepath.IsAbs(path) {
+		return path
+	}
+	return filepath.Join(repoRootFromController, path)
+}
+
+func scheduleFromRepo(schedulePath string) error {
+	measureDir, err := measureDirectory()
+	if err != nil {
+		return err
+	}
+	nodes, err := listEdgeNodes()
+	if err != nil {
+		return err
+	}
+	if err := checkRoutersAnswer(runOverSSH, nodes); err != nil {
+		return fmt.Errorf("the cloud node cannot log in to every router on its own key: %w", err)
+	}
+	return scheduleCampaign(pathFromRepoRoot(schedulePath), measureDir, enableCampaignUnit)
+}
+
+func checkRoutersAnswer(shell remoteShell, nodes []edgeNode) error {
+	var failures []error
+	for _, node := range nodes {
+		failures = append(failures, shell(node, "true", nil, os.Stderr))
+	}
+	return errors.Join(failures...)
+}
+
+func enableCampaignUnit(campaign string) error {
+	command := exec.Command("systemctl", "enable", "--now", "controller-follow@"+campaign+".service")
+	command.Stdout, command.Stderr = os.Stdout, os.Stderr
+	return command.Run()
+}
+
+func followCampaign(campaign string) error {
+	if !namePattern.MatchString(campaign) {
+		return errors.New("a campaign is named with letters, digits, - and _")
+	}
+	measureDir, err := measureDirectory()
+	if err != nil {
+		return err
+	}
+	campaignDir := filepath.Join(measureDir, campaign)
+	content, err := os.ReadFile(filepath.Join(campaignDir, "schedule.yaml"))
+	if err != nil {
+		return err
+	}
+	schedule, err := readSchedule(content)
+	if err != nil {
+		return err
+	}
+	steps := runSteps{
+		start: func(run string, waitForStart func()) error {
+			nodes, err := listEdgeNodes()
+			if err != nil {
+				return err
+			}
+			return startRun(runOverSSH, nodes, filepath.Join(campaignDir, run), run, waitForStart)
+		},
+		finish: func(run string) error {
+			nodes, err := listEdgeNodes()
+			if err != nil {
+				return err
+			}
+			return finishAndLoadRun(nodes, campaignDir, run)
+		},
+		abort: func(run string) error {
+			nodes, err := listEdgeNodes()
+			if err != nil {
+				return err
+			}
+			return errors.Join(abortStart(runOverSSH, nodes, filepath.Join(campaignDir, run), run), turnOffEdgeCoreLogging(runOverSSH, nodes))
+		},
+	}
+	return follow(campaignDir, schedule, steps, time.Now, sleepUntilWallClock)
+}
+
+func sleepUntilWallClock(moment time.Time) {
+	for remaining := time.Until(moment.Round(0)); remaining > 0; remaining = time.Until(moment.Round(0)) {
+		time.Sleep(min(remaining, time.Minute))
+	}
+}
+
+func finishAndLoadRun(nodes []edgeNode, campaignDir, run string) error {
+	runDir := filepath.Join(campaignDir, run)
 	if err := finishRun(runOverSSH, nodes, runDir, run); err != nil {
 		return err
 	}

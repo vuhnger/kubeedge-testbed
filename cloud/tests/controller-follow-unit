@@ -1,0 +1,20 @@
+#!/bin/sh
+set -eu
+
+repo="$(cd "$(dirname "$0")/../.." && pwd)"
+unit="${repo}/ansible/files/controller-follow@.service"
+
+fail() {
+	echo "$1" >&2
+	exit 1
+}
+
+[ -f "${unit}" ] || fail "ansible/files has no controller-follow@.service"
+grep -qx 'ExecStart=/root/kubeedge-testbed/cloud/controller follow %i' "${unit}" ||
+	fail "controller-follow@.service does not run cloud/controller follow for its campaign"
+grep -qx 'Restart=on-failure' "${unit}" ||
+	fail "controller-follow@.service does not restart after a failure"
+grep -qx 'WantedBy=multi-user.target' "${unit}" ||
+	fail "controller-follow@.service does not start again after a reboot"
+[ "$(yq '.[0].tasks[] | select(.["ansible.builtin.copy"].src == "files/controller-follow@.service") | .["ansible.builtin.copy"].dest' "${repo}/ansible/cloud.yaml")" = /etc/systemd/system/controller-follow@.service ] ||
+	fail "cloud.yaml does not install controller-follow@.service"
