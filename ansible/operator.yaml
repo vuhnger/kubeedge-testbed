@@ -25,6 +25,10 @@
     state: directory
     mode: "0755"
 
+- name: Check the chrony invocation visible to the operator
+  ansible.builtin.command: readlink /run/systemd/units/invocation:chrony.service
+  changed_when: false
+
 - name: Build the operator for the cloud node
   ansible.builtin.import_tasks: build.yaml
   vars:
@@ -53,7 +57,8 @@
 - name: Build and push the operator image
   ansible.builtin.shell: |
     set -eu
-    buildah build --layers --tag registry.cloud:5000/operator:{{ operator_revision }} .
+    buildah build --layers --force-rm --runtime /var/lib/rancher/k3s/data/current/bin/runc --network host \
+      --tag registry.cloud:5000/operator:{{ operator_revision }} .
     buildah push --tls-verify=false --digestfile ../operator.digest registry.cloud:5000/operator:{{ operator_revision }}
   args:
     chdir: "{{ cache_dir }}/operator"

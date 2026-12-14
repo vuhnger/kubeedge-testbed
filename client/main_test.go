@@ -471,3 +471,68 @@ func TestOverloadRecordsEveryMissedSlotWithoutStoppingOtherRequests(t *testing.T
 		t.Fatal(len(seen), dropped, final)
 	}
 }
+
+func TestExpiredSlotCannotUseAFreePermit(t *testing.T) {
+	permits := make(chan struct{}, 1)
+	if reserveRequest(t.Context(), permits, time.Now()) || len(permits) != 0 {
+		t.Fatal("admitted an expired request or leaked a permit")
+	}
+}
+
+type cancelOnReservation struct {
+	context.Context
+	permits <-chan struct{}
+	cancel  context.CancelFunc
+}
+
+func (c cancelOnReservation) Err() error {
+	if len(c.permits) > 0 {
+		c.cancel()
+	}
+	return c.Context.Err()
+}
+
+func TestCancellationOnReservationReleasesThePermit(t *testing.T) {
+	permits := make(chan struct{}, 1)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	schedule := cancelOnReservation{Context: ctx, permits: permits, cancel: cancel}
+	if reserveRequest(schedule, permits, time.Now().Add(time.Second)) || len(permits) != 0 || ctx.Err() != context.Canceled {
+		t.Fatal("expected cancellation after acquiring the permit and no permit left in use")
+	}
+}
+
+func TestBriefSaturationCanClearBeforeTheNextSlot(t *testing.T) {
+	busy := make(chan struct{}, 1)
+	busy <- struct{}{}
+	if reserveRequest(t.Context(), busy, time.Now().Add(-time.Second)) {
+		t.Fatal("overcommitted a full slot")
+	}
+	ready := make(chan bool, 1)
+	go func() { ready <- reserveRequest(t.Context(), busy, time.Now().Add(2*time.Second)) }()
+	<-busy
+	if !<-ready || len(busy) != 1 {
+		t.Fatal("lost request after a permit became available")
+	}
+}
+
+func TestShutdownBetweenSlotsDoesNotCountAsOverload(t *testing.T) {
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	var data bytes.Buffer
+	probe := newProbe("edge-1", "http://127.0.0.1", time.Second, &data)
+	next := func(ctx context.Context, due time.Time) bool {
+		if ctx.Err() != nil {
+			return false
+		}
+		stop()
+		return true
+	}
+	if err := probe.runSlots(ctx, 100*time.Millisecond, next); err != nil {
+		t.Fatal(err)
+	}
+	var final finalRecord
+	if err := json.Unmarshal(data.Bytes(), &final); err != nil || !final.Final || final.Slots != 0 || final.Missed != 0 {
+		t.Fatal(data.String(), err)
+	}
+}
