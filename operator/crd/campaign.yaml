@@ -48,8 +48,10 @@ spec:
                 (self.metadata.name.startsWith('rollout-pilot-calibration') &&
                 self.spec.repetitions == 2 && has(self.spec.shared) &&
                 has(self.spec.variants) && size(self.spec.variants) == 2 &&
-                self.spec.variants.exists(v, v.name == 'deployment' && has(v.workload)) &&
-                self.spec.variants.exists(v, v.name == 'daemonset' && has(v.workload)) &&
+                self.spec.variants.exists(v, v.name == 'deployment' && has(v.workload) &&
+                  v.workload.configMap == 'web-deployment') &&
+                self.spec.variants.exists(v, v.name == 'daemonset' && has(v.workload) &&
+                  v.workload.configMap == 'web-daemonset') &&
                 self.spec.run.exists(s, has(s.deploy)) && self.spec.run.exists(s, has(s.startClients)))
               message: Calibration requires a named pilot with two repetitions of Deployment and DaemonSet.
             - rule: size(self.metadata.name) <= 63

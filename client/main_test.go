@@ -479,18 +479,26 @@ func TestExpiredSlotCannotUseAFreePermit(t *testing.T) {
 	}
 }
 
-func TestCancelWhileWaitingLeavesThePermitAvailable(t *testing.T) {
+type cancelOnReservation struct {
+	context.Context
+	permits <-chan struct{}
+	cancel  context.CancelFunc
+}
+
+func (c cancelOnReservation) Err() error {
+	if len(c.permits) > 0 {
+		c.cancel()
+	}
+	return c.Context.Err()
+}
+
+func TestCancellationOnReservationReleasesThePermit(t *testing.T) {
 	permits := make(chan struct{}, 1)
-	for range 100 {
-		ctx, cancel := context.WithCancel(t.Context())
-		permits <- struct{}{}
-		ready := make(chan bool, 1)
-		go func() { ready <- reserveRequest(ctx, permits, time.Now().Add(time.Second)) }()
-		cancel()
-		<-permits
-		if <-ready || len(permits) != 0 {
-			t.Fatal("admitted a canceled request or leaked a permit")
-		}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	schedule := cancelOnReservation{Context: ctx, permits: permits, cancel: cancel}
+	if reserveRequest(schedule, permits, time.Now().Add(time.Second)) || len(permits) != 0 || ctx.Err() != context.Canceled {
+		t.Fatal("expected cancellation after acquiring the permit and no permit left in use")
 	}
 }
 

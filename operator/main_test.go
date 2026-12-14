@@ -80,12 +80,16 @@ func TestAdmissionRejectsInvalidCampaigns(t *testing.T) {
 	if err := api.Create(t.Context(), rollout, client.FieldValidation("Strict")); err != nil {
 		t.Fatal(err)
 	}
-	for _, field := range []string{"shared", "workload", "run"} {
+	for _, field := range []string{"shared", "workload", "run", "deployment", "daemonset"} {
 		incomplete := rolloutCampaign(t)
-		incomplete.SetName("rollout-pilot-calibration-missing-" + field)
+		incomplete.SetName("rollout-pilot-calibration-invalid-" + field)
 		fields := incomplete.Object["spec"].(map[string]any)
 		fields["calibrationOnly"] = true
 		switch field {
+		case "deployment", "daemonset":
+			for _, item := range fields["variants"].([]any) {
+				item.(map[string]any)["workload"] = map[string]any{"configMap": "web-" + field}
+			}
 		case "workload":
 			delete(fields["variants"].([]any)[0].(map[string]any), "workload")
 		case "run":
@@ -94,7 +98,7 @@ func TestAdmissionRejectsInvalidCampaigns(t *testing.T) {
 			delete(fields, field)
 		}
 		if err := api.Create(t.Context(), incomplete, client.FieldValidation("Strict")); err == nil {
-			t.Errorf("accepted calibration missing %s", field)
+			t.Errorf("accepted invalid calibration input %s", field)
 		}
 	}
 	pilot := rolloutCampaign(t)
