@@ -1,0 +1,13 @@
+[Unit]
+Description=Measurement campaign %i on its schedule
+After=network-online.target k3s.service
+Wants=network-online.target
+
+[Service]
+User=root
+ExecStart=/root/kubeedge-testbed/cloud/controller follow %i
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

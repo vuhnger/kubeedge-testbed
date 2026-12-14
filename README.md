@@ -39,6 +39,16 @@ ssh root@100.75.126.113 kubeedge-testbed/cloud/dashboard up
 
 Grafana runs at http://100.75.126.113:3000.
 
+## Run a campaign
+
+A campaign file lists dated runs, as in `experiments/example.yaml`. Times are Oslo time. Copy the repo to the cloud node, then schedule the campaign:
+
+```sh
+ssh root@100.75.126.113 kubeedge-testbed/cloud/controller schedule experiments/example.yaml
+```
+
+A systemd unit on the cloud node then starts and finishes each run at its times. EdgeCore on the routers logs only during a run. The cloud node records each run as started, finished or missed, with the cause, in `~/measure/<campaign>/runs.jsonl`. Follow it with `journalctl -u controller-follow@<campaign>`.
+
 ## Folders
 
 - `ansible/` sets up the cloud node and the routers.

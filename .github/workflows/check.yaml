@@ -17,8 +17,11 @@ jobs:
         with:
           go-version-file: web/go.mod
           cache: false
-      - run: shellcheck results/collect-soak.sh results/import-soak.sh cloud/rollout cloud/dashboard cloud/tests/dashboard-scope cloud/controller router/files/usr/bin/install-to-disk router/files/etc/uci-defaults/99-testbed router/write-stick.sh
+      - run: shellcheck results/collect-soak.sh results/import-soak.sh cloud/rollout cloud/dashboard cloud/tests/dashboard-scope cloud/tests/controller-follow-unit cloud/controller router/files/usr/bin/install-to-disk router/files/etc/uci-defaults/99-testbed router/write-stick.sh
+      - run: shellcheck --external-sources --exclude=SC1091,SC2034,SC2329 router/tests/edgecore-log-switch
       - run: cloud/tests/dashboard-scope
+      - run: cloud/tests/controller-follow-unit
+      - run: router/tests/edgecore-log-switch
       - name: install duckdb
         run: |
           curl -sfL -o "${RUNNER_TEMP}/duckdb.tar.gz" "https://github.com/duckdb/duckdb/releases/download/$(yq '.duckdb.version' versions.yaml)/duckdb-cli-linux-amd64.tar.gz"

@@ -428,6 +428,37 @@ func TestStartCollectorsStopsTheStartedCollectorsWhenALaterOneFails(t *testing.T
 	}
 }
 
+func TestStartCollectorsTurnsOnEdgeCoreLoggingBeforeTheCollector(t *testing.T) {
+	runDir := filepath.Join(t.TempDir(), "r001")
+	var steps []string
+	recordSteps := func(node edgeNode, script string, _ io.Reader, stdout io.Writer) error {
+		switch {
+		case script == checkNeutralStateScript:
+			steps = append(steps, "check "+node.name)
+		case strings.Contains(script, "touch '/root/measure/edgecore-logging'") &&
+			strings.Contains(script, ": > '/root/measure/edgecore.log'") &&
+			strings.Contains(script, "/etc/init.d/edgecore restart") &&
+			strings.Contains(script, "Websocket connect to cloud access successful"):
+			steps = append(steps, "logging on "+node.name)
+		case strings.Contains(script, "/etc/init.d/collector start 'r001'"):
+			steps = append(steps, "collector "+node.name)
+			io.WriteString(stdout, "1234\n")
+		default:
+			steps = append(steps, "other "+node.name)
+		}
+		return nil
+	}
+	waitForStart := func() { steps = append(steps, "start time") }
+	if err := startRun(recordSteps, []edgeNode{edge1, edge2}, runDir, "r001", waitForStart); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"check edge-1", "check edge-2", "logging on edge-1", "logging on edge-2", "start time",
+		"check edge-1", "check edge-2", "collector edge-1", "collector edge-2"}
+	if !reflect.DeepEqual(steps, want) {
+		t.Errorf("start does not turn on EdgeCore logging before the collector: steps = %v, want %v", steps, want)
+	}
+}
+
 func TestFinishRunRefusesARunThatWasNotStarted(t *testing.T) {
 	if err := finishRun(failOnUse(t), []edgeNode{edge1}, t.TempDir(), "r001"); err == nil {
 		t.Error("a run without a start gave no error")
@@ -479,5 +510,108 @@ func TestLoadRunFailsOnALineThatIsNotARecord(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "collector-r001-edge-1.jsonl"), `{"run":"r001","seq":"not a number"}`+"\n")
 	if err := loadRun(filepath.Join(dir, "pilot.duckdb"), "r001", filepath.Join(dir, "collector-r001-*.jsonl"), io.Discard); err == nil {
 		t.Error("a line with a wrong type gave no error")
+	}
+}
+
+func TestFinishRunTurnsOffEdgeCoreLoggingAfterTheCopy(t *testing.T) {
+	nodeDir, runDir := t.TempDir(), t.TempDir()
+	writeFile(t, filepath.Join(nodeDir, "collector-r001-edge-1.jsonl"), fmt.Sprintf(documentedRecord, "r001", "edge-1", 0))
+	writeFile(t, filepath.Join(nodeDir, "edgecore.log"), "reconnected\nduring the run\n")
+	writeFile(t, filepath.Join(nodeDir, "edgecore-logging"), "")
+	writeFile(t, edgeCoreOffsetPath(runDir, edge1), fmt.Sprintln(len("reconnected\n")))
+	restarts := 0
+	runInNodeDir := func(node edgeNode, script string, stdin io.Reader, stdout io.Writer) error {
+		if script == stopCollectorScript {
+			return nil
+		}
+		if strings.Contains(script, "/etc/init.d/edgecore restart") {
+			if _, err := os.Stat(filepath.Join(runDir, "edgecore-r001-edge-1.log")); err != nil {
+				t.Errorf("EdgeCore restarted before its log was copied: %v", err)
+			}
+			restarts++
+			script = strings.ReplaceAll(script, "/etc/init.d/edgecore restart", ":")
+		}
+		return runLocally(node, strings.ReplaceAll(script, collectorLogDir, nodeDir), stdin, stdout)
+	}
+	if err := finishRun(runInNodeDir, []edgeNode{edge1}, runDir, "r001"); err != nil {
+		t.Fatal(err)
+	}
+	_, flagErr := os.Stat(filepath.Join(nodeDir, "edgecore-logging"))
+	_, logErr := os.Stat(filepath.Join(nodeDir, "edgecore.log"))
+	if restarts != 1 || !os.IsNotExist(flagErr) || !os.IsNotExist(logErr) {
+		t.Errorf("finish does not turn off EdgeCore logging after the copy: %d restarts, flag %v, log %v", restarts, flagErr, logErr)
+	}
+	if got := readFile(t, filepath.Join(runDir, "edgecore-r001-edge-1.log")); got != "during the run\n" {
+		t.Errorf("EdgeCore log = %q", got)
+	}
+	if err := finishRun(failOnUse(t), []edgeNode{edge1}, runDir, "r001"); err != nil {
+		t.Fatalf("finishing a finished run again: %v", err)
+	}
+}
+
+func TestAbortStartTurnsOffEdgeCoreLogging(t *testing.T) {
+	runDir := filepath.Join(t.TempDir(), "r001")
+	var loggingOff []string
+	failCollectorOnEdge2 := func(node edgeNode, script string, _ io.Reader, stdout io.Writer) error {
+		switch {
+		case script == turnOffEdgeCoreLoggingScript:
+			loggingOff = append(loggingOff, node.name)
+		case strings.Contains(script, "/etc/init.d/collector start") && node == edge2:
+			return errors.New("exit status 1")
+		case strings.Contains(script, "/etc/init.d/collector start"):
+			io.WriteString(stdout, "1234\n")
+		}
+		return nil
+	}
+	if err := startRun(failCollectorOnEdge2, []edgeNode{edge1, edge2}, runDir, "r001", func() {}); err == nil {
+		t.Error("a collector that does not start gave no error")
+	}
+	if want := []string{"edge-1", "edge-2"}; !reflect.DeepEqual(loggingOff, want) {
+		t.Errorf("a failed start leaves EdgeCore logging on: logging turned off on %v, want %v", loggingOff, want)
+	}
+}
+
+const standInEdgeCoreRestart = `{
+	if [ -e /root/measure/edgecore-logging ]; then echo flag; else echo no flag; fi
+	cat /root/measure/edgecore.log
+} > /root/measure/at-restart
+if [ -e /root/measure/edgecore-logging ]; then
+	echo 'I1214 10:08:07.088142 3076 websocket.go:93] Websocket connect to cloud access successful' >> /root/measure/edgecore.log
+fi`
+
+func runOnStandInRouter(t *testing.T, nodeDir, script, restart string) error {
+	t.Helper()
+	script = strings.ReplaceAll(script, "/etc/init.d/edgecore restart", restart)
+	script = strings.ReplaceAll(script, "sleep 1", ":")
+	return runLocally(edge1, strings.ReplaceAll(script, collectorLogDir, nodeDir), nil, io.Discard)
+}
+
+func TestTurnOnEdgeCoreLoggingRestartsWithTheFlagOnAnEmptyLog(t *testing.T) {
+	nodeDir := t.TempDir()
+	writeFile(t, filepath.Join(nodeDir, "edgecore.log"), "earlier run\n")
+	err := runOnStandInRouter(t, nodeDir, turnOnEdgeCoreLoggingScript, standInEdgeCoreRestart)
+	atRestart, _ := os.ReadFile(filepath.Join(nodeDir, "at-restart"))
+	if err != nil || string(atRestart) != "flag\n" {
+		t.Errorf("turn-on restarted EdgeCore without the logging flag or onto the earlier log: error %v, at restart %q", err, atRestart)
+	}
+	if err := runOnStandInRouter(t, t.TempDir(), turnOnEdgeCoreLoggingScript, ":"); err == nil {
+		t.Error("turn-on succeeded although EdgeCore never logged its reconnection line")
+	}
+}
+
+func TestTurnOffEdgeCoreLoggingRetriesAFailedRestart(t *testing.T) {
+	nodeDir := t.TempDir()
+	writeFile(t, filepath.Join(nodeDir, "edgecore-logging"), "")
+	writeFile(t, filepath.Join(nodeDir, "edgecore.log"), "during the run\n")
+	if err := runOnStandInRouter(t, nodeDir, turnOffEdgeCoreLoggingScript, "false"); err == nil {
+		t.Error("a failed EdgeCore restart gave no error")
+	}
+	if err := runOnStandInRouter(t, nodeDir, turnOffEdgeCoreLoggingScript, standInEdgeCoreRestart); err != nil {
+		t.Fatal(err)
+	}
+	atRestart, _ := os.ReadFile(filepath.Join(nodeDir, "at-restart"))
+	_, logErr := os.Stat(filepath.Join(nodeDir, "edgecore.log"))
+	if string(atRestart) != "no flag\nduring the run\n" || !os.IsNotExist(logErr) {
+		t.Errorf("turn-off did not restart EdgeCore without the flag after a failed restart: at restart %q, log %v", atRestart, logErr)
 	}
 }

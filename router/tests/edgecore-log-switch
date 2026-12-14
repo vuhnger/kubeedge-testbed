@@ -1,0 +1,44 @@
+#!/bin/sh
+set -eu
+
+repo="$(cd "$(dirname "$0")/../.." && pwd)"
+work="$(mktemp -d)"
+trap 'rm -rf "${work}"' EXIT
+
+fail() {
+	echo "$1" >&2
+	exit 1
+}
+
+printf '#!/bin/sh\necho "edgecore line" >&2\n' > "${work}/edgecore"
+chmod 755 "${work}/edgecore"
+
+start_edgecore() {
+	(
+		mkdir() { :; }
+		procd_open_instance() { :; }
+		procd_close_instance() { :; }
+		procd_set_param() {
+			[ "$1" = command ] || return 0
+			shift
+			printf '%s\n' "$3" > "${work}/command"
+		}
+		. "${repo}/router/files/etc/init.d/edgecore"
+		CONFIG_FILE="${work}/edgecore.yaml"
+		MEASURE_DIR="${work}"
+		: > "${CONFIG_FILE}"
+		start_service
+	)
+	sed "s|/usr/bin/edgecore|${work}/edgecore|" "${work}/command" > "${work}/command.sh"
+	sh "${work}/command.sh" 2> "${work}/stderr" || :
+}
+
+start_edgecore
+[ ! -s "${work}/edgecore.log" ] && [ ! -s "${work}/stderr" ] ||
+	fail "EdgeCore logs while logging is off: $(cat "${work}/edgecore.log" "${work}/stderr")"
+
+: > "${work}/edgecore-logging"
+echo "earlier line" > "${work}/edgecore.log"
+start_edgecore
+[ "$(cat "${work}/edgecore.log")" = "earlier line
+edgecore line" ] || fail "EdgeCore does not append to its log while logging is on: $(cat "${work}/edgecore.log")"
