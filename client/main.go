@@ -22,6 +22,7 @@ import (
 const (
 	answerBodyLimit    = 4096
 	pendingRecordLimit = 600
+	logDrainLimit      = 5 * time.Second
 )
 
 type requestRecord struct {
@@ -41,6 +42,7 @@ type finalRecord struct {
 	Final     bool   `json:"final"`
 	Slots     int64  `json:"slots"`
 	Completed int64  `json:"completed"`
+	Dropped   int64  `json:"dropped"`
 }
 
 type webAnswer struct {
@@ -55,6 +57,7 @@ type probe struct {
 	http               *http.Client
 	log                io.Writer
 	pendingRecordLimit int
+	logDrainLimit      time.Duration
 }
 
 func newProbe(client, url string, deadline time.Duration, log io.Writer) *probe {
@@ -70,6 +73,7 @@ func newProbe(client, url string, deadline time.Duration, log io.Writer) *probe 
 		},
 		log:                log,
 		pendingRecordLimit: pendingRecordLimit,
+		logDrainLimit:      logDrainLimit,
 	}
 }
 
@@ -180,8 +184,8 @@ func (p *probe) run(ctx context.Context, interval time.Duration) error {
 		slots++
 	}
 	requests.Wait()
-	log.write(finalRecord{Client: p.client, Final: true, Slots: slots, Completed: completed.Load()})
-	return log.close()
+	counts := finalRecord{Client: p.client, Final: true, Slots: slots, Completed: completed.Load(), Dropped: log.dropped.Load()}
+	return log.finish(counts, p.logDrainLimit)
 }
 
 func sleepUntil(ctx context.Context, due time.Time) bool {
@@ -200,6 +204,7 @@ func sleepUntil(ctx context.Context, due time.Time) bool {
 
 type requestLog struct {
 	records chan any
+	dropped atomic.Int64
 	failed  func()
 	failure sync.Once
 	err     error
@@ -215,11 +220,10 @@ func startRequestLog(destination io.Writer, pendingLimit int, flushPeriod time.D
 func (l *requestLog) write(record any) {
 	select {
 	case l.records <- record:
-		return
 	default:
+		l.dropped.Add(1)
+		l.fail(fmt.Errorf("the log fell %d records behind", cap(l.records)))
 	}
-	l.fail(fmt.Errorf("the log fell %d records behind", cap(l.records)))
-	l.records <- record
 }
 
 func (l *requestLog) fail(err error) {
@@ -257,10 +261,21 @@ func (l *requestLog) writeUntilClosed(writer *bufio.Writer, flushPeriod time.Dur
 	}
 }
 
-func (l *requestLog) close() error {
+func (l *requestLog) finish(last any, limit time.Duration) error {
+	deadline := time.After(limit)
+	unfinished := fmt.Errorf("the log did not finish writing within %v", limit)
+	select {
+	case l.records <- last:
+	case <-deadline:
+		return unfinished
+	}
 	close(l.records)
-	<-l.done
-	return l.err
+	select {
+	case <-l.done:
+		return l.err
+	case <-deadline:
+		return unfinished
+	}
 }
 
 func main() {

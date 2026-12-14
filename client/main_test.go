@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -297,22 +298,26 @@ func TestRunWritesCompletedRequestsWithinASecondWhileRunning(t *testing.T) {
 	}
 }
 
-type hangingWriter struct{ release chan struct{} }
+type hangingWriter struct {
+	release chan struct{}
+	then    io.Writer
+}
 
 func (w hangingWriter) Write(p []byte) (int, error) {
 	<-w.release
-	return len(p), nil
+	return w.then.Write(p)
 }
 
-func TestRunStopsSendingWhenTheLogHangsAndReportsIt(t *testing.T) {
+func TestRunStopsSendingWhenTheLogHangsAndCountsTheRecordsItDropped(t *testing.T) {
 	var requests atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requests.Add(1)
 		_, _ = w.Write([]byte(`{"version": "v1", "node": "edge-1"}`))
 	}))
 	defer server.Close()
-	log := hangingWriter{release: make(chan struct{})}
-	probe := newProbe("client-1", server.URL, 2*time.Second, log)
+	release := make(chan struct{})
+	var log lockedBuffer
+	probe := newProbe("client-1", server.URL, 2*time.Second, hangingWriter{release: release, then: &log})
 	probe.pendingRecordLimit = 5
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -321,7 +326,7 @@ func TestRunStopsSendingWhenTheLogHangsAndReportsIt(t *testing.T) {
 
 	time.Sleep(1500 * time.Millisecond)
 	sent := requests.Load()
-	close(log.release)
+	close(release)
 	err := <-done
 
 	if sent > 40 {
@@ -329,5 +334,52 @@ func TestRunStopsSendingWhenTheLogHangsAndReportsIt(t *testing.T) {
 	}
 	if err == nil || !strings.Contains(err.Error(), "5 records") {
 		t.Fatalf("run returned %v, want an error saying the log fell 5 records behind", err)
+	}
+	var counts finalRecord
+	lines := strings.Split(strings.TrimSpace(log.String()), "\n")
+	if jsonErr := json.Unmarshal([]byte(lines[len(lines)-1]), &counts); jsonErr != nil || !counts.Final {
+		t.Fatalf("last line %q, want the final counts", lines[len(lines)-1])
+	}
+	if counts.Dropped == 0 || counts.Completed != counts.Slots || int64(len(lines)-1)+counts.Dropped != counts.Completed {
+		t.Fatalf("counts %+v with %d request lines, want every completed request either written or counted as dropped", counts, len(lines)-1)
+	}
+}
+
+func TestRunGivesUpOnALogThatNeverFinishesWriting(t *testing.T) {
+	server := serveBody(`{"version": "v1", "node": "edge-1"}`)
+	defer server.Close()
+	release := make(chan struct{})
+	defer close(release)
+	probe := newProbe("client-1", server.URL, 2*time.Second, hangingWriter{release: release, then: io.Discard})
+	probe.logDrainLimit = 200 * time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	started := time.Now()
+
+	err := probe.run(ctx, 100*time.Millisecond)
+
+	if err == nil || !strings.Contains(err.Error(), "did not finish writing") {
+		t.Fatalf("run returned %v, want an error saying the log did not finish writing", err)
+	}
+	if elapsed := time.Since(started); elapsed > 2*time.Second {
+		t.Fatalf("run took %v, want it to give up 200 ms after stopping", elapsed)
+	}
+}
+
+func TestRunWritesTheFinalCountsEvenWhenTheQueueIsFullAtTheEnd(t *testing.T) {
+	server := serveBody(`{"version": "v1", "node": "edge-1"}`)
+	defer server.Close()
+	var log bytes.Buffer
+	probe := newProbe("client-1", server.URL, 2*time.Second, &log)
+	probe.pendingRecordLimit = 1
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+
+	if err := probe.run(ctx, 100*time.Millisecond); err != nil {
+		t.Fatalf("run returned %v, want no overload when the one request fits the queue", err)
+	}
+	lines := readLogLines(t, &log)
+	if len(lines) != 2 || lines[1]["final"] != true || lines[1]["dropped"] != 0.0 {
+		t.Fatalf("log %v, want one request and the final counts with nothing dropped", lines)
 	}
 }

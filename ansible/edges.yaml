@@ -231,7 +231,7 @@
 
     - name: Look for files in the client's log folder that user nobody does not own
       community.openwrt.command:
-        cmd: ls -lnRa /root/measure/client | awk 'NF > 4 && $NF != ".." && ($3 != 65534 || $4 != 65534)'
+        cmd: files=$(ls -lnRa /root/measure/client) && printf '%s\n' "$files" | awk 'NF > 4 && $NF != ".." && ($3 != 65534 || $4 != 65534)'
         uses_shell: true
       register: client_log_files_of_others
       changed_when: false
