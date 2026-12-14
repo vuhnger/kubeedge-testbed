@@ -285,3 +285,23 @@ func TestInvalidQueuedCampaignCannotClaimTheLab(t *testing.T) {
 		t.Fatal(obj)
 	}
 }
+
+func TestIdleWorkerPicksUpCampaignWithoutAWatchEvent(t *testing.T) {
+	obj := idle("missed")
+	api := fake.NewClientBuilder().WithStatusSubresource(obj).WithObjects(obj).Build()
+	worker := operator{api: api, root: t.TempDir(), wake: make(chan struct{}, 1), newLab: func(string, string, engine.Spec) engine.Lab { return standInLab{} }}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- worker.work(ctx) }()
+	err := wait.PollUntilContextCancel(ctx, 50*time.Millisecond, true, func(ctx context.Context) (bool, error) {
+		if err := api.Get(ctx, client.ObjectKeyFromObject(obj), obj); err != nil {
+			return false, err
+		}
+		return phase(obj) == "Done", nil
+	})
+	cancel()
+	if workErr := <-done; err != nil || workErr != nil {
+		t.Fatal(phase(obj), err, workErr)
+	}
+}
