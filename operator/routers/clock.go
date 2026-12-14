@@ -109,6 +109,13 @@ func (s *clockSet) check(previous map[string]clockReading, calibrationOnly bool)
 	if !ok || len(readings) < 2 {
 		return errors.New("missing cloud or router clocks")
 	}
+	s.MaxCombinedMS = 0
+	for name, r := range readings {
+		if name != "cloud" {
+			s.MaxCombinedMS = max(s.MaxCombinedMS, r.BoundMS+cloud.BoundMS)
+		}
+	}
+	s.OverLimit = s.MaxCombinedMS >= float64(clockLimit.Milliseconds())
 	for name, r := range readings {
 		if previous != nil {
 			before, ok := previous[name]
@@ -125,9 +132,7 @@ func (s *clockSet) check(previous map[string]clockReading, calibrationOnly bool)
 		if r.Source != "10.10.0.10" {
 			return fmt.Errorf("%s is not following the Pi", name)
 		}
-		s.MaxCombinedMS = max(s.MaxCombinedMS, r.BoundMS+cloud.BoundMS)
 	}
-	s.OverLimit = s.MaxCombinedMS >= float64(clockLimit.Milliseconds())
 	if s.OverLimit && !calibrationOnly {
 		return fmt.Errorf("combined clock allowance %.4fms", s.MaxCombinedMS)
 	}

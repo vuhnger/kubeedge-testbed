@@ -218,22 +218,18 @@ func (p *probe) runSlots(ctx context.Context, interval time.Duration, next func(
 }
 
 func reserveRequest(ctx context.Context, inFlight chan struct{}, next time.Time) bool {
-	if ctx.Err() != nil {
-		return false
-	}
-	select {
-	case inFlight <- struct{}{}:
-		return true
-	default:
-	}
 	until := time.Until(next)
-	if until <= 0 {
+	if until <= 0 || ctx.Err() != nil {
 		return false
 	}
 	timer := time.NewTimer(until)
 	defer timer.Stop()
 	select {
 	case inFlight <- struct{}{}:
+		if ctx.Err() != nil || !time.Now().Before(next) {
+			<-inFlight
+			return false
+		}
 		return true
 	case <-ctx.Done():
 		return false

@@ -119,6 +119,17 @@ func TestReadTheCurrentChronyInvocationWithoutOpeningTheControlSocket(t *testing
 	}
 }
 
+func TestRejectedSourceStillReportsTheWorstBound(t *testing.T) {
+	set := clockSet{Hosts: map[string]clockReading{
+		"cloud":  {BoundMS: 4},
+		"edge-1": {Source: "10.10.0.10", BoundMS: 2},
+		"edge-2": {Source: "other", BoundMS: 7},
+	}}
+	if err := set.check(nil, true); err == nil || !set.OverLimit || set.MaxCombinedMS != 11 {
+		t.Fatal(err, set)
+	}
+}
+
 func TestOnlyTheCombinedBoundCanBeFlaggedInCalibration(t *testing.T) {
 	node := &clockRouter{sample: strings.Replace(clockSample, ",0.004,", ",0.04,", 1)}
 	folder := t.TempDir()

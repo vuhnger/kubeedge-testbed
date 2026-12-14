@@ -472,6 +472,28 @@ func TestOverloadRecordsEveryMissedSlotWithoutStoppingOtherRequests(t *testing.T
 	}
 }
 
+func TestExpiredSlotCannotUseAFreePermit(t *testing.T) {
+	permits := make(chan struct{}, 1)
+	if reserveRequest(t.Context(), permits, time.Now()) || len(permits) != 0 {
+		t.Fatal("admitted an expired request or leaked a permit")
+	}
+}
+
+func TestCancelWhileWaitingLeavesThePermitAvailable(t *testing.T) {
+	permits := make(chan struct{}, 1)
+	for range 100 {
+		ctx, cancel := context.WithCancel(t.Context())
+		permits <- struct{}{}
+		ready := make(chan bool, 1)
+		go func() { ready <- reserveRequest(ctx, permits, time.Now().Add(time.Second)) }()
+		cancel()
+		<-permits
+		if <-ready || len(permits) != 0 {
+			t.Fatal("admitted a canceled request or leaked a permit")
+		}
+	}
+}
+
 func TestBriefSaturationCanClearBeforeTheNextSlot(t *testing.T) {
 	busy := make(chan struct{}, 1)
 	busy <- struct{}{}

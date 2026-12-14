@@ -80,6 +80,23 @@ func TestAdmissionRejectsInvalidCampaigns(t *testing.T) {
 	if err := api.Create(t.Context(), rollout, client.FieldValidation("Strict")); err != nil {
 		t.Fatal(err)
 	}
+	for _, field := range []string{"shared", "workload", "run"} {
+		incomplete := rolloutCampaign(t)
+		incomplete.SetName("rollout-pilot-calibration-missing-" + field)
+		fields := incomplete.Object["spec"].(map[string]any)
+		fields["calibrationOnly"] = true
+		switch field {
+		case "workload":
+			delete(fields["variants"].([]any)[0].(map[string]any), "workload")
+		case "run":
+			fields["run"] = []any{map[string]any{"wait": "1s"}}
+		default:
+			delete(fields, field)
+		}
+		if err := api.Create(t.Context(), incomplete, client.FieldValidation("Strict")); err == nil {
+			t.Errorf("accepted calibration missing %s", field)
+		}
+	}
 	pilot := rolloutCampaign(t)
 	pilot.SetName("rollout-pilot-calibration")
 	pilot.Object["spec"].(map[string]any)["calibrationOnly"] = true
