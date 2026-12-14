@@ -2,6 +2,7 @@ package routers
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/vuhnger/kubeedge-testbed/operator/engine"
@@ -21,9 +21,9 @@ import (
 const clockLimit = 10 * time.Millisecond
 
 type clockReading struct {
-	Start, Finish          time.Time
-	Raw, Boot, PID, Source string
-	BoundMS, OffsetMS      float64
+	Start, Finish             time.Time
+	Raw, Boot, Daemon, Source string
+	BoundMS, OffsetMS         float64
 }
 
 type clockSet struct {
@@ -46,7 +46,7 @@ func parseClock(raw string) (clockReading, error) {
 	if len(lines) < 5 || lines[0] == "" || lines[1] == "" {
 		return r, errors.New("missing clock identity or readings")
 	}
-	r.Boot, r.PID = lines[0], lines[1]
+	r.Boot, r.Daemon = lines[0], lines[1]
 	tracking := strings.Split(lines[2], ",")
 	if len(tracking) != 14 || tracking[13] != "Normal" {
 		return r, errors.New("chrony is not synchronised")
@@ -109,7 +109,7 @@ func checkClocks(readings, previous map[string]clockReading) error {
 	for name, r := range readings {
 		if previous != nil {
 			before, ok := previous[name]
-			if !ok || r.PID != before.PID || r.Boot != before.Boot {
+			if !ok || r.Daemon != before.Daemon || r.Boot != before.Boot {
 				return fmt.Errorf("%s: clock identity changed", name)
 			}
 			if name != "cloud" && math.Abs(r.OffsetMS-before.OffsetMS) > float64(clockLimit.Milliseconds()) {
@@ -129,25 +129,28 @@ func checkClocks(readings, previous map[string]clockReading) error {
 	return nil
 }
 
+func chronyInvocation(directory string) (string, error) {
+	id, err := os.Readlink(filepath.Join(directory, "invocation:chrony.service"))
+	if err != nil {
+		return "", err
+	}
+	if _, err := hex.DecodeString(id); err != nil || len(id) != 32 {
+		return "", errors.New("invalid chrony invocation ID")
+	}
+	return id, nil
+}
+
 func CloudClock(ctx context.Context) (string, error) {
 	boot, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
 	if err != nil {
 		return "", err
 	}
-	const file = "/run/chrony/chronyd.pid"
-	info, err := os.Stat(file)
-	if err != nil {
-		return "", err
-	}
-	if info.Sys().(*syscall.Stat_t).Nlink == 0 {
-		return "", errors.New("chrony PID file was replaced")
-	}
-	pid, err := os.ReadFile(file)
+	id, err := chronyInvocation("/run/host-units")
 	if err != nil {
 		return "", err
 	}
 	raw, err := exec.CommandContext(ctx, "chronyc", "-nc", "-h", "127.0.0.1", "-m", "tracking", "sources", "sourcestats").CombinedOutput()
-	return strings.TrimSpace(string(boot)) + "\n" + strings.TrimSpace(string(pid)) + "\n" + string(raw), err
+	return strings.TrimSpace(string(boot)) + "\n" + id + "\n" + string(raw), err
 }
 
 func readClock(ctx context.Context, read func(context.Context) (string, error)) (clockReading, error) {

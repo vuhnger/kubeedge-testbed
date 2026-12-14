@@ -35,7 +35,7 @@ CREATE OR REPLACE VIEW clocks AS
 SELECT run, name, host.key AS node, (host.value->>'Start')::TIMESTAMP_NS AS started,
        (host.value->>'Finish')::TIMESTAMP_NS AS finished, host.value->>'Source' AS source,
        (host.value->>'BoundMS')::DOUBLE AS bound_ms, (host.value->>'OffsetMS')::DOUBLE AS offset_ms,
-       host.value->>'Boot' AS boot, host.value->>'PID' AS pid, host.value->>'Raw' AS raw
+       host.value->>'Boot' AS boot, host.value->>'Daemon' AS daemon, host.value->>'Raw' AS raw
 FROM run_files, json_each(payload, '$.Hosts') AS host WHERE starts_with(name, 'clock-');
 
 CREATE OR REPLACE VIEW timing AS

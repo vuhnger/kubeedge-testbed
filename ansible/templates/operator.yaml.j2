@@ -44,8 +44,8 @@ spec:
               drop:
                 - ALL
           volumeMounts:
-            - name: chrony-run
-              mountPath: /run/chrony
+            - name: host-units
+              mountPath: /run/host-units
               readOnly: true
             - name: campaigns
               mountPath: /var/lib/testbed/campaigns
@@ -55,9 +55,9 @@ spec:
             - name: tmp
               mountPath: /tmp
       volumes:
-        - name: chrony-run
+        - name: host-units
           hostPath:
-            path: /run/chrony
+            path: /run/systemd/units
             type: Directory
         - name: campaigns
           hostPath:

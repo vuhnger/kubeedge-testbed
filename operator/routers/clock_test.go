@@ -42,7 +42,7 @@ func TestEveryPairMustStayWithinTheClockAllowance(t *testing.T) {
 		bad := r
 		switch problem {
 		case "daemon":
-			bad.PID = "124"
+			bad.Daemon = "124"
 		case "boot":
 			bad.Boot = "reboot"
 		case "skew":
@@ -96,5 +96,25 @@ func TestClockCheckKeepsARejectedReadingAndReusesPostRunEvidence(t *testing.T) {
 	node.sample = clockSample
 	if err := lab.after(t.Context(), a); err == nil {
 		t.Fatal("lost failed check during retry")
+	}
+}
+
+func TestReadTheCurrentChronyInvocationWithoutOpeningTheControlSocket(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "invocation:chrony.service")
+	if _, err := chronyInvocation(dir); err == nil {
+		t.Fatal("missing invocation accepted")
+	}
+	for _, id := range []string{"fbff81801cc441548b673adb74df26d2", "fecd81801cc441548b673adb74df26d2"} {
+		tmp := filepath.Join(dir, "new")
+		if err := os.Symlink(id, tmp); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(tmp, path); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := chronyInvocation(dir); err != nil || got != id {
+			t.Fatal(got, err)
+		}
 	}
 }
