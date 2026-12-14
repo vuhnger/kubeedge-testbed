@@ -277,3 +277,37 @@ func TestFollowRefusesAJournalWithACorruptLineBeforeTheLast(t *testing.T) {
 		t.Error("a journal with a corrupt line in the middle was accepted")
 	}
 }
+
+func TestFollowKeepsAFinishedRunFinishedWhenTheJournalLackedItsLastNewline(t *testing.T) {
+	campaignDir := t.TempDir()
+	writeFile(t, filepath.Join(campaignDir, journalName), `{"run":"r001","event":"started","time":"2026-12-15T12:00:00+01:00"}`)
+	schedule := readScheduleOrFail(t, `
+  - {name: r001, start: 2026-12-15 12:00, end: 2026-12-15 13:00}`)
+	for range 2 {
+		clock := &fakeClock{now: osloDecember15(t, 12, 30)}
+		var actions []string
+		if err := follow(campaignDir, schedule, recordRunSteps(clock, &actions), clock.read, clock.sleepUntil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, want := journalEvents(t, campaignDir), []string{"started r001", "finished r001"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("journal = %v, want %v", got, want)
+	}
+}
+
+func TestScheduleRefusesACampaignWhoseRunsOverlapAnotherCampaign(t *testing.T) {
+	sourceDir, measureDir := t.TempDir(), t.TempDir()
+	writeFile(t, filepath.Join(measureDir, "baseline", "schedule.yaml"),
+		"campaign: baseline\nruns:\n  - {name: r001, start: 2026-12-15 12:00, end: 2026-12-15 13:00}\n")
+	writeFile(t, filepath.Join(sourceDir, "close.yaml"),
+		"campaign: pilot\nruns:\n  - {name: r001, start: 2026-12-15 13:05, end: 2026-12-15 14:00}\n")
+	writeFile(t, filepath.Join(sourceDir, "later.yaml"),
+		"campaign: pilot\nruns:\n  - {name: r001, start: 2026-12-15 14:00, end: 2026-12-15 15:00}\n")
+	enable := func(string) error { return nil }
+	if err := scheduleCampaign(filepath.Join(sourceDir, "close.yaml"), measureDir, enable); err == nil {
+		t.Error("a run 5 minutes after a run of another campaign was accepted")
+	}
+	if err := scheduleCampaign(filepath.Join(sourceDir, "later.yaml"), measureDir, enable); err != nil {
+		t.Errorf("a run an hour after a run of another campaign was refused: %v", err)
+	}
+}

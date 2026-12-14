@@ -85,13 +85,46 @@ func readSchedule(content []byte) (campaignSchedule, error) {
 		}
 		schedule.runs = append(schedule.runs, scheduledRun{name: run.Name, start: start, end: end})
 	}
-	slices.SortFunc(schedule.runs, func(a, b scheduledRun) int { return a.start.Compare(b.start) })
-	for i := 1; i < len(schedule.runs); i++ {
-		if schedule.runs[i].start.Before(schedule.runs[i-1].end.Add(runTurnaround)) {
-			return campaignSchedule{}, fmt.Errorf("run %s starts less than %v after run %s ends", schedule.runs[i].name, runTurnaround, schedule.runs[i-1].name)
-		}
+	if err := checkRunsLeaveTurnaround(schedule.runs); err != nil {
+		return campaignSchedule{}, err
 	}
 	return schedule, nil
+}
+
+func checkRunsLeaveTurnaround(runs []scheduledRun) error {
+	byStart := slices.SortedFunc(slices.Values(runs), func(a, b scheduledRun) int { return a.start.Compare(b.start) })
+	for i := 1; i < len(byStart); i++ {
+		if byStart[i].start.Before(byStart[i-1].end.Add(runTurnaround)) {
+			return fmt.Errorf("run %s starts less than %v after run %s ends", byStart[i].name, runTurnaround, byStart[i-1].name)
+		}
+	}
+	return nil
+}
+
+func readOtherCampaignRuns(measureDir, campaign string) ([]scheduledRun, error) {
+	schedulePaths, err := filepath.Glob(filepath.Join(measureDir, "*", "schedule.yaml"))
+	if err != nil {
+		return nil, err
+	}
+	var runs []scheduledRun
+	for _, schedulePath := range schedulePaths {
+		content, err := os.ReadFile(schedulePath)
+		if err != nil {
+			return nil, err
+		}
+		other, err := readSchedule(content)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", schedulePath, err)
+		}
+		if other.campaign == campaign {
+			continue
+		}
+		for _, run := range other.runs {
+			run.name = other.campaign + "/" + run.name
+			runs = append(runs, run)
+		}
+	}
+	return runs, nil
 }
 
 func scheduleCampaign(schedulePath, measureDir string, enable func(campaign string) error) error {
@@ -103,12 +136,19 @@ func scheduleCampaign(schedulePath, measureDir string, enable func(campaign stri
 	if err != nil {
 		return fmt.Errorf("%s: %w", schedulePath, err)
 	}
+	otherRuns, err := readOtherCampaignRuns(measureDir, schedule.campaign)
+	if err != nil {
+		return err
+	}
+	if err := checkRunsLeaveTurnaround(slices.Concat(schedule.runs, otherRuns)); err != nil {
+		return fmt.Errorf("%s clashes with another campaign: %w", schedulePath, err)
+	}
 	campaignDir := filepath.Join(measureDir, schedule.campaign)
 	keptPath := filepath.Join(campaignDir, "schedule.yaml")
 	if err := os.MkdirAll(campaignDir, 0o755); err != nil {
 		return err
 	}
-	if err := writeNewFile(keptPath, content); err != nil && !errors.Is(err, fs.ErrExist) {
+	if err := publishNewFile(keptPath, content); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
 	kept, err := os.ReadFile(keptPath)
@@ -121,13 +161,17 @@ func scheduleCampaign(schedulePath, measureDir string, enable func(campaign stri
 	return enable(schedule.campaign)
 }
 
-func writeNewFile(path string, content []byte) error {
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+func publishNewFile(path string, content []byte) error {
+	unpublished, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*")
 	if err != nil {
 		return err
 	}
-	_, err = file.Write(content)
-	return errors.Join(err, file.Close())
+	_, err = unpublished.Write(content)
+	err = errors.Join(err, unpublished.Chmod(0o644), unpublished.Close())
+	if err == nil {
+		err = os.Link(unpublished.Name(), path)
+	}
+	return errors.Join(err, os.Remove(unpublished.Name()))
 }
 
 func appendJournal(campaignDir string, entry journalEntry) error {
@@ -135,12 +179,30 @@ func appendJournal(campaignDir string, entry journalEntry) error {
 	if err != nil {
 		return err
 	}
-	journal, err := os.OpenFile(filepath.Join(campaignDir, journalName), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	journal, err := os.OpenFile(filepath.Join(campaignDir, journalName), os.O_APPEND|os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
 		return err
 	}
-	_, err = journal.Write(append(line, '\n'))
+	endsInsideALine, err := isInsideALine(journal)
+	if err == nil && endsInsideALine {
+		line = append([]byte("\n"), line...)
+	}
+	if err == nil {
+		_, err = journal.Write(append(line, '\n'))
+	}
 	return errors.Join(err, journal.Close())
+}
+
+func isInsideALine(file *os.File) (bool, error) {
+	info, err := file.Stat()
+	if err != nil || info.Size() == 0 {
+		return false, err
+	}
+	lastByte := make([]byte, 1)
+	if _, err := file.ReadAt(lastByte, info.Size()-1); err != nil {
+		return false, err
+	}
+	return lastByte[0] != '\n', nil
 }
 
 func readLastEvents(campaignDir string) (map[string]string, error) {
