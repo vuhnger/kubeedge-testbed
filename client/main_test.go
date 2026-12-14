@@ -422,17 +422,26 @@ func TestOverloadRecordsEveryMissedSlotWithoutStoppingOtherRequests(t *testing.T
 	release := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-release }))
 	defer server.Close()
-	defer close(release)
-	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	var data bytes.Buffer
-	probe := newProbe("edge-1", server.URL, 400*time.Millisecond, &data)
-	if err := probe.run(ctx, time.Millisecond); err != nil {
+	probe := newProbe("edge-1", server.URL, 30*time.Second, &data)
+	const total = int64(maxInFlight) + 2
+	var slots int64
+	next := func(ctx context.Context, due time.Time) bool {
+		if slots == total || ctx.Err() != nil {
+			close(release)
+			return false
+		}
+		slots++
+		return true
+	}
+	if err := probe.runSlots(ctx, 100*time.Millisecond, next); err != nil {
 		t.Fatal(err)
 	}
 	rows := strings.Split(strings.TrimSpace(data.String()), "\n")
 	var final finalRecord
-	if err := json.Unmarshal([]byte(rows[len(rows)-1]), &final); err != nil || !final.Final || final.Missed < 2 || final.Dropped != 0 || final.Completed != int64(maxInFlight) || final.Slots != final.Completed+final.Missed {
+	if err := json.Unmarshal([]byte(rows[len(rows)-1]), &final); err != nil || !final.Final || final.Slots != total || final.Missed != 2 || final.Dropped != 0 || final.Completed != int64(maxInFlight) || final.Slots != final.Completed+final.Missed {
 		t.Fatal(err, final)
 	}
 	seen := map[int64]bool{}
@@ -445,7 +454,7 @@ func TestOverloadRecordsEveryMissedSlotWithoutStoppingOtherRequests(t *testing.T
 		seen[r.Seq] = true
 		if r.Outcome == "dropped" {
 			var missed missedSlot
-			if err := json.Unmarshal([]byte(line), &missed); err != nil || missed.Due.IsZero() || r.Sent != "" {
+			if err := json.Unmarshal([]byte(line), &missed); err != nil || missed.Due.IsZero() || missed.MonoMs != missed.Seq*100 || r.Sent != "" {
 				t.Fatal("missed slot marked as sent", line)
 			}
 			dropped++

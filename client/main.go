@@ -175,6 +175,10 @@ func milliseconds(duration time.Duration) float64 {
 }
 
 func (p *probe) run(ctx context.Context, interval time.Duration) error {
+	return p.runSlots(ctx, interval, sleepUntil)
+}
+
+func (p *probe) runSlots(ctx context.Context, interval time.Duration, next func(context.Context, time.Time) bool) error {
 	ctx, stopSending := context.WithCancel(ctx)
 	defer stopSending()
 	log := startRequestLog(p.log, p.pendingRecordLimit, time.Second, stopSending)
@@ -185,14 +189,15 @@ func (p *probe) run(ctx context.Context, interval time.Duration) error {
 	var slots, missed int64
 	for {
 		due := start.Add(time.Duration(slots) * interval)
-		if !sleepUntil(ctx, due) {
+		if !next(ctx, due) {
 			break
 		}
 		select {
 		case inFlight <- struct{}{}:
 		default:
 			missed++
-			log.write(missedSlot{Client: p.client, Seq: slots, MonoMs: due.Sub(start).Milliseconds(), Due: due.UTC(), Outcome: "dropped"})
+			now := time.Now()
+			log.write(missedSlot{Client: p.client, Seq: slots, MonoMs: due.Sub(start).Milliseconds(), Due: now.Add(due.Sub(now)).UTC(), Outcome: "dropped"})
 			slots++
 			continue
 		}
