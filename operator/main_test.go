@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/vuhnger/kubeedge-testbed/operator/engine"
+	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -16,6 +17,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 )
 
@@ -209,5 +211,51 @@ func TestHeadlampCanObserveCampaignsButCannotChangeThemOrReadSecrets(t *testing.
 		if !apierrors.IsForbidden(err) {
 			t.Fatalf("expected forbidden, got %v", err)
 		}
+	}
+}
+
+func TestHeadlampUsesTheViewerAndReservesResources(t *testing.T) {
+	file, err := os.Open("../manifests/operator/headlamp.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = file.Close() }()
+	var deployment apps.Deployment
+	if err := yaml.NewYAMLOrJSONDecoder(file, 4096).Decode(&deployment); err != nil {
+		t.Fatal(err)
+	}
+	pod := deployment.Spec.Template.Spec
+	if pod.ServiceAccountName != "viewer" {
+		t.Fatalf("unexpected Headlamp identity: %q", pod.ServiceAccountName)
+	}
+	resources := pod.Containers[0].Resources
+	for _, name := range []core.ResourceName{core.ResourceMemory, core.ResourceCPU, core.ResourceEphemeralStorage} {
+		amount := resources.Requests[name]
+		if amount.Sign() <= 0 {
+			t.Errorf("missing resource request for %s", name)
+		}
+	}
+	if resources.Limits.Memory().Cmp(*resources.Requests.Memory()) < 0 {
+		t.Fatal("memory limit below request")
+	}
+}
+
+func TestInvalidQueuedCampaignCannotClaimTheLab(t *testing.T) {
+	obj := idle("bad")
+	obj.Object["spec"].(map[string]any)["rest"] = "99999999999999999999h"
+	obj.Object["status"] = map[string]any{"phase": "Queued", "start": time.Now().UTC().Format(time.RFC3339Nano)}
+	valid := idle("valid")
+	valid.Object["status"] = map[string]any{"phase": "Queued", "start": time.Now().UTC().Format(time.RFC3339Nano)}
+	api := fake.NewClientBuilder().WithStatusSubresource(obj).WithObjects(obj, valid).Build()
+	worker := operator{api: api, root: t.TempDir()}
+	next, err := worker.next(t.Context())
+	if err != nil || next == nil || next.GetName() != valid.GetName() {
+		t.Fatalf("valid campaign did not start %v, %v", next, err)
+	}
+	if err := api.Get(t.Context(), client.ObjectKeyFromObject(obj), obj); err != nil {
+		t.Fatal(err)
+	}
+	if phase(obj) != "Blocked" || len(obj.GetFinalizers()) != 0 {
+		t.Fatal(obj)
 	}
 }

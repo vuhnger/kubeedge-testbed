@@ -101,17 +101,8 @@ func (r Runner) open(spec Spec) (*journal, error) {
 	} else if err := json.Unmarshal(data, &j.inputs); err != nil {
 		return nil, err
 	}
-	if len(j.Spec.Run) == 0 || j.Spec.Repetitions < 1 {
-		return nil, errors.New("expected steps and positive repetitions")
-	}
-	if _, err := j.Spec.steps(); err != nil {
+	if err := j.Spec.Validate(); err != nil {
 		return nil, err
-	}
-	if timeout, err := time.ParseDuration(j.Spec.StepTimeout); err != nil || timeout <= 0 {
-		return nil, errors.New("expected positive step timeout")
-	}
-	if rest, err := time.ParseDuration(j.Spec.Rest); err != nil || rest < 0 {
-		return nil, errors.New("expected nonnegative rest")
 	}
 	if errors.Is(err, fs.ErrNotExist) {
 		j.Order = j.Spec.order()

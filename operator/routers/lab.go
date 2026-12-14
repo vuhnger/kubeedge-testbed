@@ -73,15 +73,7 @@ func (l *Lab) each(a engine.Attempt, work func(recording) error) error {
 
 func (l *Lab) Reset(ctx context.Context, a engine.Attempt) error {
 	return l.each(a, func(r recording) error {
-		_, err := r.Command(ctx, `set -eu
-pidof edgecore >/dev/null
-grep -q ' 0A000A0A:2710 01 ' /proc/net/tcp
-running="$(crictl ps --name '^(web|client|node-exporter)$' -q)"
-[ -z "$running" ] || { echo "workload or node-exporter still running" >&2; exit 1; }
-if pidof collector >/dev/null || ls /root/measure/collector-*.jsonl >/dev/null 2>&1; then
- echo "finish the earlier collection first" >&2
- exit 1
-fi`)
+		_, err := r.Command(ctx, "ready")
 		return err
 	})
 }
@@ -91,11 +83,7 @@ func (l *Lab) Start(ctx context.Context, a engine.Attempt) error {
 		if err := os.MkdirAll(r.folder, 0700); err != nil {
 			return err
 		}
-		inventory, err := r.Command(ctx, `set -eu
-cat /proc/sys/kernel/hostname
-cat /proc/sys/kernel/random/boot_id
-sha256sum /usr/bin/edgecore /usr/bin/collector
-df /root/measure`)
+		inventory, err := r.Command(ctx, "inventory")
 		if err != nil {
 			return err
 		}
@@ -134,15 +122,12 @@ func (l *Lab) Collect(ctx context.Context, a engine.Attempt) error {
 		}
 		return engine.WriteFile(r.path("collected"), nil)
 	})
-	if err != nil {
-		return err
-	}
 	for _, rec := range l.recorders {
 		if _, ok := rec.(resources); ok {
-			return load(ctx, l.folder, fmt.Sprintf("%s-%d", l.uid, a.Number))
+			return errors.Join(err, load(ctx, l.folder, fmt.Sprintf("%s-%d", l.uid, a.Number)))
 		}
 	}
-	return nil
+	return err
 }
 
 func (l *Lab) Close(ctx context.Context) error {
@@ -150,21 +135,13 @@ func (l *Lab) Close(ctx context.Context) error {
 		return nil
 	}
 	return l.each(engine.Attempt{}, func(r recording) error {
-		_, err := r.Command(ctx, fmt.Sprintf(`set -eu
-cd /root/measure
-if [ -f edgecore-logging ] && [ "$(cat edgecore-logging)" = '%[1]s' ]; then
- mv edgecore-logging edgecore-logging-stopping
-fi
-if [ -f edgecore-logging-stopping ] && [ "$(cat edgecore-logging-stopping)" = '%[1]s' ]; then
- /etc/init.d/edgecore restart
- rm -f edgecore-logging-stopping
-fi`, r.owner))
+		_, err := r.Command(ctx, "disable "+r.owner)
 		return err
 	})
 }
 
 func (r recording) checkBoot(ctx context.Context) error {
-	boot, err := r.Command(ctx, "cat /proc/sys/kernel/random/boot_id")
+	boot, err := r.Command(ctx, "boot")
 	if err != nil {
 		return engine.Unaccounted{Err: err}
 	}

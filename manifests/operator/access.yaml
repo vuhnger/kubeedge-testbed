@@ -15,12 +15,22 @@ metadata:
   name: campaigns
   namespace: default
 rules:
-  - apiGroups: [testbed.vuhnger.github.io]
-    resources: [campaigns]
-    verbs: [get, list, watch, update]
-  - apiGroups: [testbed.vuhnger.github.io]
-    resources: [campaigns/status, campaigns/finalizers]
-    verbs: [update]
+  - apiGroups:
+      - testbed.vuhnger.github.io
+    resources:
+      - campaigns
+    verbs:
+      - get
+      - list
+      - watch
+      - update
+  - apiGroups:
+      - testbed.vuhnger.github.io
+    resources:
+      - campaigns/status
+      - campaigns/finalizers
+    verbs:
+      - update
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -41,9 +51,12 @@ kind: ClusterRole
 metadata:
   name: testbed-readiness
 rules:
-  - apiGroups: [""]
-    resources: [nodes]
-    verbs: [list]
+  - apiGroups:
+      - ""
+    resources:
+      - nodes
+    verbs:
+      - list
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -70,15 +83,30 @@ kind: ClusterRole
 metadata:
   name: testbed-viewer
 rules:
-  - apiGroups: [testbed.vuhnger.github.io]
-    resources: [campaigns]
-    verbs: [get, list, watch]
-  - apiGroups: [apiextensions.k8s.io]
-    resources: [customresourcedefinitions]
-    verbs: [get, list, watch]
-  - apiGroups: [""]
-    resources: [namespaces]
-    verbs: [get, list, watch]
+  - apiGroups:
+      - testbed.vuhnger.github.io
+    resources:
+      - campaigns
+    verbs:
+      - get
+      - list
+      - watch
+  - apiGroups:
+      - apiextensions.k8s.io
+    resources:
+      - customresourcedefinitions
+    verbs:
+      - get
+      - list
+      - watch
+  - apiGroups:
+      - ""
+    resources:
+      - namespaces
+    verbs:
+      - get
+      - list
+      - watch
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

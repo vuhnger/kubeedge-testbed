@@ -2,6 +2,8 @@ package engine_test
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -190,5 +192,52 @@ func TestInvalidCampaignDoesNotReserveTheFolder(t *testing.T) {
 	status, err := runner.Run(t.Context(), campaign())
 	if err != nil || status.Valid != 4 || len(routers.attempts) != 4 {
 		t.Fatalf("%+v %v", status, err)
+	}
+}
+
+func TestInterruptedWindowEndsAtTheLastDurableBoundary(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	spec := campaign()
+	spec.Repetitions = 1
+	spec.Variants = nil
+	var stopped time.Time
+	runner := engine.Runner{Folder: t.TempDir(), Lab: &lab{}, Report: func(s engine.Status) {
+		if s.Phase == "Measuring" && s.Step == 2 {
+			stopped = time.Now()
+			cancel()
+		}
+	}}
+	if _, err := runner.Run(ctx, spec); err == nil {
+		t.Fatal("expected interruption")
+	}
+	runner.Report = nil
+	status, err := runner.Run(t.Context(), spec)
+	if err != nil || status.End == nil || status.End.After(stopped) || status.Invalid != 1 || status.Cause != "operator interrupted" {
+		t.Fatalf("%+v %v", status, err)
+	}
+}
+
+type disconnected struct{ lab }
+
+func (*disconnected) Collect(context.Context, engine.Attempt) error {
+	return engine.Unaccounted{Err: context.DeadlineExceeded}
+}
+
+func TestUnchangedOutageDoesNotGrowTheJournal(t *testing.T) {
+	runner := engine.Runner{Folder: t.TempDir(), Lab: &disconnected{}}
+	entries := 0
+	for range 3 {
+		status, err := runner.Run(t.Context(), campaign())
+		if err == nil || status.Phase != "Collecting" || status.Cause == "" {
+			t.Fatalf("%+v %v", status, err)
+		}
+		files, err := os.ReadDir(filepath.Join(runner.Folder, "journal"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if entries != 0 && entries != len(files) {
+			t.Fatalf("journal grew from %d to %d", entries, len(files))
+		}
+		entries = len(files)
 	}
 }

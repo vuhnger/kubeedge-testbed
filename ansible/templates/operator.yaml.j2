@@ -41,7 +41,8 @@ spec:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities:
-              drop: [ALL]
+              drop:
+                - ALL
           volumeMounts:
             - name: campaigns
               mountPath: /var/lib/testbed/campaigns

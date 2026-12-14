@@ -13,12 +13,22 @@ spec:
       labels:
         app: headlamp
     spec:
+      serviceAccountName: viewer
+      automountServiceAccountToken: true
       nodeSelector:
         kubernetes.io/hostname: cloud
       containers:
         - name: headlamp
           image: ghcr.io/headlamp-k8s/headlamp:v0.46.0@sha256:8a0ef97527544baa2b35825940ddf4db6e2d09c30cd5aa31fd269ff604cc8b75
-          args: [-in-cluster]
+          args:
+            - -in-cluster
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+              ephemeral-storage: 64Mi
+            limits:
+              memory: 128Mi
           ports:
             - containerPort: 4466
           readinessProbe:
@@ -28,7 +38,8 @@ spec:
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
-              drop: [ALL]
+              drop:
+                - ALL
 ---
 apiVersion: v1
 kind: Service

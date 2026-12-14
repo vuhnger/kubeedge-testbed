@@ -9,6 +9,11 @@
           test -x /usr/bin/collector
           test -x /etc/init.d/collector
           test "$(grep -cF '{{ operator_public_key }}' /etc/dropbear/authorized_keys)" = 1
+          test -x /usr/bin/testbed-record
+          options='command="/usr/bin/testbed-record",no-port-forwarding,no-agent-forwarding,no-X11-forwarding,no-pty'
+          grep -qxF "$options {{ operator_public_key }}" /etc/dropbear/authorized_keys
+          if SSH_ORIGINAL_COMMAND=id /usr/bin/testbed-record; then exit 1; fi
+          SSH_ORIGINAL_COMMAND=boot /usr/bin/testbed-record
           /usr/bin/collector -help
         uses_shell: true
       changed_when: false

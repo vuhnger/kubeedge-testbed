@@ -4,6 +4,8 @@ metadata:
   name: idle-baseline
   namespace: default
 spec:
-  record: [resources, edgecore]
+  record:
+    - resources
+    - edgecore
   run:
     - wait: 10m

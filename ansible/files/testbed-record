@@ -1,0 +1,145 @@
+#!/bin/sh
+set -eu
+
+case "${SSH_ORIGINAL_COMMAND:-}" in
+""|*[!a-z0-9\ -]*) exit 2 ;;
+esac
+read -r action id offset length extra <<END
+$SSH_ORIGINAL_COMMAND
+END
+[ -z "$extra" ] || exit 2
+
+number() {
+	case "$1" in
+	""|*[!0-9]*|0?*) exit 2 ;;
+	esac
+	[ "${#1}" -le 16 ] || exit 2
+}
+
+run_id() {
+	echo "$id" | grep -Eq '^[a-z0-9][a-z0-9-]{0,62}-[1-9][0-9]{0,8}$' || exit 2
+}
+
+case "$action" in
+inventory|ready|boot) [ -z "$id" ] || exit 2 ;;
+enable|disable)
+	echo "$id" | grep -Eq '^[a-z0-9][a-z0-9-]{0,62}$' || exit 2
+	[ -z "$offset" ] || exit 2
+	;;
+start|stop|remove)
+	run_id
+	[ -z "$offset" ] || exit 2
+	;;
+describe|copy)
+	[ "$id" = edgecore ] || run_id
+	number "$offset"
+	if [ "$action" = copy ]; then number "$length"; else [ -z "$length" ] || exit 2; fi
+	;;
+*) exit 2 ;;
+esac
+
+connected() {
+	pidof edgecore >/dev/null && grep -q ' 0A000A0A:2710 01 ' /proc/net/tcp
+}
+
+logging() {
+	pid="$(pidof edgecore)" && [ "$(readlink "/proc/$pid/fd/2")" = /root/measure/edgecore.log ]
+}
+
+wait_for_state() {
+	remaining=120
+	until "$@"; do
+		[ "$remaining" -gt 0 ] || exit 1
+		remaining="$((remaining - 1))"
+		sleep 1
+	done
+}
+
+logging_enabled() {
+	logging && connected
+}
+
+logging_disabled() {
+	connected && ! logging
+}
+
+collector_stopped() {
+	! pidof collector >/dev/null
+}
+
+read_range() {
+	if [ "$length" -gt 0 ]; then
+		tail -c "+$((offset + 1))" "$file" | head -c "$length"
+	fi
+}
+
+cd /root/measure
+node="$(cat /proc/sys/kernel/hostname)"
+file="collector-$id-$node.jsonl"
+if [ "$id" = edgecore ]; then file=edgecore.log; fi
+
+case "$action" in
+ready)
+	connected || { echo "EdgeCore disconnected" >&2; exit 1; }
+	running="$(crictl ps -q)"
+	mesh="$(crictl ps -q --name '^edgemesh-agent$' --label io.kubernetes.pod.namespace=kubeedge)"
+	[ -n "$mesh" ] && [ "$running" = "$mesh" ] && [ "$(echo "$mesh" | wc -l)" -eq 1 ] ||
+		{ echo "expected only one EdgeMesh container" >&2; exit 1; }
+	if pidof collector >/dev/null || ls collector-*.jsonl >/dev/null 2>&1; then
+		echo "finish the earlier collection first" >&2
+		exit 1
+	fi
+	;;
+inventory)
+	echo "$node"
+	cat /proc/sys/kernel/random/boot_id
+	sha256sum /usr/bin/edgecore /usr/bin/collector
+	df /root/measure
+	;;
+boot) cat /proc/sys/kernel/random/boot_id ;;
+enable)
+	[ ! -e edgecore-logging-stopping ]
+	if [ -e edgecore-logging ]; then
+		[ "$(cat edgecore-logging)" = "$id" ] || { echo "another campaign owns logging" >&2; exit 1; }
+	else
+		echo "$id" > edgecore-logging
+	fi
+	if ! logging; then /etc/init.d/edgecore restart >&2; fi
+	wait_for_state logging_enabled
+	wc -c < edgecore.log
+	;;
+disable)
+	if [ -f edgecore-logging ] && [ "$(cat edgecore-logging)" = "$id" ]; then
+		mv edgecore-logging edgecore-logging-stopping
+	fi
+	if [ -f edgecore-logging-stopping ] && [ "$(cat edgecore-logging-stopping)" = "$id" ]; then
+		/etc/init.d/edgecore restart
+		wait_for_state logging_disabled
+		rm -f edgecore-logging-stopping
+	fi
+	;;
+start)
+	[ ! -e "$file" ] && ! pidof collector >/dev/null || exit 1
+	/etc/init.d/collector start "$id" >&2
+	sleep 1
+	[ -s "$file" ] || { echo "collector did not start" >&2; exit 1; }
+	;;
+stop)
+	if pid="$(pidof collector)"; then
+		tr '\000' '\n' < "/proc/$pid/cmdline" | grep -Fxq "$id"
+		/etc/init.d/collector stop
+		wait_for_state collector_stopped
+	fi
+	;;
+remove)
+	if pidof collector >/dev/null; then exit 1; fi
+	rm -f "$file"
+	;;
+describe)
+	size="$(wc -c < "$file")"
+	length="$((size - offset))"
+	echo "$length"
+	read_range | sha256sum | cut -d' ' -f1
+	;;
+copy) read_range ;;
+esac

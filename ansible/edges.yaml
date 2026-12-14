@@ -66,11 +66,18 @@
     - name: Install the campaign recorder
       tags: operator
       block:
-        - name: Allow the operator key without forwarding or a terminal
+        - name: Install the recorder commands
+          community.openwrt.copy:
+            src: files/testbed-record
+            dest: /usr/bin/testbed-record
+            mode: "0755"
+
+        - name: Restrict the operator key to the recorder commands
           community.openwrt.lineinfile:
             path: /etc/dropbear/authorized_keys
+            regex: "{{ operator_public_key.split()[1] | regex_escape }}"
             line: >-
-              no-port-forwarding,no-agent-forwarding,no-X11-forwarding,no-pty
+              command="/usr/bin/testbed-record",no-port-forwarding,no-agent-forwarding,no-X11-forwarding,no-pty
               {{ operator_public_key }}
             mode: "0600"
 

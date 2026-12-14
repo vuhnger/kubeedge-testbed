@@ -28,6 +28,7 @@ func newRouter(t *testing.T, name string) *router {
 		"tcp":      "0: 0B000A0A:9352 0A000A0A:2710 01 00000000\n",
 		"edgecore": `#!/bin/sh
 echo restart >> restarts
+if [ -f edgecore-logging ]; then touch logging; else rm -f logging; fi
 echo "Websocket connect to cloud access successful" >> edgecore.log
 `,
 		"collector": `#!/bin/sh
@@ -35,9 +36,10 @@ if [ "$1" = start ]; then
  echo "recording $2" >> edgecore.log
  printf '{"run":"%s","node":"%s","seq":0,"ts":"2026-12-14T12:00:00.000Z","mono_ms":0}\n' "$2" "$(cat hostname)" > "collector-$2-$(cat hostname).jsonl"
 fi`,
-		"crictl": "#!/bin/sh\nexit 0",
-		"pidof":  "#!/bin/sh\n[ \"$1\" = edgecore ]",
-		"sleep":  "#!/bin/sh\nexit 0",
+		"crictl":   "#!/bin/sh\necho mesh",
+		"readlink": "#!/bin/sh\n[ -e logging ] && echo ./edgecore.log",
+		"pidof":    "#!/bin/sh\n[ \"$1\" = edgecore ] && echo 1",
+		"sleep":    "#!/bin/sh\nexit 0",
 	} {
 		if err := os.WriteFile(filepath.Join(r.root, file), []byte(contents), 0755); err != nil {
 			t.Fatal(err)
@@ -47,24 +49,33 @@ fi`,
 }
 
 func (r *router) Command(ctx context.Context, script string) (string, error) {
-	script = strings.NewReplacer("/root/measure", ".", "/etc/init.d/", "./", "/proc/sys/kernel/random/", "./", "/proc/sys/kernel/", "./", "/proc/net/tcp", "./tcp", "/usr/bin/collector", "./collector", "/usr/bin/edgecore", "./edgecore").Replace(script)
+	data, err := r.execute(ctx, script)
+	return strings.TrimSpace(string(data)), err
+}
+
+func (r *router) execute(ctx context.Context, script string) ([]byte, error) {
+	wrapper, err := os.ReadFile("../../ansible/files/testbed-record")
+	if err != nil {
+		return nil, err
+	}
+	action := script
+	script = strings.NewReplacer("/root/measure", ".", "/etc/init.d/", "./", "/proc/sys/kernel/random/", "./", "/proc/sys/kernel/", "./", "/proc/net/tcp", "./tcp", "/usr/bin/collector", "./collector", "/usr/bin/edgecore", "./edgecore").Replace(string(wrapper))
 	cmd := exec.CommandContext(ctx, "sh", "-c", script)
 	cmd.Dir = r.root
-	cmd.Env = append(os.Environ(), "PATH="+r.root+":"+os.Getenv("PATH"))
+	cmd.Env = append(os.Environ(), "SSH_ORIGINAL_COMMAND="+action, "PATH="+r.root+":"+os.Getenv("PATH"))
 	output, err := cmd.CombinedOutput()
 	if err != nil {
-		return "", fmt.Errorf("%s: %w: %s", script, err, output)
+		return nil, fmt.Errorf("%s: %w: %s", action, err, output)
 	}
-	return strings.TrimSpace(string(output)), nil
+	return output, nil
 }
 
 func (r *router) CopyRange(ctx context.Context, path string, offset, length int64, w io.Writer) error {
-	f, err := os.Open(filepath.Join(r.root, filepath.Base(path)))
+	data, err := r.execute(ctx, fmt.Sprintf("copy %s %d %d", path, offset, length))
 	if err != nil {
 		return err
 	}
-	defer func() { _ = f.Close() }()
-	_, err = io.Copy(w, io.NewSectionReader(f, offset, length))
+	_, err = w.Write(data)
 	return err
 }
 
@@ -102,7 +113,7 @@ func TestCampaignCopiesEachRangeAndLoadsEachRunOnce(t *testing.T) {
 type rebooting struct{ *router }
 
 func (r rebooting) Command(ctx context.Context, script string) (string, error) {
-	if strings.Contains(script, "collector stop") {
+	if strings.HasPrefix(script, "stop ") {
 		if err := os.WriteFile(filepath.Join(r.root, "boot_id"), []byte("boot-2"), 0600); err != nil {
 			return "", err
 		}
@@ -152,5 +163,54 @@ func TestFailedStartDoesNotWaitForeverForAMissingCollectorLog(t *testing.T) {
 	status, err := (engine.Runner{Folder: folder, Lab: lab}).Run(t.Context(), spec)
 	if err != nil || status.Phase != "Done" || status.Invalid != 1 {
 		t.Fatalf("%+v %v", status, err)
+	}
+}
+
+func TestIdleRequiresOnlyOneEdgeMeshContainer(t *testing.T) {
+	node := newRouter(t, "edge-1")
+	for _, extra := range []string{"sidecar", "edgemesh-agent"} {
+		script := "#!/bin/sh\necho mesh\ncase \"$*\" in *--name*) exit 0;; esac\necho " + extra + "\n"
+		if err := os.WriteFile(filepath.Join(node.root, "crictl"), []byte(script), 0755); err != nil {
+			t.Fatal(err)
+		}
+		lab := routers.NewLab(t.TempDir(), "uid", []string{"resources"}, map[string]routers.Router{"edge-1": node})
+		if err := lab.Reset(t.Context(), engine.Attempt{}); err == nil {
+			t.Fatal("accepted extra " + extra)
+		}
+	}
+}
+
+func TestRetryAfterFailedRestartDoesNotAcceptAnOldConnection(t *testing.T) {
+	node := newRouter(t, "edge-1")
+	for name, data := range map[string]string{"edgecore": "#!/bin/sh\nexit 1\n", "edgecore.log": "Websocket connect to cloud access successful\n", "edgecore-logging": "uid\n"} {
+		if err := os.WriteFile(filepath.Join(node.root, name), []byte(data), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lab := routers.NewLab(t.TempDir(), "uid", []string{"edgecore"}, map[string]routers.Router{"edge-1": node})
+	if err := lab.Start(t.Context(), engine.Attempt{Number: 1}); err == nil {
+		t.Fatal("accepted stale log")
+	}
+}
+
+func TestValidDataFromOtherRoutersReachesDuckDBOnAPartialFailure(t *testing.T) {
+	folder := t.TempDir()
+	bad := newRouter(t, "edge-2")
+	nodes := map[string]routers.Router{"edge-1": newRouter(t, "edge-1"), "edge-2": bad}
+	spec := engine.Spec{Record: []string{"resources"}, Run: []engine.StepSpec{{Wait: "1ms"}}}
+	runner := engine.Runner{Folder: folder, Lab: routers.NewLab(folder, "uid", spec.Record, nodes), Report: func(s engine.Status) {
+		if s.Phase == "Measuring" {
+			if err := os.WriteFile(filepath.Join(bad.root, "collector-uid-1-edge-2.jsonl"), []byte("corrupt\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}}
+	status, err := runner.Run(t.Context(), spec)
+	if err != nil || status.Invalid != 1 {
+		t.Fatalf("%+v %v", status, err)
+	}
+	rows, err := exec.Command("duckdb", "-no-agent", "-csv", "-noheader", filepath.Join(folder, "campaign.duckdb"), "select node from collector").CombinedOutput()
+	if err != nil || strings.TrimSpace(string(rows)) != "edge-1" {
+		t.Fatalf("%s %v", rows, err)
 	}
 }

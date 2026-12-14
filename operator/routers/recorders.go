@@ -22,21 +22,10 @@ import (
 type edgecore struct{}
 type resources struct{}
 
-const edgeLog = "/root/measure/edgecore.log"
+const edgeLog = "edgecore"
 
 func (edgecore) start(ctx context.Context, r recording) error {
-	offset, err := r.Command(ctx, fmt.Sprintf(`set -eu
-cd /root/measure
-[ ! -e edgecore-logging-stopping ]
-if [ -e edgecore-logging ]; then
- [ "$(cat edgecore-logging)" = '%[1]s' ] || { echo "another campaign owns EdgeCore logging" >&2; exit 1; }
-else
- echo '%[1]s' > edgecore-logging
- touch edgecore.log
- /etc/init.d/edgecore restart >&2
-fi
-until grep -q 'Websocket connect to cloud access successful' edgecore.log && grep -q ' 0A000A0A:2710 01 ' /proc/net/tcp; do sleep 1; done
-wc -c < edgecore.log`, r.owner))
+	offset, err := r.Command(ctx, "enable "+r.owner)
 	if err != nil {
 		return err
 	}
@@ -56,35 +45,31 @@ func (edgecore) collect(ctx context.Context, r recording) error {
 }
 
 func (r recording) collectorLog() string {
-	return "/root/measure/collector-" + r.run + "-" + r.name + ".jsonl"
+	return "collector-" + r.run + "-" + r.name + ".jsonl"
 }
 
 func (resources) start(ctx context.Context, r recording) error {
-	_, err := r.Command(ctx, fmt.Sprintf(`set -eu
-/etc/init.d/collector start '%s' >&2
-sleep 1
-[ -s '%s' ] || { logread -e collector | tail -n 5 >&2; exit 1; }`, r.run, r.collectorLog()))
+	_, err := r.Command(ctx, "start "+r.run)
 	return err
 }
 
 func (resources) collect(ctx context.Context, r recording) error {
-	_, err := r.Command(ctx, `set -eu
-if pidof collector >/dev/null; then
- /etc/init.d/collector stop
- while pidof collector >/dev/null; do sleep 1; done
-fi`)
+	_, err := r.Command(ctx, "stop "+r.run)
 	if err != nil {
 		return engine.Unaccounted{Err: err}
 	}
 	local := filepath.Join(r.folder, filepath.Base(r.collectorLog()))
-	if err := r.fetch(ctx, r.collectorLog(), 0, local); err != nil {
+	if err := r.fetch(ctx, r.run, 0, local); err != nil {
 		return err
 	}
-	_, err = r.Command(ctx, "rm -f '"+r.collectorLog()+"'")
+	_, err = r.Command(ctx, "remove "+r.run)
 	if err != nil {
 		return engine.Unaccounted{Err: err}
 	}
-	return r.checkSamples(local)
+	if err := r.checkSamples(local); err != nil {
+		return err
+	}
+	return engine.WriteFile(local+".verified", nil)
 }
 
 func (r recording) fetch(ctx context.Context, remote string, offset int64, local string) error {
@@ -93,11 +78,7 @@ func (r recording) fetch(ctx context.Context, remote string, offset int64, local
 	}
 	description, err := os.ReadFile(local + ".range")
 	if errors.Is(err, os.ErrNotExist) {
-		result, err := r.Command(ctx, fmt.Sprintf(`set -eu
-size="$(wc -c < '%[1]s')"
-length="$((size - %[2]d))"
-echo "$length"
-if [ "$length" -gt 0 ]; then tail -c +%[3]d '%[1]s' | head -c "$length"; fi | sha256sum | cut -d' ' -f1`, remote, offset, offset+1))
+		result, err := r.Command(ctx, fmt.Sprintf("describe %s %d", remote, offset))
 		if err != nil {
 			return err
 		}
@@ -138,13 +119,24 @@ if [ "$length" -gt 0 ]; then tail -c +%[3]d '%[1]s' | head -c "$length"; fi | sh
 	return engine.Publish(partial, local)
 }
 
+func quoteSQL(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "''") + "'"
+}
+
 func load(ctx context.Context, folder, run string) error {
 	sql, err := os.ReadFile("load.sql")
 	if err != nil {
 		return err
 	}
-	files := filepath.Join(folder, run, "collector-*.jsonl")
-	variables := fmt.Sprintf("SET VARIABLE run = '%s';\nSET VARIABLE collector_files = '%s';\n", run, strings.ReplaceAll(files, "'", "''"))
+	verified, err := filepath.Glob(filepath.Join(folder, run, "collector-*.jsonl.verified"))
+	if err != nil || len(verified) == 0 {
+		return err
+	}
+	files := make([]string, 0, len(verified))
+	for _, path := range verified {
+		files = append(files, quoteSQL(strings.TrimSuffix(path, ".verified")))
+	}
+	variables := fmt.Sprintf("SET VARIABLE run = %s;\nSET VARIABLE collector_files = [%s];\n", quoteSQL(run), strings.Join(files, ","))
 	command := exec.CommandContext(ctx, "duckdb", "-no-agent", "-bail", filepath.Join(folder, "campaign.duckdb"))
 	command.Stdin = strings.NewReader(variables + string(sql))
 	if output, err := command.CombinedOutput(); err != nil {

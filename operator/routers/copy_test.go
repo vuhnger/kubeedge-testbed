@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -18,7 +17,7 @@ type remoteLog struct {
 
 func (r *remoteLog) Command(_ context.Context, command string) (string, error) {
 	r.descriptions++
-	if !strings.Contains(command, "tail -c +4") {
+	if command != "describe edgecore 3" {
 		return "", fmt.Errorf("wrong offset: %s", command)
 	}
 	return fmt.Sprintf("3 %x", sha256.Sum256([]byte("new"))), nil

@@ -76,5 +76,5 @@ func (s SSH) Command(ctx context.Context, script string) (string, error) {
 }
 
 func (s SSH) CopyRange(ctx context.Context, path string, offset, length int64, w io.Writer) error {
-	return s.run(ctx, fmt.Sprintf("tail -c +%d '%s' | head -c %d", offset+1, path, length), w)
+	return s.run(ctx, fmt.Sprintf("copy %s %d %d", path, offset, length), w)
 }

@@ -170,6 +170,18 @@ func (o *operator) next(ctx context.Context) (*unstructured.Unstructured, error)
 		if phase(obj) != "Queued" || !obj.GetDeletionTimestamp().IsZero() || startOf(obj).After(time.Now()) {
 			continue
 		}
+		spec, err := specOf(obj)
+		if err == nil {
+			err = spec.Validate()
+		}
+		if err != nil {
+			start := startOf(obj)
+			blocked := engine.Status{Phase: "Blocked", Start: start, Seed: start.Unix(), Cause: err.Error()}
+			if err := o.writeStatus(ctx, obj, blocked); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		if next == nil || startOf(obj).Before(startOf(next)) {
 			next = obj
 		}

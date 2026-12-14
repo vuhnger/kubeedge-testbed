@@ -17,7 +17,7 @@ jobs:
         with:
           go-version-file: operator/go.mod
           cache: false
-      - run: shellcheck results/collect-soak.sh results/import-soak.sh cloud/rollout cloud/dashboard cloud/tests/dashboard-scope router/files/usr/bin/install-to-disk router/files/etc/uci-defaults/99-testbed router/write-stick.sh
+      - run: shellcheck ansible/files/testbed-record results/collect-soak.sh results/import-soak.sh cloud/rollout cloud/dashboard cloud/tests/dashboard-scope router/files/usr/bin/install-to-disk router/files/etc/uci-defaults/99-testbed router/write-stick.sh
       - run: shellcheck --external-sources --exclude=SC1091,SC2034,SC2329 router/tests/edgecore-log-switch
       - run: cloud/tests/dashboard-scope
       - run: kubectl kustomize experiments/idle-baseline

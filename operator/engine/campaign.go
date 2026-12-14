@@ -97,6 +97,22 @@ func (s Spec) order() []Attempt {
 	return order
 }
 
+func (s Spec) Validate() error {
+	if len(s.Run) == 0 || s.Repetitions < 0 {
+		return errors.New("expected steps and positive repetitions")
+	}
+	if _, err := s.steps(); err != nil {
+		return err
+	}
+	if timeout, err := time.ParseDuration(s.StepTimeout); s.StepTimeout != "" && (err != nil || timeout <= 0) {
+		return errors.New("expected positive step timeout")
+	}
+	if rest, err := time.ParseDuration(s.Rest); s.Rest != "" && (err != nil || rest < 0) {
+		return errors.New("expected nonnegative rest")
+	}
+	return nil
+}
+
 func (s Spec) steps() ([]Step, error) {
 	steps := make([]Step, 0, len(s.Run))
 	for _, step := range s.Run {
@@ -133,7 +149,7 @@ func (r Runner) Run(ctx context.Context, spec Spec) (Status, error) {
 	}
 	if c.Phase == "Measuring" || c.Phase == "Starting" {
 		c.Cause = "operator interrupted"
-		if err := c.finishMeasurement(); err != nil {
+		if err := c.finishMeasurement(c.At); err != nil {
 			return c.Status, err
 		}
 	}
@@ -192,7 +208,7 @@ func (c *campaign) advance(ctx context.Context) error {
 				return ctx.Err()
 			}
 			c.Cause = err.Error()
-			return c.finishMeasurement()
+			return c.finishMeasurement(time.Now().UTC())
 		}
 		c.MeasureStart = time.Now().UTC()
 		c.Step = 1
@@ -202,7 +218,7 @@ func (c *campaign) advance(ctx context.Context) error {
 			return err
 		}
 		if c.Step == len(c.steps) {
-			return c.finishMeasurement()
+			return c.finishMeasurement(time.Now().UTC())
 		}
 		c.Step++
 		return c.save("Measuring")
@@ -229,9 +245,8 @@ func (c *campaign) advance(ctx context.Context) error {
 	}
 }
 
-func (c *campaign) finishMeasurement() error {
-	now := time.Now().UTC()
-	c.End = &now
+func (c *campaign) finishMeasurement(end time.Time) error {
+	c.End = &end
 	c.StopReason = "completed"
 	if c.Cause != "" {
 		c.StopReason = c.Cause
@@ -251,11 +266,15 @@ func (c *campaign) failure(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if c.Cause == "" {
+	newFailure := c.Cause == ""
+	if newFailure {
 		c.Cause = err.Error()
 	}
 	var unavailable Unaccounted
 	if errors.As(err, &unavailable) {
+		if !newFailure {
+			return err
+		}
 		return errors.Join(err, c.save(c.Phase))
 	}
 	return nil
@@ -279,5 +298,4 @@ func (c *campaign) complete() error {
 	}
 	c.insertReplacement()
 	return nil
-
 }
