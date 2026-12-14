@@ -1,25 +1,25 @@
 measure,unit,edge-1,edge-2,edge-3,all,proposal
 "Whole router CPU, median",% of one core,16.7,16.67,16.82,16.73,Expected idle level. The idle baseline before the first run should land within 0.6 points of it.
 "Whole router CPU, 5th percentile of 5 s samples",% of one core,12.43,12.43,12.62,12.43,Lower edge of the normal band for H8.
-"Whole router CPU, 95th percentile of 5 s samples",% of one core,25.5,22.53,23.95,24.01,Upper edge of the normal band. H8 calls a node's CPU peak a peak only above it.
+"Whole router CPU, 95th percentile of 5 s samples",% of one core,25.5,22.53,23.95,24.0,Upper edge of the normal band. H8 calls a node's CPU peak a peak only above it.
 "Difference between the median CPU of two adjacent 60 s windows, 95 % of pairs",percentage points,,,,2.51,"Smallest change between the 60 s steady window and the minute after it that stands out from noise. The rollout's own windows have other lengths, so repeat this check with them in the pilot."
 "Spread of a 10 min window's median CPU, 95 % of windows",percentage points,,,,0.56,"Keep the idle baseline at 10 min. Longer windows gain little, see window-length.png."
 CPU change per day,percentage points per day,0.12,0.06,0.06,,Too small to matter within one campaign day.
-"Whole router memory, median",MiB,407.86,364.4,366.1,372.51,"Not a baseline yet. Images and Pod files still sit in RAM, see the next row. Re-measure after the move to disk (#263)."
+"Whole router memory, median",MiB,407.86,364.4,366.1,372.52,"Not a baseline yet. Images and Pod files still sit in RAM, see the next row. Re-measure after the move to disk (#263)."
 "Files in RAM (Shmem), median",MiB,145.27,103.58,103.58,103.58,Memory that the move to disk frees. Edge-1 holds the node exporter image that it pulled on 8 December.
-Whole router memory growth,MiB per day,12.64,8.32,8.51,,"Compare each run with its own steady window, not with one idle baseline from the start of the campaign."
-EdgeCore memory growth,MiB per day,3.78,3.75,3.76,,"30 to 45 % of the router's growth. The rest has no known source. Check the run order for a trend, as the design plans."
-"EdgeCore, EdgeMesh agent and containerd resident set, median",MiB,222.76,222.1,221.58,222.04,H7's lower bound of 70 MB is far below the 222 MiB measured. Raise it or drop it.
+Anonymous and slab memory growth,MiB per day,6.25,6.06,5.97,,"Memory that processes and the kernel hold. Whole router memory grew 8.3 to 12.6 MiB per day, but that counts edge-1's image pull and the steps in the kernel's MemAvailable estimate. Compare each run with its own steady window."
+EdgeCore memory growth,MiB per day,3.78,3.75,3.76,,"61 to 63 % of the anonymous and slab growth. Kernel slab adds 2.0 to 2.2 MiB per day. Check the run order for a trend, as the design plans."
+"EdgeCore, EdgeMesh agent and containerd resident set, median",MiB,222.76,222.1,221.58,222.03,H7's lower bound of 70 MB is far below the 222 MiB measured. Raise it or drop it.
 "EdgeCore CPU, median",% of one core,4.7,4.71,4.71,4.71,"For H7. With one request per 11 s the agent uses 0.9 % against EdgeCore's 4.7 %, so the clients must add 3.8 points to the agent."
 "EdgeMesh agent CPU, median",% of one core,0.92,0.92,0.92,0.92,See the row above.
-Longest time until CPU is back in the normal band after a labelled event,s,,,,51.0,"47 of 47 router events were back within 15 min, all within 51 s. The 60 s rest between runs covers SSH sized disturbances. Check it against an image pull in the pilot."
+Longest time until CPU is back in the normal band after a labelled event,s,,,,51.0,"53 of 53 router events were back within 15 min, all within 51 s. The 60 s rest between runs covers SSH sized disturbances. Check it against an image pull in the pilot."
 "Request answered on the same router, median",ms,3.19,3.23,3.2,3.21,Reference for latency through EdgeMesh.
 "Request answered on another router, median",ms,15.66,15.72,15.69,15.69,The hop to another router adds this minus the row above.
 Slowest request,ms,652.13,511.91,635.32,652.13,"Keep the 2 s deadline. No request outside events from 7 to 14 December took longer than 652 ms, below the 750 ms of two dial retries."
-Failed requests outside labelled events,requests,0.0,0.0,0.0,0.0,Keep H0's rule of no failed request in the steady window. None of 162138 requests failed.
+Failed requests outside labelled events,requests,0.0,0.0,0.0,0.0,Keep H0's rule of no failed request in the steady window. None of 161948 requests failed.
 "Ping round trip, median",ms,2.36,2.36,2.36,2.36,Link reference for the cut study.
-"Ping round trip, 99th percentile",ms,3.41,3.39,3.34,3.38,See the row above.
-Lost pings per million,pings,2.77,0.93,3.7,2.47,Background loss without a cut.
+"Ping round trip, 99th percentile",ms,3.38,3.37,3.32,3.36,See the row above.
+Lost pings per million,pings,2.78,0.93,3.7,2.47,Background loss without a cut.
 "Wi-Fi signal, median",dBm,-26.0,-29.0,-25.0,-26.0,The routers differ by 4 dB.
 "Wi-Fi signal since the access point was handled on 13 December, median",dBm,-20.0,-31.0,-22.0,-22.0,"The routers now differ by 11 dB. The pilot starts from this level, so record it again before the pilot."
 "Wi-Fi receive bitrate, median",Mbit/s,173.3,173.3,173.3,173.3,"Same median on all three routers. The pilot checks the modulation step from the station dump, as the design plans."

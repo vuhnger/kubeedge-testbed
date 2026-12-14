@@ -19,6 +19,17 @@ from matplotlib.figure import Figure
 TIME_CHARTS = ["comparison/over-time.png", "soak-20261214/events.png"]
 
 
+def notebook_code_cells():
+    notebook = json.loads((RESULTS_DIR / "footprint.ipynb").read_text())
+    return ["".join(cell["source"]) for cell in notebook["cells"] if cell["cell_type"] == "code"]
+
+
+def notebook_setup():
+    namespace = {}
+    exec(notebook_code_cells()[0], namespace)
+    return namespace
+
+
 def run_notebook():
     saved = {}
     original_savefig = Figure.savefig
@@ -26,7 +37,6 @@ def run_notebook():
     def record_savefig(figure, path, *args, **kwargs):
         saved[str(path)] = figure
 
-    notebook = json.loads((RESULTS_DIR / "footprint.ipynb").read_text())
     namespace = {}
     previous_dir = Path.cwd()
     copy_dir = Path(tempfile.mkdtemp()) / "results"
@@ -34,9 +44,8 @@ def run_notebook():
     Figure.savefig = record_savefig
     os.chdir(copy_dir)
     try:
-        for cell in notebook["cells"]:
-            if cell["cell_type"] == "code":
-                exec("".join(cell["source"]), namespace)
+        for source in notebook_code_cells():
+            exec(source, namespace)
     finally:
         Figure.savefig = original_savefig
         os.chdir(previous_dir)
@@ -66,6 +75,10 @@ def texts_in(figure):
     return texts
 
 
+@unittest.skipUnless(
+    all(database.is_file() for database in notebook_setup()["SOAK_DATABASES"]),
+    "the soak databases are not on this machine",
+)
 class FootprintFigures(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -120,6 +133,21 @@ class FootprintFigures(unittest.TestCase):
             with self.subTest(measure=measure):
                 self.assertEqual(baselines.loc[measure, routers].tolist(), values)
 
+    def test_unexplained_disturbances_are_labelled(self):
+        for moment in ["2026-12-08T09:56:00Z", "2026-12-11T13:54:00Z"]:
+            with self.subTest(moment=moment):
+                moment_s = pd.Timestamp(moment).timestamp()
+                covering = self.events[(self.events["start_s"] <= moment_s) & (self.events["end_s"] >= moment_s)]
+                unknown = covering[covering["kind"] == "Unknown"]
+                self.assertEqual(set(" ".join(unknown["nodes"]).split()), {"edge-1", "edge-2", "edge-3"})
+        self.assertIn("Unknown", texts_in(self.saved["comparison/over-time.png"]))
+
+    def test_memory_growth_counts_anon_and_slab(self):
+        growth = self.namespace["baselines"].set_index("measure").loc["Anonymous and slab memory growth"]
+        for router, expected_mib_per_day in {"edge-1": 6.25, "edge-2": 6.06, "edge-3": 5.97}.items():
+            with self.subTest(router=router):
+                self.assertAlmostEqual(growth[router], expected_mib_per_day, delta=0.05)
+
 
 class JupyterFolders(unittest.TestCase):
     def test_jupyter_folders_are_ignored(self):
@@ -131,8 +159,8 @@ class JupyterFolders(unittest.TestCase):
     def test_notebook_and_charts_stay_tracked(self):
         for path in ["footprint.ipynb", "comparison/over-time.png", "soak-20261214/events.csv"]:
             with self.subTest(path=path):
-                ignored = subprocess.run(["git", "check-ignore", "-q", path], cwd=RESULTS_DIR)
-                self.assertEqual(ignored.returncode, 1)
+                tracked = subprocess.run(["git", "ls-files", "--error-unmatch", path], cwd=RESULTS_DIR, capture_output=True)
+                self.assertEqual(tracked.returncode, 0)
 
 
 if __name__ == "__main__":
