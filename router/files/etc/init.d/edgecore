@@ -5,12 +5,15 @@ STOP=10
 USE_PROCD=1
 
 CONFIG_FILE=/etc/kubeedge/config/edgecore.yaml
+MEASURE_DIR=/root/measure
 
 start_service() {
 	[ -f "${CONFIG_FILE}" ] || return 0
-	mkdir -p /root/measure /root/log/pods /root/kubelet /etc/kubeedge/manifests
+	mkdir -p "${MEASURE_DIR}" /root/log/pods /root/kubelet /etc/kubeedge/manifests
+	log=/dev/null
+	[ ! -e "${MEASURE_DIR}/edgecore-logging" ] || log="${MEASURE_DIR}/edgecore.log"
 	procd_open_instance
-	procd_set_param command /bin/sh -c "exec /usr/bin/edgecore --config ${CONFIG_FILE} 2>>/root/measure/edgecore.log"
+	procd_set_param command /bin/sh -c "exec /usr/bin/edgecore --config ${CONFIG_FILE} 2>>${log}"
 	procd_set_param env TZ=UTC
 	procd_set_param respawn 3600 5 5
 	procd_set_param limits nofile="65536 65536"

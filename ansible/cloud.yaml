@@ -14,6 +14,10 @@
     - name: Reboot
       ansible.builtin.reboot:
 
+    - name: Reload systemd
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+
     - name: Reload NetworkManager
       ansible.builtin.systemd_service:
         name: NetworkManager
@@ -234,6 +238,13 @@
         enabled: true
         state: started
         daemon_reload: true
+
+    - name: Install the unit that runs a measurement campaign on its schedule
+      ansible.builtin.copy:
+        src: files/controller-follow@.service
+        dest: /etc/systemd/system/controller-follow@.service
+        mode: "0644"
+      notify: Reload systemd
 
     - name: Download the DuckDB command line
       ansible.builtin.get_url:
