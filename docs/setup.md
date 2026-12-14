@@ -18,13 +18,13 @@ cd ansible
 uv run ansible-playbook cloud.yaml -e ansible_host=cloud.local -e ansible_user=vuhnger --ask-become-pass
 ```
 
-`cloud.yaml` gives root the keys in `router/files/etc/dropbear/authorized_keys` and turns on the memory cgroup that k3s needs, which takes a reboot. It gives `eth0` the testbed address 10.10.0.10 and the address 192.168.1.10 on the access point's network, with the access point as gateway. It installs Tailscale, the registry, k3s, CloudCore and EdgeMesh, and builds `web`. Log the Pi in to Tailscale once.
+`cloud.yaml` gives root the keys in `router/files/etc/dropbear/authorized_keys` and turns on the memory cgroup that k3s needs, which takes a reboot. It gives `eth0` the testbed address 10.10.0.10 and the address 192.168.1.10 on the access point's network, with the access point as gateway. It installs Tailscale, the registry, k3s, CloudCore and EdgeMesh, and builds the `web` and `client` images. Log the Pi in to Tailscale once.
 
 ```sh
 ssh -t root@cloud.local tailscale up
 ```
 
-A Pi that joins Tailscale again gets a new address, which `tailscale ip -4` prints. Replace 100.75.126.113 in `ansible/inventory.yaml`, this file and `README.md` with it. Later runs need no options. They build and push `web` again, so they always report at least that change.
+A Pi that joins Tailscale again gets a new address, which `tailscale ip -4` prints. Replace 100.75.126.113 in `ansible/inventory.yaml`, this file and `README.md` with it. Later runs need no options. They build and push `web` and `client` again, so they always report at least that change.
 
 ```sh
 uv run ansible-playbook cloud.yaml

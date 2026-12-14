@@ -1,0 +1,272 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func newTestProbe(url string, deadline time.Duration) *probe {
+	return newProbe("client-1", url, deadline, nil)
+}
+
+func serveBody(body string) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(body))
+	}))
+}
+
+func TestSendRecordsTheVersionAndNodeOfAnAnswer(t *testing.T) {
+	server := serveBody(`{"version": "v2", "node": "edge-2"}`)
+	defer server.Close()
+
+	record := newTestProbe(server.URL, 2*time.Second).send(7, time.Now())
+
+	if record.Outcome != "answer" || record.Version == nil || *record.Version != "v2" ||
+		record.Node == nil || *record.Node != "edge-2" || record.Error != nil {
+		t.Fatalf("record %+v, want an answer from v2 on edge-2 with no error", record)
+	}
+	if record.Client != "client-1" || record.Seq != 7 {
+		t.Fatalf("record names client %q slot %d, want client-1 slot 7", record.Client, record.Seq)
+	}
+}
+
+func closedPortURL(t *testing.T) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := listener.Addr().String()
+	_ = listener.Close()
+	return "http://" + address + "/"
+}
+
+func TestSendLabelsAClosedPortRefused(t *testing.T) {
+	record := newTestProbe(closedPortURL(t), 2*time.Second).send(0, time.Now())
+
+	if record.Outcome != "refused" || record.Error == nil || !strings.Contains(*record.Error, "connection refused") {
+		t.Fatalf("record %+v, want refused with the dial error", record)
+	}
+	if record.Version != nil || record.Node != nil {
+		t.Fatalf("record %+v carries a version or node without an answer", record)
+	}
+}
+
+func TestSendLabelsAServerThatClosesAfterConnectingReset(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		connection, _, err := w.(http.Hijacker).Hijack()
+		if err == nil {
+			_ = connection.Close()
+		}
+	}))
+	defer server.Close()
+
+	record := newTestProbe(server.URL, 2*time.Second).send(0, time.Now())
+
+	if record.Outcome != "reset" || record.Error == nil {
+		t.Fatalf("record %+v, want reset with an error", record)
+	}
+}
+
+func TestSendLabelsAnAnswerThatIsNotAValidWebAnswerReset(t *testing.T) {
+	cases := []struct {
+		name   string
+		status int
+		body   string
+		error  string
+	}{
+		{"status 503", http.StatusServiceUnavailable, `{"version": "v1", "node": "edge-1"}`, "http 503"},
+		{"redirect", http.StatusFound, ``, "http 302"},
+		{"invalid JSON", http.StatusOK, `{"version": `, "unexpected end of JSON input"},
+		{"unknown version", http.StatusOK, `{"version": "v3", "node": "edge-1"}`, `invalid version "v3"`},
+		{"empty node", http.StatusOK, `{"version": "v1", "node": ""}`, "missing node"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if c.status == http.StatusFound {
+					w.Header().Set("Location", "/elsewhere")
+				}
+				w.WriteHeader(c.status)
+				_, _ = w.Write([]byte(c.body))
+			}))
+			defer server.Close()
+
+			record := newTestProbe(server.URL, 2*time.Second).send(0, time.Now())
+
+			if record.Outcome != "reset" || record.Error == nil || *record.Error != c.error {
+				t.Fatalf("record %+v, want reset with error %q", record, c.error)
+			}
+		})
+	}
+}
+
+func TestSendLabelsAnAnswerAfterTheDeadlineTimeout(t *testing.T) {
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
+	defer server.Close()
+	defer close(release)
+
+	record := newTestProbe(server.URL, 100*time.Millisecond).send(0, time.Now())
+
+	if record.Outcome != "timeout" || record.Error == nil {
+		t.Fatalf("record %+v, want timeout with an error", record)
+	}
+	if record.LatencyMs < 100 || record.LatencyMs > 1000 {
+		t.Fatalf("latency %.1f ms, want the 100 ms deadline", record.LatencyMs)
+	}
+}
+
+func TestSendOpensANewConnectionForEveryRequest(t *testing.T) {
+	var connections atomic.Int64
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"version": "v1", "node": "edge-1"}`))
+	}))
+	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			connections.Add(1)
+		}
+	}
+	server.Start()
+	defer server.Close()
+
+	client := newTestProbe(server.URL, 2*time.Second)
+	for seq := range int64(3) {
+		if record := client.send(seq, time.Now()); record.Outcome != "answer" {
+			t.Fatalf("slot %d: %+v, want an answer", seq, record)
+		}
+	}
+
+	if got := connections.Load(); got != 3 {
+		t.Fatalf("%d connections for 3 requests, want 3", got)
+	}
+}
+
+func TestSendMeasuresLagFromTheDueTimeOfTheSlot(t *testing.T) {
+	server := serveBody(`{"version": "v1", "node": "edge-1"}`)
+	defer server.Close()
+
+	record := newTestProbe(server.URL, 2*time.Second).send(0, time.Now().Add(-250*time.Millisecond))
+
+	if record.LagMs < 250 || record.LagMs > 400 {
+		t.Fatalf("lag %.1f ms, want about 250 ms", record.LagMs)
+	}
+	if _, err := time.Parse("2006-01-02T15:04:05.000Z", record.Sent); err != nil {
+		t.Fatalf("sent %q is not UTC with milliseconds: %v", record.Sent, err)
+	}
+}
+
+func readLogLines(t *testing.T, log *bytes.Buffer) []map[string]any {
+	t.Helper()
+	var lines []map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(log.String()), "\n") {
+		var fields map[string]any
+		if err := json.Unmarshal([]byte(line), &fields); err != nil {
+			t.Fatalf("log line %q is not JSON: %v", line, err)
+		}
+		lines = append(lines, fields)
+	}
+	return lines
+}
+
+func TestRunSendsOnFixedSlotsWithoutWaitingForSlowAnswers(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(300 * time.Millisecond)
+		_, _ = w.Write([]byte(`{"version": "v1", "node": "edge-1"}`))
+	}))
+	defer server.Close()
+	var log bytes.Buffer
+	ctx, cancel := context.WithTimeout(context.Background(), 450*time.Millisecond)
+	defer cancel()
+
+	if err := newProbe("client-1", server.URL, 2*time.Second, &log).run(ctx, 100*time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+
+	lines := readLogLines(t, &log)
+	requests := lines[:len(lines)-1]
+	if len(requests) != 5 {
+		t.Fatalf("got %d requests in 450 ms at 100 ms slots, want 5 (slots 0 to 4)", len(requests))
+	}
+	for _, request := range requests {
+		if request["outcome"] != "answer" || request["lag_ms"].(float64) > 50 {
+			t.Fatalf("request %v, want an answer that started within 50 ms of its slot", request)
+		}
+	}
+}
+
+func TestRunDrainsRequestsInFlightAndEndsWithTheCounts(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(300 * time.Millisecond)
+		_, _ = w.Write([]byte(`{"version": "v1", "node": "edge-1"}`))
+	}))
+	defer server.Close()
+	var log bytes.Buffer
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+
+	if err := newProbe("client-1", server.URL, 2*time.Second, &log).run(ctx, 100*time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+
+	lines := readLogLines(t, &log)
+	if len(lines) != 3 {
+		t.Fatalf("got %d lines, want answers for slots 0 and 1 and then the counts", len(lines))
+	}
+	for _, request := range lines[:2] {
+		if request["outcome"] != "answer" {
+			t.Fatalf("request %v was cut off instead of drained", request)
+		}
+	}
+	counts := lines[2]
+	if counts["client"] != "client-1" || counts["final"] != true || counts["slots"] != 2.0 || counts["completed"] != 2.0 {
+		t.Fatalf("last line %v, want the final counts of client-1 with 2 slots and 2 completed", counts)
+	}
+}
+
+type lockedBuffer struct {
+	mutex  sync.Mutex
+	buffer bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mutex.Lock()
+	defer b.mutex.Unlock()
+	return b.buffer.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mutex.Lock()
+	defer b.mutex.Unlock()
+	return b.buffer.String()
+}
+
+func TestRunWritesCompletedRequestsWithinASecondWhileRunning(t *testing.T) {
+	server := serveBody(`{"version": "v1", "node": "edge-1"}`)
+	defer server.Close()
+	var log lockedBuffer
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error)
+	go func() { done <- newProbe("client-1", server.URL, 2*time.Second, &log).run(ctx, 100*time.Millisecond) }()
+
+	time.Sleep(1300 * time.Millisecond)
+	written := log.String()
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+
+	if !strings.Contains(written, `"seq":0,`) || strings.Contains(written, `"final"`) {
+		t.Fatalf("log after 1.3 s holds %q, want slot 0 flushed and no final line yet", written)
+	}
+}

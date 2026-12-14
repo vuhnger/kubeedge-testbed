@@ -409,6 +409,23 @@
         - v2
       changed_when: true
 
+    - name: Copy the source of client
+      ansible.builtin.copy:
+        src: ../client/
+        dest: "{{ cache_dir }}/client/"
+        mode: preserve
+
+    - name: Build and push client
+      ansible.builtin.shell: |
+        set -eu
+        CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags "-s -w" -o client .
+        buildah build --arch amd64 --tag localhost:5000/client:1 .
+        buildah push --tls-verify=false localhost:5000/client:1
+        rm client
+      args:
+        chdir: "{{ cache_dir }}/client"
+      changed_when: true
+
     - name: Create the EdgeMesh pre-shared key
       ansible.builtin.shell: umask 077 && openssl rand -base64 32 > /etc/edgemesh-psk
       args:
