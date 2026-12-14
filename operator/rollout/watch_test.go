@@ -66,7 +66,7 @@ func TestWatchRecordsReadyPodsAndFinishesOnConvergence(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	if err := rec.begin([]string{"a"}, "old", "new"); err != nil {
+	if err := rec.begin([]string{"a"}, "old", "new", "campaign"); err != nil {
 		t.Fatal(err)
 	}
 	p := webPod("a", "new", true)

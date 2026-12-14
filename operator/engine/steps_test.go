@@ -39,3 +39,15 @@ func TestNonConvergenceIsAnOutcomeAndNeverReplaced(t *testing.T) {
 		t.Fatalf("%+v %v %+v", status, err, l)
 	}
 }
+
+func TestProbeSettingsBoundTheLoad(t *testing.T) {
+	for _, settings := range []engine.StartClients{{Image: "probe", Interval: "1ns", Deadline: "2s"}, {Image: "probe", Interval: "100ms", Deadline: "3s"}} {
+		spec := rollout()
+		spec.Images.Present = append(spec.Images.Present, settings.Image)
+		spec.Run[1] = engine.StepSpec{StartClients: &settings}
+		spec.Record = append(spec.Record, "clients")
+		if spec.Validate() == nil {
+			t.Error(settings)
+		}
+	}
+}

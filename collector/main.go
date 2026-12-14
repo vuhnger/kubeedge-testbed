@@ -372,6 +372,12 @@ func (s source) collectUntilStopped(logFile *os.File, run, node string, interval
 
 func main() {
 	log.SetFlags(0)
+	if len(os.Args) == 5 && os.Args[1] == "read-client" {
+		if err := readClientLog(os.Args[2], os.Args[3], os.Args[4], os.Stdout); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	run := flag.String("run", "", "run id")
 	diskName := flag.String("disk", "", "name of the whole disk in /proc/diskstats")
 	rootPath := flag.String("root", "", "path on the root file system")

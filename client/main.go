@@ -21,6 +21,7 @@ import (
 
 const (
 	answerBodyLimit    = 4096
+	maxInFlight        = 2*time.Second/(100*time.Millisecond) + 1
 	pendingRecordLimit = 600
 	logDrainLimit      = 5 * time.Second
 )
@@ -127,8 +128,8 @@ func (p *probe) request(ctx context.Context) (webAnswer, error) {
 	if err != nil {
 		return webAnswer{}, err
 	}
-	defer response.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(response.Body, answerBodyLimit+1))
+	err = errors.Join(err, response.Body.Close())
 	if err != nil {
 		return webAnswer{}, err
 	}
@@ -169,6 +170,7 @@ func (p *probe) run(ctx context.Context, interval time.Duration) error {
 	defer stopSending()
 	log := startRequestLog(p.log, p.pendingRecordLimit, time.Second, stopSending)
 	var requests sync.WaitGroup
+	inFlight := make(chan struct{}, maxInFlight)
 	var completed atomic.Int64
 	start := time.Now()
 	var slots int64
@@ -177,9 +179,18 @@ func (p *probe) run(ctx context.Context, interval time.Duration) error {
 		if !sleepUntil(ctx, due) {
 			break
 		}
+		select {
+		case inFlight <- struct{}{}:
+		default:
+			log.dropped.Add(1)
+			log.fail(errors.New("request concurrency limit reached"))
+			slots++
+			continue
+		}
 		requests.Add(1)
 		go func(seq int64) {
 			defer requests.Done()
+			defer func() { <-inFlight }()
 			log.write(p.send(seq, due, start))
 			completed.Add(1)
 		}(slots)

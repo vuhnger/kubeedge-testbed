@@ -99,7 +99,6 @@ edgecore) file=edgecore.log ;;
 client-*)
 	case "$action" in describe|copy|remove) ;; *) exit 2 ;; esac
 	file="client/$id-$node.jsonl"
-	[ ! -L "$file" ] || exit 1
 	;;
 esac
 
@@ -193,11 +192,19 @@ remove)
 	rm -f "$file"
 	;;
 describe)
-	case "$id" in client-*) wait_for_state client_stopped ;; esac
+	case "$id" in
+	client-*)
+		wait_for_state client_stopped
+		exec /usr/bin/collector read-client "$file" "$offset" ""
+		;;
+	esac
 	size="$(wc -c < "$file")"
 	length="$((size - offset))"
 	echo "$length"
 	read_range | sha256sum | cut -d' ' -f1
 	;;
-copy) read_range ;;
+copy)
+	case "$id" in client-*) exec /usr/bin/collector read-client "$file" "$offset" "$length" ;; esac
+	read_range
+	;;
 esac

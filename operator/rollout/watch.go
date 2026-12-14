@@ -210,10 +210,10 @@ func (r *apiRecorder) notify() {
 	}
 }
 
-func (r *apiRecorder) begin(nodes []string, old, next string) error {
+func (r *apiRecorder) begin(nodes []string, old, next, uid string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.convergence = newConvergence(nodes, old, next)
+	r.convergence = newConvergence(nodes, old, next, uid)
 	return r.err
 }
 

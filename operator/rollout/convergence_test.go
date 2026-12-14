@@ -9,7 +9,7 @@ import (
 )
 
 func webPod(node, image string, ready bool) *v1.Pod {
-	p := &v1.Pod{ObjectMeta: meta.ObjectMeta{UID: types.UID(node + image), Labels: map[string]string{"app": "web"}}, Spec: v1.PodSpec{NodeName: node, Containers: []v1.Container{{Name: "web", Image: image}}}}
+	p := &v1.Pod{ObjectMeta: meta.ObjectMeta{UID: types.UID(node + image), Labels: map[string]string{"app": "web", owner: "campaign"}}, Spec: v1.PodSpec{NodeName: node, Containers: []v1.Container{{Name: "web", Image: image}}}}
 	if ready {
 		p.Status.Conditions = []v1.PodCondition{{Type: v1.PodReady, Status: v1.ConditionTrue}}
 	}
@@ -18,7 +18,7 @@ func webPod(node, image string, ready bool) *v1.Pod {
 
 func TestFirstConvergenceSurvivesReversalAndCountsTerminatingPods(t *testing.T) {
 	t0 := time.Now()
-	c := newConvergence([]string{"a", "b"}, "old", "new")
+	c := newConvergence([]string{"a", "b"}, "old", "new", "campaign")
 	old := webPod("a", "old", false)
 	old.DeletionTimestamp = &meta.Time{Time: t0}
 	c.observe(t0, []*v1.Pod{old, webPod("a", "new", true), webPod("b", "new", false)})
@@ -39,5 +39,20 @@ func TestFirstConvergenceSurvivesReversalAndCountsTerminatingPods(t *testing.T) 
 	}
 	if end, reason := c.window(t0, 20*time.Second, 10*time.Second); !end.Equal(t0.Add(10*time.Second)) || reason != "limit" {
 		t.Fatal(end, reason)
+	}
+}
+
+func TestUnrelatedPodsCannotEstablishOrDelayConvergence(t *testing.T) {
+	c := newConvergence([]string{"a"}, "old", "new", "campaign")
+	other := webPod("a", "new", true)
+	other.Labels[owner] = "other"
+	c.observe(time.Now(), []*v1.Pod{other})
+	if len(c.First) > 0 {
+		t.Fatal("accepted foreign ready pod")
+	}
+	other.Spec.Containers[0].Image = "old"
+	c.observe(time.Now(), []*v1.Pod{other, webPod("a", "new", true)})
+	if len(c.First) != 1 {
+		t.Fatal("foreign old pod prevented convergence")
 	}
 }

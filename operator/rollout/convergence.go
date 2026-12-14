@@ -11,16 +11,16 @@ type reversal struct {
 }
 
 type convergence struct {
-	nodes     []string
-	old, new  string
-	First     map[string]time.Time `json:"first"`
-	Together  *time.Time           `json:"together"`
-	Reversals []reversal           `json:"reversals"`
-	Final     map[string]bool      `json:"final"`
+	nodes         []string
+	old, new, uid string
+	First         map[string]time.Time `json:"first"`
+	Together      *time.Time           `json:"together"`
+	Reversals     []reversal           `json:"reversals"`
+	Final         map[string]bool      `json:"final"`
 }
 
-func newConvergence(nodes []string, old, next string) *convergence {
-	return &convergence{nodes: nodes, old: old, new: next, First: make(map[string]time.Time), Final: make(map[string]bool)}
+func newConvergence(nodes []string, old, next, uid string) *convergence {
+	return &convergence{nodes: nodes, old: old, new: next, uid: uid, First: make(map[string]time.Time), Final: make(map[string]bool)}
 }
 
 func ready(p *v1.Pod) bool {
@@ -38,7 +38,7 @@ func ready(p *v1.Pod) bool {
 func (c *convergence) observe(at time.Time, pods []*v1.Pod) {
 	old, next := map[string]bool{}, map[string]bool{}
 	for _, p := range pods {
-		if p.Labels["app"] != "web" {
+		if p.Labels["app"] != "web" || p.Labels[owner] != c.uid {
 			continue
 		}
 		for _, container := range p.Spec.Containers {

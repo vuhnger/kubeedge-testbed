@@ -59,8 +59,12 @@ func (s StepSpec) validate() error {
 	if s.Wait != "" && !positive(s.Wait) {
 		return fmt.Errorf("invalid wait %q", s.Wait)
 	}
-	if c := s.StartClients; c != nil && (c.Image == "" || !positive(c.Interval) || !positive(c.Deadline)) {
-		return errors.New("invalid client settings")
+	if c := s.StartClients; c != nil {
+		interval, ierr := time.ParseDuration(c.Interval)
+		deadline, derr := time.ParseDuration(c.Deadline)
+		if c.Image == "" || ierr != nil || derr != nil || interval < 100*time.Millisecond || deadline <= 0 || deadline > 2*time.Second {
+			return errors.New("client needs an image, an interval of at least 100ms and a positive deadline of at most 2s")
+		}
 	}
 	if w := s.WaitUntil; w != nil && (w.Condition != "converged" || !positive(w.Then) || !positive(w.Limit)) {
 		return errors.New("invalid convergence window")

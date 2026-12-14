@@ -417,3 +417,22 @@ func TestFinishStopsTheLogWorkerAfterTimingOut(t *testing.T) {
 		t.Fatal("the log worker still runs 2 s after the log recovered, want it stopped")
 	}
 }
+
+func TestRequestOverloadStopsTheSchedulerAndRecordsALostSlot(t *testing.T) {
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-release }))
+	defer server.Close()
+	defer close(release)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	var data bytes.Buffer
+	probe := newProbe("edge-1", server.URL, 200*time.Millisecond, &data)
+	if err := probe.run(ctx, time.Nanosecond); err == nil || !strings.Contains(err.Error(), "concurrency limit") {
+		t.Fatal(err)
+	}
+	rows := strings.Split(strings.TrimSpace(data.String()), "\n")
+	var final finalRecord
+	if err := json.Unmarshal([]byte(rows[len(rows)-1]), &final); err != nil || !final.Final || final.Dropped != 1 || final.Completed != int64(maxInFlight) || final.Slots != final.Completed+1 {
+		t.Fatal(err, final)
+	}
+}

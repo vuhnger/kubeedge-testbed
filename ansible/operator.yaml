@@ -74,6 +74,13 @@
   register: operator_access
   changed_when: operator_access.stdout_lines | reject('search', ' unchanged$') | list | length > 0
 
+- name: Publish the approved rollout manifests
+  ansible.builtin.command: kubectl apply -f -
+  args:
+    stdin: "{{ lookup('ansible.builtin.pipe', 'kubectl kustomize ' ~ ((playbook_dir ~ '/../manifests') | quote)) }}"
+  register: campaign_manifests
+  changed_when: campaign_manifests.stdout_lines | reject('search', ' unchanged$') | list | length > 0
+
 - name: Check for the operator SSH key
   ansible.builtin.command: kubectl -n testbed get secret router-ssh --ignore-not-found -o name
   register: router_key

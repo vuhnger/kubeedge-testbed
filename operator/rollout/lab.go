@@ -82,7 +82,7 @@ func (l *Lab) patch(ctx context.Context, a engine.Attempt, s *engine.PatchImage)
 		}
 	}
 	next := l.Images[s.Image].Reference
-	if err := l.recorder.begin(l.Nodes, l.Images[registry.Old].Reference, next); err != nil {
+	if err := l.recorder.begin(l.Nodes, l.Images[registry.Old].Reference, next, l.UID); err != nil {
 		return err
 	}
 	var err error
