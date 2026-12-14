@@ -88,6 +88,15 @@ func TestCollectorImportRetriesWhenVerifiedFilesOrTheDatabaseChange(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
+	firstRow := func() string {
+		t.Helper()
+		row, err := exec.Command("duckdb", "-no-agent", "-csv", "-noheader", database, "select rowid from collector where node='edge-1'").CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s %v", row, err)
+		}
+		return string(row)
+	}
+	original := firstRow()
 	path := os.Getenv("PATH")
 	t.Setenv("PATH", t.TempDir())
 	if err := load(t.Context(), folder, "uid-1"); err != nil {
@@ -109,6 +118,9 @@ func TestCollectorImportRetriesWhenVerifiedFilesOrTheDatabaseChange(t *testing.T
 		}
 	}
 	checkRows()
+	if firstRow() != original {
+		t.Fatal("late router rewrote a previously imported sample")
+	}
 	if err := engine.WriteFile(database, earlier); err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +128,7 @@ func TestCollectorImportRetriesWhenVerifiedFilesOrTheDatabaseChange(t *testing.T
 		t.Fatal(err)
 	}
 	checkRows()
-	if output, err := exec.Command("duckdb", "-no-agent", database, "update collector set seq=1 where node='edge-1'").CombinedOutput(); err != nil {
+	if output, err := exec.Command("duckdb", "-no-agent", database, "update collector set seq=1 where node='edge-1'; insert into collector from collector where node='edge-2'").CombinedOutput(); err != nil {
 		t.Fatalf("%s %v", output, err)
 	}
 	if err := load(t.Context(), folder, "uid-1"); err != nil {

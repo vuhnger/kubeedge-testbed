@@ -17,15 +17,24 @@ SELECT * FROM read_json(getvariable('collector_files'), format = 'newline_delimi
 BEGIN;
 CREATE TABLE IF NOT EXISTS collector AS FROM verified LIMIT 0;
 
-SET VARIABLE changed = (
-	SELECT EXISTS (
-		WITH stored AS (FROM collector WHERE run = getvariable('run'))
-		(FROM verified EXCEPT ALL FROM stored)
-		UNION ALL
-		(FROM stored EXCEPT ALL FROM verified)
-	)
-);
+CREATE OR REPLACE TEMP TABLE changed_keys AS
+WITH stored AS (
+	SELECT * FROM collector WHERE run = getvariable('run')
+), differences AS (
+	(FROM verified EXCEPT ALL FROM stored)
+	UNION ALL
+	(FROM stored EXCEPT ALL FROM verified)
+)
+SELECT DISTINCT run, node, seq FROM differences;
 
-DELETE FROM collector WHERE run = getvariable('run') AND getvariable('changed');
-INSERT INTO collector FROM verified WHERE getvariable('changed');
+DELETE FROM collector AS stored
+USING changed_keys AS changed
+WHERE stored.run = getvariable('run')
+  AND stored.run = changed.run
+  AND stored.node IS NOT DISTINCT FROM changed.node
+  AND stored.seq IS NOT DISTINCT FROM changed.seq;
+
+INSERT INTO collector
+SELECT verified.* FROM verified
+SEMI JOIN changed_keys USING (run, node, seq);
 COMMIT;
