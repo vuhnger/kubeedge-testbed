@@ -1,4 +1,4 @@
-run,host,hours,logger_starts,pings,pings_lost,pings_lost_in_events,ping_p50_ms,ping_p95_ms,ping_max_ms,requests,requests_failed,request_p50_ms,request_p95_ms,request_max_ms,answered_by_edge-1,answered_by_edge-2,answered_by_edge-3,edgecore_restarts,web_restarts,wifi_reconnects,wifi_tx_retries,wifi_tx_failed,wifi_beacon_loss,wifi_rx_drop_misc
+run,host,hours,logger_starts,pings,pings_lost,pings_lost_in_events,ping_p50_ms,ping_p95_ms,ping_max_ms,requests,requests_failed,request_p50_ms,request_p95_ms,request_max_ms,answered_by_edge-1,answered_by_edge-2,answered_by_edge-3,edgecore_restarts,web_restarts,wifi_connected_time_resets,wifi_tx_retries,wifi_tx_failed,wifi_beacon_loss,wifi_rx_drop_misc
 4 to 7 December,edge-1,63.08,2,383450,6,0,2.43,3.12,39.03,19174,0,15.42,72.48,386.22,6392,6391,6391,0,0,0,0.0,0.0,,
 4 to 7 December,edge-2,63.08,2,381526,3,0,2.41,3.06,32.76,19078,0,15.32,74.27,511.49,6360,6359,6359,0,0,0,0.0,0.0,,
 4 to 7 December,edge-3,63.08,2,381910,4,0,2.46,3.36,116.01,19097,0,15.49,75.06,421.62,6366,6366,6365,0,0,0,0.0,0.0,,
