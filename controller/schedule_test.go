@@ -74,3 +74,17 @@ runs:
 		t.Errorf("a run that starts 15 minutes after the previous run ends was refused: %v", err)
 	}
 }
+
+func TestReadScheduleOrdersRunsByStart(t *testing.T) {
+	schedule, err := readSchedule([]byte(`campaign: pilot
+runs:
+  - {name: r002, start: 2026-12-15 14:00, end: 2026-12-15 15:00}
+  - {name: r001, start: 2026-12-15 12:00, end: 2026-12-15 13:00}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(schedule.runs) != 2 || schedule.runs[0].name != "r001" || schedule.runs[1].name != "r002" {
+		t.Errorf("runs = %+v, want r001 before r002", schedule.runs)
+	}
+}

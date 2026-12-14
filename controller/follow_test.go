@@ -311,3 +311,16 @@ func TestScheduleRefusesACampaignWhoseRunsOverlapAnotherCampaign(t *testing.T) {
 		t.Errorf("a run an hour after a run of another campaign was refused: %v", err)
 	}
 }
+
+func TestScheduleChecksOnlyItsOwnRunsAgainstTheOtherCampaigns(t *testing.T) {
+	sourceDir, measureDir := t.TempDir(), t.TempDir()
+	writeFile(t, filepath.Join(measureDir, "a", "schedule.yaml"),
+		"campaign: a\nruns:\n  - {name: r001, start: 2026-12-15 12:00, end: 2026-12-15 13:00}\n")
+	writeFile(t, filepath.Join(measureDir, "b", "schedule.yaml"),
+		"campaign: b\nruns:\n  - {name: r001, start: 2026-12-15 12:30, end: 2026-12-15 13:30}\n")
+	writeFile(t, filepath.Join(sourceDir, "pilot.yaml"),
+		"campaign: pilot\nruns:\n  - {name: r001, start: 2026-12-16 12:00, end: 2026-12-16 13:00}\n")
+	if err := scheduleCampaign(filepath.Join(sourceDir, "pilot.yaml"), measureDir, func(string) error { return nil }); err != nil {
+		t.Errorf("a campaign the day after was refused because two other campaigns clash: %v", err)
+	}
+}

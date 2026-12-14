@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"syscall"
 	"time"
 
 	"go.yaml.in/yaml/v3"
@@ -85,18 +86,18 @@ func readSchedule(content []byte) (campaignSchedule, error) {
 		}
 		schedule.runs = append(schedule.runs, scheduledRun{name: run.Name, start: start, end: end})
 	}
-	if err := checkRunsLeaveTurnaround(schedule.runs); err != nil {
-		return campaignSchedule{}, err
+	slices.SortFunc(schedule.runs, func(a, b scheduledRun) int { return a.start.Compare(b.start) })
+	for i := 1; i < len(schedule.runs); i++ {
+		if err := checkRunsLeaveTurnaround(schedule.runs[i-1], schedule.runs[i]); err != nil {
+			return campaignSchedule{}, err
+		}
 	}
 	return schedule, nil
 }
 
-func checkRunsLeaveTurnaround(runs []scheduledRun) error {
-	byStart := slices.SortedFunc(slices.Values(runs), func(a, b scheduledRun) int { return a.start.Compare(b.start) })
-	for i := 1; i < len(byStart); i++ {
-		if byStart[i].start.Before(byStart[i-1].end.Add(runTurnaround)) {
-			return fmt.Errorf("run %s starts less than %v after run %s ends", byStart[i].name, runTurnaround, byStart[i-1].name)
-		}
+func checkRunsLeaveTurnaround(a, b scheduledRun) error {
+	if a.start.Before(b.end.Add(runTurnaround)) && b.start.Before(a.end.Add(runTurnaround)) {
+		return fmt.Errorf("runs %s and %s leave less than %v between them", a.name, b.name, runTurnaround)
 	}
 	return nil
 }
@@ -136,12 +137,21 @@ func scheduleCampaign(schedulePath, measureDir string, enable func(campaign stri
 	if err != nil {
 		return fmt.Errorf("%s: %w", schedulePath, err)
 	}
+	unlock, err := lockMeasureDir(measureDir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	otherRuns, err := readOtherCampaignRuns(measureDir, schedule.campaign)
 	if err != nil {
 		return err
 	}
-	if err := checkRunsLeaveTurnaround(slices.Concat(schedule.runs, otherRuns)); err != nil {
-		return fmt.Errorf("%s clashes with another campaign: %w", schedulePath, err)
+	for _, run := range schedule.runs {
+		for _, otherRun := range otherRuns {
+			if err := checkRunsLeaveTurnaround(run, otherRun); err != nil {
+				return fmt.Errorf("%s clashes with another campaign: %w", schedulePath, err)
+			}
+		}
 	}
 	campaignDir := filepath.Join(measureDir, schedule.campaign)
 	keptPath := filepath.Join(campaignDir, "schedule.yaml")
@@ -159,6 +169,20 @@ func scheduleCampaign(schedulePath, measureDir string, enable func(campaign stri
 		return fmt.Errorf("campaign %s already runs the schedule in %s; name the new schedule another campaign", schedule.campaign, keptPath)
 	}
 	return enable(schedule.campaign)
+}
+
+func lockMeasureDir(measureDir string) (unlock func(), err error) {
+	if err := os.MkdirAll(measureDir, 0o755); err != nil {
+		return nil, err
+	}
+	lock, err := os.OpenFile(filepath.Join(measureDir, ".schedule.lock"), os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		return nil, errors.Join(err, lock.Close())
+	}
+	return func() { _ = lock.Close() }, nil
 }
 
 func publishNewFile(path string, content []byte) error {
