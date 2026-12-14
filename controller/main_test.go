@@ -615,3 +615,30 @@ func TestTurnOffEdgeCoreLoggingRetriesAFailedRestart(t *testing.T) {
 		t.Errorf("turn-off did not restart EdgeCore without the flag after a failed restart: at restart %q, log %v", atRestart, logErr)
 	}
 }
+
+func TestCheckNeutralStateRefusesARouterWhoseEdgeCoreLogsForAnotherRun(t *testing.T) {
+	nodeDir := t.TempDir()
+	if err := runOnStandInRouter(t, nodeDir, checkNeutralStateScript, ":"); err != nil {
+		t.Fatalf("a router with no run in progress was refused: %v", err)
+	}
+	writeFile(t, filepath.Join(nodeDir, "edgecore-logging"), "")
+	if err := runOnStandInRouter(t, nodeDir, checkNeutralStateScript, ":"); err == nil {
+		t.Error("a router whose EdgeCore logs for another run was accepted")
+	}
+}
+
+func TestCheckRoutersAnswerNamesTheRouterThatRefusesTheCloudNode(t *testing.T) {
+	refuseEdge2 := func(node edgeNode, script string, _ io.Reader, _ io.Writer) error {
+		if node == edge2 {
+			return errors.New("edge-2: Permission denied (publickey)")
+		}
+		return nil
+	}
+	err := checkRoutersAnswer(refuseEdge2, []edgeNode{edge1, edge2})
+	if err == nil || !strings.Contains(err.Error(), "edge-2") {
+		t.Errorf("error = %v, want one that names edge-2", err)
+	}
+	if err := checkRoutersAnswer(refuseEdge2, []edgeNode{edge1}); err != nil {
+		t.Errorf("a router that answers was refused: %v", err)
+	}
+}

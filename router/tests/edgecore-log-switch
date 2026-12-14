@@ -34,8 +34,9 @@ start_edgecore() {
 }
 
 start_edgecore
-[ ! -s "${work}/edgecore.log" ] && [ ! -s "${work}/stderr" ] ||
+if [ -s "${work}/edgecore.log" ] || [ -s "${work}/stderr" ]; then
 	fail "EdgeCore logs while logging is off: $(cat "${work}/edgecore.log" "${work}/stderr")"
+fi
 
 : > "${work}/edgecore-logging"
 echo "earlier line" > "${work}/edgecore.log"

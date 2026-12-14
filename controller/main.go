@@ -47,10 +47,14 @@ const installInitScript = `set -eu
 cat > /etc/init.d/collector
 chmod 755 /etc/init.d/collector`
 
-const checkNeutralStateScript = `if ls /root/measure/collector-*.jsonl > /dev/null 2>&1; then
+var checkNeutralStateScript = fmt.Sprintf(`if ls /root/measure/collector-*.jsonl > /dev/null 2>&1; then
 	echo "finish the earlier run first, /root/measure still has a collector log" >&2
 	exit 1
-fi`
+fi
+if [ -e %[1]s ]; then
+	echo "another run has EdgeCore logging on, finish it first" >&2
+	exit 1
+fi`, quoteShell(edgeCoreLoggingFlag))
 
 const stopCollectorScript = `set -eu
 /etc/init.d/collector stop
@@ -450,7 +454,22 @@ func scheduleFromRepo(schedulePath string) error {
 	if err != nil {
 		return err
 	}
+	nodes, err := listEdgeNodes()
+	if err != nil {
+		return err
+	}
+	if err := checkRoutersAnswer(runOverSSH, nodes); err != nil {
+		return fmt.Errorf("the cloud node cannot log in to every router on its own key: %w", err)
+	}
 	return scheduleCampaign(pathFromRepoRoot(schedulePath), measureDir, enableCampaignUnit)
+}
+
+func checkRoutersAnswer(shell remoteShell, nodes []edgeNode) error {
+	var failures []error
+	for _, node := range nodes {
+		failures = append(failures, shell(node, "true", nil, os.Stderr))
+	}
+	return errors.Join(failures...)
 }
 
 func enableCampaignUnit(campaign string) error {
