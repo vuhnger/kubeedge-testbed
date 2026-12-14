@@ -30,6 +30,8 @@ sudo ssh root@10.10.0.12
 sudo ssh root@10.10.0.13
 ```
 
+Root's key at `/root/.ssh/id_ed25519` on the Pi was made by hand, and no playbook creates it. Its public half is the `root@cloud` line in `router/files/etc/dropbear/authorized_keys`, which the routers get from their image. A Pi without that key cannot reach the routers, so use the commands from the Mac instead.
+
 ## Install
 
 The first install follows `docs/setup.md`. These commands update an installed testbed.
