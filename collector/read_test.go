@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -31,7 +32,7 @@ func TestClientRangeUsesOnlyRegularFiles(t *testing.T) {
 	if err := readClientLog(path, "1", "1", &result); err != nil || result.String() != "b" {
 		t.Fatal(result.String(), err)
 	}
-	if err := readClientLog(path, "2", "2", &result); err == nil {
+	if err := readClientLog(path, "2", "2", &result); !errors.Is(err, errInvalidRange) {
 		t.Fatal("short range accepted")
 	}
 }

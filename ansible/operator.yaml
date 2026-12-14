@@ -42,6 +42,7 @@
     - manifests/web-deployment.yaml
     - manifests/web-daemonset.yaml
     - manifests/web-service.yaml
+    - manifests/kustomization.yaml
 
 - name: Include the pinned DuckDB command line in the operator image
   ansible.builtin.copy:
@@ -75,9 +76,9 @@
   changed_when: operator_access.stdout_lines | reject('search', ' unchanged$') | list | length > 0
 
 - name: Publish the approved rollout manifests
-  ansible.builtin.command: kubectl apply -f -
+  ansible.builtin.command: kubectl apply -k .
   args:
-    stdin: "{{ lookup('ansible.builtin.pipe', 'kubectl kustomize ' ~ ((playbook_dir ~ '/../manifests') | quote)) }}"
+    chdir: "{{ cache_dir }}/operator"
   register: campaign_manifests
   changed_when: campaign_manifests.stdout_lines | reject('search', ' unchanged$') | list | length > 0
 

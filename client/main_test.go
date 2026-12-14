@@ -418,21 +418,36 @@ func TestFinishStopsTheLogWorkerAfterTimingOut(t *testing.T) {
 	}
 }
 
-func TestRequestOverloadStopsTheSchedulerAndRecordsALostSlot(t *testing.T) {
+func TestOverloadRecordsEveryMissedSlotWithoutStoppingOtherRequests(t *testing.T) {
 	release := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-release }))
 	defer server.Close()
 	defer close(release)
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Millisecond)
 	defer cancel()
 	var data bytes.Buffer
-	probe := newProbe("edge-1", server.URL, 200*time.Millisecond, &data)
-	if err := probe.run(ctx, time.Nanosecond); err == nil || !strings.Contains(err.Error(), "concurrency limit") {
+	probe := newProbe("edge-1", server.URL, 400*time.Millisecond, &data)
+	if err := probe.run(ctx, time.Millisecond); err != nil {
 		t.Fatal(err)
 	}
 	rows := strings.Split(strings.TrimSpace(data.String()), "\n")
 	var final finalRecord
-	if err := json.Unmarshal([]byte(rows[len(rows)-1]), &final); err != nil || !final.Final || final.Dropped != 1 || final.Completed != int64(maxInFlight) || final.Slots != final.Completed+1 {
+	if err := json.Unmarshal([]byte(rows[len(rows)-1]), &final); err != nil || !final.Final || final.Dropped < 2 || final.Completed != int64(maxInFlight) || final.Slots != final.Completed+final.Dropped {
 		t.Fatal(err, final)
+	}
+	seen := map[int64]bool{}
+	var dropped int64
+	for _, line := range rows[:len(rows)-1] {
+		var r requestRecord
+		if err := json.Unmarshal([]byte(line), &r); err != nil || r.Seq < 0 || r.Seq >= final.Slots || seen[r.Seq] {
+			t.Fatal(line, err)
+		}
+		seen[r.Seq] = true
+		if r.Outcome == "dropped" {
+			dropped++
+		}
+	}
+	if int64(len(seen)) != final.Slots || dropped != final.Dropped {
+		t.Fatal(len(seen), dropped, final)
 	}
 }

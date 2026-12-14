@@ -173,7 +173,7 @@ func (p *probe) run(ctx context.Context, interval time.Duration) error {
 	inFlight := make(chan struct{}, maxInFlight)
 	var completed atomic.Int64
 	start := time.Now()
-	var slots int64
+	var slots, missed int64
 	for {
 		due := start.Add(time.Duration(slots) * interval)
 		if !sleepUntil(ctx, due) {
@@ -182,8 +182,9 @@ func (p *probe) run(ctx context.Context, interval time.Duration) error {
 		select {
 		case inFlight <- struct{}{}:
 		default:
-			log.dropped.Add(1)
-			log.fail(errors.New("request concurrency limit reached"))
+			missed++
+			now := time.Now()
+			log.write(requestRecord{Client: p.client, Seq: slots, MonoMs: now.Sub(start).Milliseconds(), Sent: now.UTC().Format("2006-01-02T15:04:05.000Z"), LagMs: milliseconds(now.Sub(due)), Outcome: "dropped", Error: errorText(errors.New("request concurrency limit reached"))})
 			slots++
 			continue
 		}
@@ -197,7 +198,7 @@ func (p *probe) run(ctx context.Context, interval time.Duration) error {
 		slots++
 	}
 	requests.Wait()
-	counts := finalRecord{Client: p.client, Final: true, Slots: slots, Completed: completed.Load(), Dropped: log.dropped.Load()}
+	counts := finalRecord{Client: p.client, Final: true, Slots: slots, Completed: completed.Load(), Dropped: missed + log.dropped.Load()}
 	return log.finish(counts, p.logDrainLimit)
 }
 

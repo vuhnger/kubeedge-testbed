@@ -374,6 +374,10 @@ func main() {
 	log.SetFlags(0)
 	if len(os.Args) == 5 && os.Args[1] == "read-client" {
 		if err := readClientLog(os.Args[2], os.Args[3], os.Args[4], os.Stdout); err != nil {
+			if errors.Is(err, errInvalidRange) {
+				log.Print(err)
+				os.Exit(3)
+			}
 			log.Fatal(err)
 		}
 		return

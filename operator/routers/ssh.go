@@ -75,6 +75,13 @@ func (s SSH) Command(ctx context.Context, script string) (string, error) {
 	return strings.TrimSpace(out.String()), err
 }
 
+var errInvalidRange = errors.New("remote log no longer contains the recorded range")
+
 func (s SSH) CopyRange(ctx context.Context, path string, offset, length int64, w io.Writer) error {
-	return s.run(ctx, fmt.Sprintf("copy %s %d %d", path, offset, length), w)
+	err := s.run(ctx, fmt.Sprintf("copy %s %d %d", path, offset, length), w)
+	var exit *ssh.ExitError
+	if errors.As(err, &exit) && exit.ExitStatus() == 3 {
+		return errInvalidRange
+	}
+	return err
 }

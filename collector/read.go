@@ -10,6 +10,8 @@ import (
 	"syscall"
 )
 
+var errInvalidRange = errors.New("client log range no longer available")
+
 func readClientLog(path, start, size string, out io.Writer) error {
 	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
@@ -25,7 +27,7 @@ func readClientLog(path, start, size string, out io.Writer) error {
 	}
 	offset, err := strconv.ParseInt(start, 10, 64)
 	if err != nil || offset < 0 || offset > info.Size() {
-		return errors.New("invalid offset")
+		return errInvalidRange
 	}
 	if _, err := file.Seek(offset, io.SeekStart); err != nil {
 		return err
@@ -34,9 +36,12 @@ func readClientLog(path, start, size string, out io.Writer) error {
 	if size != "" {
 		count, err := strconv.ParseInt(size, 10, 64)
 		if err != nil || count < 0 || count > remaining {
-			return errors.New("invalid length")
+			return errInvalidRange
 		}
 		_, err = io.CopyN(out, file, count)
+		if errors.Is(err, io.EOF) {
+			return errInvalidRange
+		}
 		return err
 	}
 	digest := sha256.New()
