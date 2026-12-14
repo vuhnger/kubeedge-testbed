@@ -12,8 +12,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/vuhnger/kubeedge-testbed/operator/engine"
@@ -123,21 +125,23 @@ func quoteSQL(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "''") + "'"
 }
 
+type collectorImport struct {
+	database os.FileInfo
+	files    []string
+}
+
+var lastImport atomic.Pointer[collectorImport]
+
 func load(ctx context.Context, folder, run string) error {
 	verified, err := filepath.Glob(filepath.Join(folder, run, "collector-*.jsonl.verified"))
 	if err != nil || len(verified) == 0 {
 		return err
 	}
 	database := filepath.Join(folder, "campaign.duckdb")
-	manifest := filepath.Join(folder, run, "imported")
-	current := strings.Join(verified, "\n")
-	previous, err := os.ReadFile(manifest)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if string(previous) == current {
-		if _, err := os.Stat(database); !errors.Is(err, os.ErrNotExist) {
-			return err
+	if last := lastImport.Load(); last != nil && slices.Equal(last.files, verified) {
+		info, err := os.Stat(database)
+		if err == nil && os.SameFile(info, last.database) && info.Size() == last.database.Size() && info.ModTime().Equal(last.database.ModTime()) {
+			return nil
 		}
 	}
 	sql, err := os.ReadFile("load.sql")
@@ -154,7 +158,10 @@ func load(ctx context.Context, folder, run string) error {
 	if output, err := command.CombinedOutput(); err != nil {
 		return fmt.Errorf("load %s: %w: %s", run, err, output)
 	}
-	return engine.WriteFile(manifest, []byte(current))
+	if info, err := os.Stat(database); err == nil {
+		lastImport.Store(&collectorImport{database: info, files: verified})
+	}
+	return nil
 }
 
 func (r recording) checkSamples(path string) error {

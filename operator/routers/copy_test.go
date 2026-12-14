@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/vuhnger/kubeedge-testbed/operator/engine"
 )
 
 type remoteLog struct {
@@ -57,7 +59,7 @@ func TestResumeCopiesOnlyTheVerifiedByteRange(t *testing.T) {
 	}
 }
 
-func TestCollectorImportRunsOnlyWhenTheVerifiedSetChanges(t *testing.T) {
+func TestCollectorImportRetriesWhenVerifiedFilesOrTheDatabaseChange(t *testing.T) {
 	folder := t.TempDir()
 	dir := filepath.Join(folder, "uid-1")
 	if err := os.Mkdir(dir, 0700); err != nil {
@@ -74,8 +76,16 @@ func TestCollectorImportRunsOnlyWhenTheVerifiedSetChanges(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := os.Mkdir(filepath.Join(dir, "imported"), 0700); err != nil {
+		t.Fatal(err)
+	}
 	add("edge-1")
 	if err := load(t.Context(), folder, "uid-1"); err != nil {
+		t.Fatal(err)
+	}
+	database := filepath.Join(folder, "campaign.duckdb")
+	earlier, err := os.ReadFile(database)
+	if err != nil {
 		t.Fatal(err)
 	}
 	path := os.Getenv("PATH")
@@ -91,8 +101,26 @@ func TestCollectorImportRunsOnlyWhenTheVerifiedSetChanges(t *testing.T) {
 	if err := load(t.Context(), folder, "uid-1"); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := exec.Command("duckdb", "-no-agent", "-csv", "-noheader", filepath.Join(folder, "campaign.duckdb"), "select count(*), count(distinct node) from collector").CombinedOutput()
-	if err != nil || string(rows) != "2,2\n" {
-		t.Fatalf("%s %v", rows, err)
+	checkRows := func() {
+		t.Helper()
+		rows, err := exec.Command("duckdb", "-no-agent", "-csv", "-noheader", database, "select count(*), count(distinct node), countif(seq=0) from collector").CombinedOutput()
+		if err != nil || string(rows) != "2,2,2\n" {
+			t.Fatalf("%s %v", rows, err)
+		}
 	}
+	checkRows()
+	if err := engine.WriteFile(database, earlier); err != nil {
+		t.Fatal(err)
+	}
+	if err := load(t.Context(), folder, "uid-1"); err != nil {
+		t.Fatal(err)
+	}
+	checkRows()
+	if output, err := exec.Command("duckdb", "-no-agent", database, "update collector set seq=1 where node='edge-1'").CombinedOutput(); err != nil {
+		t.Fatalf("%s %v", output, err)
+	}
+	if err := load(t.Context(), folder, "uid-1"); err != nil {
+		t.Fatal(err)
+	}
+	checkRows()
 }

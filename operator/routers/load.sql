@@ -16,13 +16,8 @@ SELECT * FROM read_json(files, format = 'newline_delimited', columns = {
 
 CREATE TABLE IF NOT EXISTS collector AS FROM read_collector(getvariable('collector_files')) LIMIT 0;
 
-BEGIN;
-DELETE FROM collector WHERE run = getvariable('run');
-INSERT INTO collector FROM read_collector(getvariable('collector_files'));
-COMMIT;
-
-SELECT node, count(*) AS records, min(ts) AS first, max(ts) AS last
-FROM collector
-WHERE run = getvariable('run')
-GROUP BY node
-ORDER BY node;
+MERGE INTO collector AS stored
+USING read_collector(getvariable('collector_files')) AS sample
+ON stored.run = sample.run AND stored.node = sample.node AND stored.seq = sample.seq
+WHEN NOT MATCHED THEN INSERT
+WHEN NOT MATCHED BY SOURCE AND stored.run = getvariable('run') THEN DELETE;
