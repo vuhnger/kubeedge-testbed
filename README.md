@@ -22,6 +22,16 @@ ssh -J root@$TESTBED_CLOUD root@10.10.0.12
 ssh -J root@$TESTBED_CLOUD root@10.10.0.13
 ```
 
+On the Pi, only root's key reaches the routers, so log in with `sudo` and without `-J`. The routers refuse `vuhnger`, which has no key. With `-J`, the Pi logs in to itself and asks for a password, and the routers accept no password.
+
+```sh
+sudo ssh root@10.10.0.11
+sudo ssh root@10.10.0.12
+sudo ssh root@10.10.0.13
+```
+
+Root's key at `/root/.ssh/id_ed25519` on the Pi was made by hand, and no playbook creates it. Its public half is the `root@cloud` line in `router/files/etc/dropbear/authorized_keys`, which the routers get from their image. A Pi without that key cannot reach the routers, so use the commands from the Mac instead.
+
 ## Install
 
 The first install follows `docs/setup.md`. These commands update an installed testbed.
