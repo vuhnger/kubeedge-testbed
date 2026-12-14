@@ -32,6 +32,12 @@
       register: leftover_package
       changed_when: false
 
+    - name: Read the owner of the client's log folder
+      community.openwrt.command:
+        cmd: ls -ldn /root/measure/client
+      register: client_log_folder
+      changed_when: false
+
     - name: Read the mode of the EdgeCore configuration
       community.openwrt.stat:
         path: /etc/kubeedge/config/edgecore.yaml
@@ -72,3 +78,9 @@
           - "'/var/lib' not in runtime_files.stdout + edgecore.stdout + conflist.stdout"
           - "'/tmp' not in runtime_files.stdout + edgecore.stdout + conflist.stdout"
           - leftover_package.stdout == ''
+
+    - name: Check that the client, which runs as user nobody, can write its log folder
+      ansible.builtin.assert:
+        that:
+          - client_log_folder.stdout.split()[0] == 'drwxr-xr-x'
+          - client_log_folder.stdout.split()[2:4] == ['65534', '65534']
