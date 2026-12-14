@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/sha256"
+	"embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -20,6 +21,9 @@ import (
 
 	"github.com/vuhnger/kubeedge-testbed/operator/engine"
 )
+
+//go:embed *.sql
+var scripts embed.FS
 
 type edgecore struct{}
 type resources struct{}
@@ -147,19 +151,13 @@ func load(ctx context.Context, folder, run string) error {
 			return nil
 		}
 	}
-	sql, err := os.ReadFile("load.sql")
-	if err != nil {
-		return err
-	}
 	files := make([]string, 0, len(verified))
 	for _, path := range verified {
 		files = append(files, quoteSQL(strings.TrimSuffix(path, ".verified")))
 	}
 	variables := fmt.Sprintf("SET VARIABLE run = %s;\nSET VARIABLE collector_files = [%s];\n", quoteSQL(run), strings.Join(files, ","))
-	command := exec.CommandContext(ctx, "duckdb", "-no-agent", "-bail", database)
-	command.Stdin = strings.NewReader(variables + string(sql))
-	if output, err := command.CombinedOutput(); err != nil {
-		return fmt.Errorf("load %s: %w: %s", run, err, output)
+	if err := importSQL(ctx, folder, "load.sql", variables); err != nil {
+		return err
 	}
 	if info, err := os.Stat(database); err == nil {
 		lastImport.Store(&collectorImport{database: info, files: verified})
@@ -175,6 +173,7 @@ func (r recording) checkSamples(path string) error {
 	defer func() { _ = file.Close() }()
 	lines := bufio.NewScanner(file)
 	var seq, last int64
+	var previous time.Time
 	for lines.Scan() {
 		var sample struct {
 			Node, Run string
@@ -188,6 +187,12 @@ func (r recording) checkSamples(path string) error {
 		if sample.Run != r.run || sample.Node != r.name || sample.TS.IsZero() || sample.Seq == nil || *sample.Seq != seq || sample.Mono == nil || *sample.Mono/5000 != seq || *sample.Mono-last > 7500 {
 			return fmt.Errorf("missing or invalid sample %d", seq)
 		}
+		if seq > 0 {
+			if err := compareElapsed(sample.TS.Sub(previous), time.Duration(*sample.Mono-last)*time.Millisecond, 50*time.Millisecond); err != nil {
+				return err
+			}
+		}
+		previous = sample.TS
 		last = *sample.Mono
 		seq++
 	}
@@ -198,4 +203,55 @@ func (r recording) checkSamples(path string) error {
 		return fmt.Errorf("only %d samples for %s", seq, r.window)
 	}
 	return nil
+}
+
+func importSQL(ctx context.Context, folder, script, variables string) error {
+	sql, err := scripts.ReadFile(script)
+	if err != nil {
+		return err
+	}
+	command := exec.CommandContext(ctx, "duckdb", "-no-agent", "-bail", filepath.Join(folder, "campaign.duckdb"))
+	command.Stdin = strings.NewReader(variables + "\n" + string(sql))
+	if output, err := command.CombinedOutput(); err != nil {
+		return fmt.Errorf("%s: %w: %s", script, err, output)
+	}
+	return nil
+}
+
+func (l *Lab) loadMeasurements(ctx context.Context, run string) error {
+	dir := filepath.Join(l.folder, run)
+	verified, err := filepath.Glob(filepath.Join(dir, "client-*.jsonl.verified"))
+	if err != nil {
+		return err
+	}
+	var files []string
+	for _, path := range verified {
+		files = append(files, quoteSQL(strings.TrimSuffix(path, ".verified")))
+	}
+	if _, err := os.Stat(filepath.Join(dir, "api.verified")); err == nil {
+		for _, name := range []string{"nodes", "pods", "events"} {
+			files = append(files, quoteSQL(filepath.Join(dir, name+".jsonl")))
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if len(files) == 0 {
+		return nil
+	}
+	vars := fmt.Sprintf("SET VARIABLE run=%s; SET VARIABLE files=[%s]; SET VARIABLE snapshots=%s;", quoteSQL(run), strings.Join(files, ","), quoteSQL(filepath.Join(dir, "*.json")))
+	if err := importSQL(ctx, l.folder, "measure.sql", vars); err != nil {
+		return err
+	}
+	return engine.WriteFile(filepath.Join(l.folder, "measurements.loaded"), nil)
+}
+
+func (l *Lab) results(ctx context.Context) error {
+	if _, err := os.Stat(filepath.Join(l.folder, "measurements.loaded")); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	vars := fmt.Sprintf("SET VARIABLE uid=%s; SET VARIABLE journal=%s;", quoteSQL(l.uid), quoteSQL(filepath.Join(l.folder, "journal", "*.json")))
+	return importSQL(ctx, l.folder, "results.sql", vars)
 }

@@ -1,0 +1,54 @@
+BEGIN;
+CREATE TABLE IF NOT EXISTS records(run VARCHAR, source VARCHAR, line BIGINT, payload JSON);
+DELETE FROM records WHERE run = getvariable('run');
+INSERT INTO records
+SELECT getvariable('run'), parse_filename(filename, true), ordinality, json
+FROM read_ndjson_objects(getvariable('files'), filename = true) WITH ORDINALITY;
+
+CREATE TABLE IF NOT EXISTS run_files(run VARCHAR, name VARCHAR, payload JSON);
+DELETE FROM run_files WHERE run = getvariable('run');
+INSERT INTO run_files
+SELECT getvariable('run'), parse_filename(filename, true), CAST(content AS JSON)
+FROM read_text(getvariable('snapshots'));
+
+CREATE OR REPLACE VIEW api AS
+SELECT run, source, line, (payload->>'at')::TIMESTAMP_NS AS observed,
+       payload->>'type' AS event_type, payload->>'resourceVersion' AS resource_version,
+       payload->'object' AS object
+FROM records WHERE source IN ('pods', 'nodes', 'events');
+
+CREATE OR REPLACE VIEW requests AS
+SELECT run, payload->>'client' AS client, (payload->>'seq')::BIGINT AS seq,
+       (payload->>'sent')::TIMESTAMP_NS AS sent, (payload->>'due')::TIMESTAMP_NS AS due,
+       (payload->>'mono_ms')::BIGINT AS mono_ms, payload->>'outcome' AS outcome,
+       (payload->>'lag_ms')::DOUBLE AS lag_ms, (payload->>'latency_ms')::DOUBLE AS latency_ms,
+       payload->>'version' AS version, payload->>'node' AS node, payload->>'error' AS error
+FROM records WHERE starts_with(source, 'client-') AND (payload->>'final') IS NULL;
+
+CREATE OR REPLACE VIEW counts AS
+SELECT run, payload->>'client' AS client, (payload->>'slots')::BIGINT AS slots,
+       (payload->>'completed')::BIGINT AS completed, (payload->>'missed')::BIGINT AS missed,
+       (payload->>'dropped')::BIGINT AS dropped
+FROM records WHERE (payload->>'final') = 'true';
+
+CREATE OR REPLACE VIEW clocks AS
+SELECT run, name, host.key AS node, (host.value->>'Start')::TIMESTAMP_NS AS started,
+       (host.value->>'Finish')::TIMESTAMP_NS AS finished, host.value->>'Source' AS source,
+       (host.value->>'BoundMS')::DOUBLE AS bound_ms, (host.value->>'OffsetMS')::DOUBLE AS offset_ms,
+       host.value->>'Boot' AS boot, host.value->>'PID' AS pid, host.value->>'Raw' AS raw
+FROM run_files, json_each(payload, '$.Hosts') AS host WHERE starts_with(name, 'clock-');
+
+CREATE OR REPLACE VIEW timing AS
+SELECT run,
+       max(CASE WHEN name = 'steady' THEN (payload->>'$')::TIMESTAMP_NS END) AS steady_start,
+       max(CASE WHEN name = 'apply' THEN (payload->>'apply_sent')::TIMESTAMP_NS END) AS apply_sent,
+       max(CASE WHEN name = 'apply' THEN (payload->>'t_apply')::TIMESTAMP_NS END) AS t_apply
+FROM run_files GROUP BY run;
+
+CREATE OR REPLACE VIEW convergence AS
+SELECT run, node.key AS node,
+       (payload->>'$.together')::TIMESTAMP_NS AS together,
+       (payload->>('$.first."' || node.key || '"'))::TIMESTAMP_NS AS t_conv,
+       node.value::BOOLEAN AS final
+FROM run_files, json_each(payload, '$.final') AS node WHERE name = 'convergence';
+COMMIT;

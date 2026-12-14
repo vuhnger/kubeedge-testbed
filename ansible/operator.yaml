@@ -38,7 +38,6 @@
     mode: "0644"
   loop:
     - operator/Dockerfile
-    - operator/routers/load.sql
     - manifests/web-deployment.yaml
     - manifests/web-daemonset.yaml
     - manifests/web-service.yaml

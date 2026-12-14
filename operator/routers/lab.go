@@ -32,14 +32,17 @@ type recorder interface {
 }
 
 type Lab struct {
-	folder, uid string
-	nodes       map[string]Router
-	recorders   []recorder
-	logging     bool
+	folder, uid  string
+	nodes        map[string]Router
+	recorders    []recorder
+	logging      bool
+	ReadClock    func(context.Context) (string, error)
+	measurements bool
+	started      time.Time
 }
 
 func NewLab(folder, uid string, record []string, nodes map[string]Router) *Lab {
-	lab := &Lab{folder: folder, uid: uid, nodes: nodes}
+	lab := &Lab{folder: folder, uid: uid, nodes: nodes, measurements: slices.Contains(record, "api") || slices.Contains(record, "clients")}
 	if slices.Contains(record, "edgecore") {
 		lab.logging = true
 		lab.recorders = append(lab.recorders, edgecore{})
@@ -53,8 +56,10 @@ func NewLab(folder, uid string, record []string, nodes map[string]Router) *Lab {
 	return lab
 }
 
+func (l *Lab) runID(a engine.Attempt) string { return fmt.Sprintf("%s-%d", l.uid, a.Number) }
+
 func (l *Lab) each(a engine.Attempt, work func(recording) error) error {
-	run := fmt.Sprintf("%s-%d", l.uid, a.Number)
+	run := l.runID(a)
 	failures := make(chan error, len(l.nodes))
 	var tasks sync.WaitGroup
 	for name, node := range l.nodes {
@@ -82,6 +87,12 @@ func (l *Lab) Reset(ctx context.Context, a engine.Attempt) error {
 }
 
 func (l *Lab) Start(ctx context.Context, a engine.Attempt) error {
+	if l.ReadClock != nil {
+		l.started = time.Time{}
+		if err := l.before(ctx, a); err != nil {
+			return err
+		}
+	}
 	return l.each(a, func(r recording) error {
 		if err := os.MkdirAll(r.folder, 0700); err != nil {
 			return err
@@ -111,6 +122,10 @@ func (r recording) path(prefix string) string {
 }
 
 func (l *Lab) Collect(ctx context.Context, a engine.Attempt) error {
+	var clockErr error
+	if l.ReadClock != nil {
+		clockErr = l.after(ctx, a)
+	}
 	err := l.each(a, func(r recording) error {
 		if _, err := os.Stat(r.path("collected")); err == nil {
 			return nil
@@ -125,22 +140,29 @@ func (l *Lab) Collect(ctx context.Context, a engine.Attempt) error {
 		}
 		return engine.WriteFile(r.path("collected"), nil)
 	})
+	if l.measurements {
+		err = errors.Join(err, l.loadMeasurements(ctx, l.runID(a)))
+	}
 	for _, rec := range l.recorders {
 		if _, ok := rec.(resources); ok {
-			return errors.Join(err, load(ctx, l.folder, fmt.Sprintf("%s-%d", l.uid, a.Number)))
+			return errors.Join(clockErr, err, load(ctx, l.folder, l.runID(a)))
 		}
 	}
-	return err
+	return errors.Join(clockErr, err)
 }
 
 func (l *Lab) Close(ctx context.Context) error {
-	if !l.logging {
-		return nil
+	var stopErr error
+	if l.logging {
+		stopErr = l.each(engine.Attempt{}, func(r recording) error {
+			_, err := r.Command(ctx, "disable "+r.owner)
+			return err
+		})
 	}
-	return l.each(engine.Attempt{}, func(r recording) error {
-		_, err := r.Command(ctx, "disable "+r.owner)
-		return err
-	})
+	if l.measurements {
+		return errors.Join(stopErr, l.results(ctx))
+	}
+	return stopErr
 }
 
 func (r recording) checkBoot(ctx context.Context) error {

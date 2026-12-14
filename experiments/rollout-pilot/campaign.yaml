@@ -1,0 +1,44 @@
+apiVersion: testbed.vuhnger.github.io/v1alpha1
+kind: Campaign
+metadata:
+  name: rollout-pilot
+  namespace: default
+spec:
+  repetitions: 2
+  variants:
+    - name: deployment
+      workload:
+        configMap: web-deployment
+    - name: daemonset
+      workload:
+        configMap: web-daemonset
+  shared:
+    configMap: web-service
+  images:
+    present:
+      - registry.cloud:5000/web:v1
+      - registry.cloud:5000/client:1
+    absent:
+      - registry.cloud:5000/web:v2
+  record:
+    - api
+    - clients
+    - resources
+    - edgecore
+  run:
+    - deploy: {}
+    - startClients:
+        image: registry.cloud:5000/client:1
+        interval: 100ms
+        deadline: 2s
+    - wait: 60s
+    - patchImage:
+        container: web
+        image: registry.cloud:5000/web:v2
+    - waitUntil:
+        condition: converged
+        then: 60s
+        limit: 10m
+  stepTimeout: 5m
+  rest: 60s
+  replaceInvalid: true
