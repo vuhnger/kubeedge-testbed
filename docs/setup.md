@@ -67,7 +67,7 @@ The routers reach the access point over Wi-Fi and need only power once they have
    uv run ansible-playbook edges.yaml --limit cloud,edge-3 -e over_cable=true
    ```
 
-3. Unplug the cable from `replicator05`. The routers reach the cloud node over Wi-Fi from then on and rejoin by themselves after a power cycle. A later change to the routers runs over the cloud node.
+3. Unplug the cable from `replicator05`. The routers reach the cloud node over Wi-Fi from then on and rejoin by themselves after a power cycle. The full playbook installs the collector and pins the router host keys for the operator on the Pi.
 
    ```sh
    uv run ansible-playbook edges.yaml
@@ -80,10 +80,4 @@ The routers reach the access point over Wi-Fi and need only power once they have
    git archive HEAD | ssh root@$TESTBED_CLOUD 'mkdir -p kubeedge-testbed && tar -x -C kubeedge-testbed'
    ssh root@$TESTBED_CLOUD kubectl get nodes
    ssh root@$TESTBED_CLOUD kubeedge-testbed/cloud/rollout deployment
-   ```
-5. Install the collector on the routers. The controller on the cloud node reaches them with the Mac's key, so add the key to the SSH agent and forward the agent with `-A`.
-
-   ```sh
-   ssh-add
-   ssh -A root@$TESTBED_CLOUD kubeedge-testbed/cloud/controller install
    ```

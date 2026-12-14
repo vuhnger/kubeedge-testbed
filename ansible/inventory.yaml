@@ -11,6 +11,7 @@ edges:
     ansible_ssh_common_args: "{{ '' if over_cable | default(false) | bool else '-J root@$TESTBED_CLOUD' }}"
     openwrt_install_recommended_packages: false
     testbed_wifi_key: "{{ lookup('ansible.builtin.pipe', 'security find-generic-password -s testbed-wifi -a testbed -w') }}"
+    operator_public_key: "{{ hostvars['cloud'].operator_key.stdout | b64decode | trim }}"
     cloudcore_token: "{{ hostvars['cloud'].cloudcore_token }}"
   hosts:
     edge-1:
