@@ -41,7 +41,7 @@ Grafana runs at http://100.75.126.113:3000.
 
 ## Run a campaign
 
-A campaign file lists dated runs, as in `experiments/example.yaml`. Times are Oslo time. Copy the repo to the cloud node, then schedule the campaign:
+A campaign file lists dated runs, as in `experiments/example.yaml`. Times are Oslo time. The controller prepares the routers 7 minutes before each start, so leave at least 12 minutes between runs. Copy the repo to the cloud node, then schedule the campaign:
 
 ```sh
 ssh root@100.75.126.113 kubeedge-testbed/cloud/controller schedule experiments/example.yaml

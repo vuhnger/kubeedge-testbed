@@ -19,18 +19,19 @@ import (
 )
 
 const (
-	kubeconfigPath          = "/etc/rancher/k3s/k3s.yaml"
-	collectorLogDir         = "/root/measure"
-	edgeCoreLogPath         = "/root/measure/edgecore.log"
-	edgeCoreLoggingFlag     = "/root/measure/edgecore-logging"
-	edgeCoreLoggingStopping = "/root/measure/edgecore-logging-stopping"
-	edgeCoreConnectedLine   = "Websocket connect to cloud access successful"
-	edgeCoreConnectLimit    = 120
-	collectorInitPath       = "collector.init"
-	loadQueryPath           = "load.sql"
-	collectorSource         = "../collector"
-	repoRootFromController  = ".."
-	listEdgeNodesPath       = `{range .items[*]}{.metadata.name} {.status.addresses[?(@.type=="InternalIP")].address}{"\n"}{end}`
+	kubeconfigPath              = "/etc/rancher/k3s/k3s.yaml"
+	collectorLogDir             = "/root/measure"
+	edgeCoreLogPath             = "/root/measure/edgecore.log"
+	edgeCoreLoggingFlag         = "/root/measure/edgecore-logging"
+	edgeCoreLoggingStopping     = "/root/measure/edgecore-logging-stopping"
+	edgeCoreConnectedLine       = "Websocket connect to cloud access successful"
+	edgeCoreConnectLimit        = 120
+	edgeCoreLoggingHeldExitCode = 3
+	collectorInitPath           = "collector.init"
+	loadQueryPath               = "load.sql"
+	collectorSource             = "../collector"
+	repoRootFromController      = ".."
+	listEdgeNodesPath           = `{range .items[*]}{.metadata.name} {.status.addresses[?(@.type=="InternalIP")].address}{"\n"}{end}`
 )
 
 const installCollectorScript = `set -eu
@@ -47,20 +48,20 @@ const installInitScript = `set -eu
 cat > /etc/init.d/collector
 chmod 755 /etc/init.d/collector`
 
-var checkNeutralStateScript = fmt.Sprintf(`if ls /root/measure/collector-*.jsonl > /dev/null 2>&1; then
+const checkNeutralStateScript = `if ls /root/measure/collector-*.jsonl > /dev/null 2>&1; then
 	echo "finish the earlier run first, /root/measure still has a collector log" >&2
 	exit 1
-fi
-if [ -e %[1]s ]; then
-	echo "another run has EdgeCore logging on, finish it first" >&2
-	exit 1
-fi`, quoteShell(edgeCoreLoggingFlag))
+fi`
 
 const stopCollectorScript = `set -eu
 /etc/init.d/collector stop
 while pidof collector > /dev/null; do sleep 1; done`
 
 var turnOnEdgeCoreLoggingScript = fmt.Sprintf(`set -eu
+if [ -e %[1]s ] || [ -e %[5]s ]; then
+	echo "another run has EdgeCore logging on, finish it first" >&2
+	exit %[6]d
+fi
 touch %[1]s
 : > %[2]s
 /etc/init.d/edgecore restart
@@ -72,7 +73,8 @@ until grep -q %[3]s %[2]s; do
 	fi
 	sleep 1
 	waited=$((waited + 1))
-done`, quoteShell(edgeCoreLoggingFlag), quoteShell(edgeCoreLogPath), quoteShell(edgeCoreConnectedLine), edgeCoreConnectLimit)
+done`, quoteShell(edgeCoreLoggingFlag), quoteShell(edgeCoreLogPath), quoteShell(edgeCoreConnectedLine), edgeCoreConnectLimit,
+	quoteShell(edgeCoreLoggingStopping), edgeCoreLoggingHeldExitCode)
 
 var turnOffEdgeCoreLoggingScript = fmt.Sprintf(`set -eu
 if [ -e %[1]s ]; then
@@ -220,6 +222,9 @@ func startRun(shell remoteShell, nodes []edgeNode, runDir, run string, waitForSt
 	}
 	for turnedOn, node := range nodes {
 		if err := shell(node, turnOnEdgeCoreLoggingScript, nil, os.Stderr); err != nil {
+			if isHeldByAnotherRun(err) {
+				return errors.Join(err, turnOffEdgeCoreLogging(shell, nodes[:turnedOn]))
+			}
 			return errors.Join(err, turnOffEdgeCoreLogging(shell, nodes[:turnedOn+1]))
 		}
 	}
@@ -228,6 +233,11 @@ func startRun(shell remoteShell, nodes []edgeNode, runDir, run string, waitForSt
 		return errors.Join(err, turnOffEdgeCoreLogging(shell, nodes))
 	}
 	return nil
+}
+
+func isHeldByAnotherRun(err error) bool {
+	var exitErr *exec.ExitError
+	return errors.As(err, &exitErr) && exitErr.ExitCode() == edgeCoreLoggingHeldExitCode
 }
 
 func turnOffEdgeCoreLogging(shell remoteShell, nodes []edgeNode) error {
@@ -509,6 +519,13 @@ func followCampaign(campaign string) error {
 				return err
 			}
 			return finishAndLoadRun(nodes, campaignDir, run)
+		},
+		abort: func(run string) error {
+			nodes, err := listEdgeNodes()
+			if err != nil {
+				return err
+			}
+			return errors.Join(abortStart(runOverSSH, nodes, filepath.Join(campaignDir, run), run), turnOffEdgeCoreLogging(runOverSSH, nodes))
 		},
 	}
 	return follow(campaignDir, schedule, steps, time.Now, sleepUntilWallClock)

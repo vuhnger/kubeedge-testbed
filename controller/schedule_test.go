@@ -56,3 +56,21 @@ func TestExampleCampaignIsAValidSchedule(t *testing.T) {
 		t.Errorf("experiments/example.yaml: %v", err)
 	}
 }
+
+func TestReadScheduleRefusesRunsWithoutTimeToFinishAndPrepare(t *testing.T) {
+	_, err := readSchedule([]byte(`campaign: pilot
+runs:
+  - {name: r001, start: 2026-12-15 12:00, end: 2026-12-15 13:00}
+  - {name: r002, start: 2026-12-15 13:05, end: 2026-12-15 14:00}
+`))
+	if err == nil {
+		t.Errorf("a run that starts 5 minutes after the previous run ends was accepted, want at least %v between runs", runTurnaround)
+	}
+	if _, err := readSchedule([]byte(`campaign: pilot
+runs:
+  - {name: r001, start: 2026-12-15 12:00, end: 2026-12-15 13:00}
+  - {name: r002, start: 2026-12-15 13:15, end: 2026-12-15 14:00}
+`)); err != nil {
+		t.Errorf("a run that starts 15 minutes after the previous run ends was refused: %v", err)
+	}
+}

@@ -616,14 +616,40 @@ func TestTurnOffEdgeCoreLoggingRetriesAFailedRestart(t *testing.T) {
 	}
 }
 
-func TestCheckNeutralStateRefusesARouterWhoseEdgeCoreLogsForAnotherRun(t *testing.T) {
+func TestTurnOnEdgeCoreLoggingRefusesARouterThatLogsForAnotherRun(t *testing.T) {
 	nodeDir := t.TempDir()
-	if err := runOnStandInRouter(t, nodeDir, checkNeutralStateScript, ":"); err != nil {
-		t.Fatalf("a router with no run in progress was refused: %v", err)
-	}
 	writeFile(t, filepath.Join(nodeDir, "edgecore-logging"), "")
-	if err := runOnStandInRouter(t, nodeDir, checkNeutralStateScript, ":"); err == nil {
-		t.Error("a router whose EdgeCore logs for another run was accepted")
+	writeFile(t, filepath.Join(nodeDir, "edgecore.log"), "another run\n")
+	err := runOnStandInRouter(t, nodeDir, turnOnEdgeCoreLoggingScript, standInEdgeCoreRestart)
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != edgeCoreLoggingHeldExitCode {
+		t.Errorf("turn-on on a router that logs for another run gave %v, want exit code %d", err, edgeCoreLoggingHeldExitCode)
+	}
+	if got := readFile(t, filepath.Join(nodeDir, "edgecore.log")); got != "another run\n" {
+		t.Errorf("turn-on changed the other run's EdgeCore log to %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(nodeDir, "at-restart")); err == nil {
+		t.Error("turn-on restarted EdgeCore under the other run")
+	}
+}
+
+func TestStartRunLeavesLoggingOnForTheRunThatHoldsARouter(t *testing.T) {
+	heldByAnotherRun := exec.Command("sh", "-c", fmt.Sprintf("exit %d", edgeCoreLoggingHeldExitCode)).Run()
+	var loggingOff []string
+	edge2IsHeld := func(node edgeNode, script string, _ io.Reader, _ io.Writer) error {
+		switch {
+		case script == turnOffEdgeCoreLoggingScript:
+			loggingOff = append(loggingOff, node.name)
+		case script == turnOnEdgeCoreLoggingScript && node == edge2:
+			return fmt.Errorf("%s: %w", node.name, heldByAnotherRun)
+		}
+		return nil
+	}
+	if err := startRun(edge2IsHeld, []edgeNode{edge1, edge2}, filepath.Join(t.TempDir(), "r001"), "r001", func() {}); err == nil {
+		t.Error("a start on a router that logs for another run gave no error")
+	}
+	if want := []string{"edge-1"}; !reflect.DeepEqual(loggingOff, want) {
+		t.Errorf("logging turned off on %v, want %v", loggingOff, want)
 	}
 }
 

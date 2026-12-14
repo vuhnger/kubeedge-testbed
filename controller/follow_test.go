@@ -59,6 +59,10 @@ func recordRunSteps(clock *fakeClock, actions *[]string) runSteps {
 			*actions = append(*actions, "finish "+run+" at "+clock.osloTime())
 			return nil
 		},
+		abort: func(run string) error {
+			*actions = append(*actions, "abort "+run+" at "+clock.osloTime())
+			return nil
+		},
 	}
 }
 
@@ -97,10 +101,10 @@ func TestFollowRunsEachRunAtItsTimes(t *testing.T) {
 	if err := follow(campaignDir, schedule, recordRunSteps(clock, &actions), clock.read, clock.sleepUntil); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"prepare r001 at 11:58", "collectors r001 at 12:00", "finish r001 at 13:00"}; !reflect.DeepEqual(actions, want) {
+	if want := []string{"prepare r001 at 11:53", "collectors r001 at 12:00", "finish r001 at 13:00"}; !reflect.DeepEqual(actions, want) {
 		t.Errorf("actions = %v, want %v", actions, want)
 	}
-	if got, want := journalEvents(t, campaignDir), []string{"started r001", "finished r001"}; !reflect.DeepEqual(got, want) {
+	if got, want := journalEvents(t, campaignDir), []string{"preparing r001", "started r001", "finished r001"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("journal = %v, want %v", got, want)
 	}
 }
@@ -115,10 +119,10 @@ func TestFollowSkipsAMissedRun(t *testing.T) {
 	if err := follow(campaignDir, schedule, recordRunSteps(clock, &actions), clock.read, clock.sleepUntil); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"prepare r002 at 13:58", "collectors r002 at 14:00", "finish r002 at 15:00"}; !reflect.DeepEqual(actions, want) {
+	if want := []string{"prepare r002 at 13:53", "collectors r002 at 14:00", "finish r002 at 15:00"}; !reflect.DeepEqual(actions, want) {
 		t.Errorf("actions = %v, want %v", actions, want)
 	}
-	if got, want := journalEvents(t, campaignDir), []string{"missed r001", "started r002", "finished r002"}; !reflect.DeepEqual(got, want) {
+	if got, want := journalEvents(t, campaignDir), []string{"missed r001", "preparing r002", "started r002", "finished r002"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("journal = %v, want %v", got, want)
 	}
 }
@@ -202,10 +206,74 @@ func TestFollowRecordsAFailedStartAndGoesOn(t *testing.T) {
 		t.Fatal(err)
 	}
 	journal := readJournal(t, campaignDir)
-	if len(journal) == 0 || journal[0] != (journalLine{Run: "r001", Event: "missed", Cause: "edge-2: EdgeCore did not reconnect to CloudCore within 120 s"}) {
+	if len(journal) < 2 || journal[1] != (journalLine{Run: "r001", Event: "missed", Cause: "edge-2: EdgeCore did not reconnect to CloudCore within 120 s"}) {
 		t.Errorf("the journal does not record the failed start of r001: %+v", journal)
 	}
-	if want := []string{"prepare r002 at 13:58", "collectors r002 at 14:00", "finish r002 at 15:00"}; !reflect.DeepEqual(actions, want) {
+	if want := []string{"prepare r002 at 13:53", "collectors r002 at 14:00", "finish r002 at 15:00"}; !reflect.DeepEqual(actions, want) {
 		t.Errorf("after a failed start, actions = %v, want %v", actions, want)
+	}
+}
+
+func TestFollowUndoesARunInterruptedWhilePreparingAndPreparesItAgain(t *testing.T) {
+	campaignDir := t.TempDir()
+	writeFile(t, filepath.Join(campaignDir, journalName), `{"run":"r001","event":"preparing","time":"2026-12-15T11:54:00+01:00"}`+"\n")
+	schedule := readScheduleOrFail(t, `
+  - {name: r001, start: 2026-12-15 12:00, end: 2026-12-15 13:00}`)
+	clock := &fakeClock{now: osloDecember15(t, 11, 56)}
+	var actions []string
+	if err := follow(campaignDir, schedule, recordRunSteps(clock, &actions), clock.read, clock.sleepUntil); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"abort r001 at 11:56", "prepare r001 at 11:56", "collectors r001 at 12:00", "finish r001 at 13:00"}
+	if !reflect.DeepEqual(actions, want) {
+		t.Errorf("actions = %v, want %v", actions, want)
+	}
+}
+
+func TestFollowRecordsPreparingBeforeItTouchesTheRouters(t *testing.T) {
+	campaignDir := t.TempDir()
+	schedule := readScheduleOrFail(t, `
+  - {name: r001, start: 2026-12-15 12:00, end: 2026-12-15 13:00}`)
+	clock := &fakeClock{now: osloDecember15(t, 11, 0)}
+	var actions []string
+	steps := recordRunSteps(clock, &actions)
+	steps.start = func(run string, waitForStart func()) error {
+		if got := journalEvents(t, campaignDir); !reflect.DeepEqual(got, []string{"preparing r001"}) {
+			t.Errorf("journal when the routers are prepared = %v, want [preparing r001]", got)
+		}
+		return errors.New("stop here")
+	}
+	if err := follow(campaignDir, schedule, steps, clock.read, clock.sleepUntil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFollowReadsAnEmptyJournalAndSkipsATornLastLine(t *testing.T) {
+	schedule := readScheduleOrFail(t, `
+  - {name: r001, start: 2026-12-15 12:00, end: 2026-12-15 13:00}`)
+	for description, journal := range map[string]string{
+		"an empty journal":       "",
+		"a torn last line":       `{"run":"r001","event":"fini`,
+		"a line and a torn line": `{"run":"r000","event":"finished","time":"2026-12-14T13:00:00+01:00"}` + "\n" + `{"run":"r0`,
+	} {
+		campaignDir := t.TempDir()
+		writeFile(t, filepath.Join(campaignDir, journalName), journal)
+		clock := &fakeClock{now: osloDecember15(t, 11, 0)}
+		var actions []string
+		if err := follow(campaignDir, schedule, recordRunSteps(clock, &actions), clock.read, clock.sleepUntil); err != nil {
+			t.Errorf("follow with %s: %v", description, err)
+		}
+	}
+}
+
+func TestFollowRefusesAJournalWithACorruptLineBeforeTheLast(t *testing.T) {
+	campaignDir := t.TempDir()
+	writeFile(t, filepath.Join(campaignDir, journalName), "not json\n"+`{"run":"r001","event":"finished","time":"2026-12-15T13:00:00+01:00"}`+"\n")
+	schedule := readScheduleOrFail(t, `
+  - {name: r001, start: 2026-12-15 12:00, end: 2026-12-15 13:00}`)
+	clock := &fakeClock{now: osloDecember15(t, 11, 0)}
+	var actions []string
+	if err := follow(campaignDir, schedule, recordRunSteps(clock, &actions), clock.read, clock.sleepUntil); err == nil {
+		t.Error("a journal with a corrupt line in the middle was accepted")
 	}
 }
