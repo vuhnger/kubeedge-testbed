@@ -124,8 +124,8 @@ class FootprintFigures(unittest.TestCase):
         baselines = self.namespace["baselines"].set_index("measure")
         routers = ["edge-1", "edge-2", "edge-3"]
         expected = {
-            "Wi-Fi signal since the access point was handled on 13 December, median": [-20.0, -31.0, -22.0],
-            "Failed requests outside labelled events": [0.0, 0.0, 0.0],
+            "Wi-Fi signal since 13 December, median": [-20.0, -31.0, -22.0],
+            "Failed requests": [0.0, 0.0, 0.0],
         }
         for measure, values in expected.items():
             with self.subTest(measure=measure):
@@ -141,7 +141,7 @@ class FootprintFigures(unittest.TestCase):
         self.assertIn("Unknown", texts_in(self.saved["comparison/over-time.png"]))
 
     def test_memory_growth_counts_anon_and_slab(self):
-        growth = self.namespace["baselines"].set_index("measure").loc["Anonymous and slab memory growth"]
+        growth = self.namespace["baselines"].set_index("measure").loc["Process and kernel memory growth"]
         for router, expected_mib_per_day in {"edge-1": 6.25, "edge-2": 6.06, "edge-3": 5.97}.items():
             with self.subTest(router=router):
                 self.assertAlmostEqual(growth[router], expected_mib_per_day, delta=0.05)
@@ -172,10 +172,10 @@ class FootprintFigures(unittest.TestCase):
         expected = {
             "Whole router CPU, median": ("all", 16.73),
             "Spread of a 10 min window's median CPU, 95 % of windows": ("all", 0.56),
-            "Difference between the median CPU of two adjacent 60 s windows, 95 % of pairs": ("all", 2.51),
-            "Longest time until CPU is back in the normal band after a labelled event": ("all", 51.0),
+            "Difference between two adjacent 60 s windows' median CPU, 95 % of pairs": ("all", 2.51),
+            "Longest time until CPU is back to normal after a labelled event": ("all", 51.0),
             "Slowest request": ("all", 652.13),
-            "Failed requests outside labelled events": ("all", 0.0),
+            "Failed requests": ("all", 0.0),
             "EdgeCore, EdgeMesh agent and containerd resident set, median": ("all", 222.03),
             "EdgeCore CPU, median": ("all", 4.71),
             "EdgeMesh agent CPU, median": ("all", 0.92),
@@ -186,8 +186,8 @@ class FootprintFigures(unittest.TestCase):
         for measure, (column, value) in expected.items():
             with self.subTest(measure=measure):
                 self.assertEqual(by_measure.loc[measure, column], value)
-        self.assertIn("less CPU than EdgeCore", by_measure.loc["EdgeCore CPU, median", "proposal"])
-        self.assertIn("long experiments", by_measure.loc["Anonymous and slab memory growth", "proposal"])
+        self.assertLess(by_measure.loc["EdgeMesh agent CPU, median", "all"], by_measure.loc["EdgeCore CPU, median", "all"])
+        self.assertEqual(baselines.columns.tolist(), ["thesis_parameter", "measure", "unit", "edge-1", "edge-2", "edge-3", "all"])
         cells = baselines.astype(str).to_numpy().ravel()
         self.assertEqual([cell for cell in cells if "H0" in cell or "H7" in cell], [])
 
@@ -225,12 +225,6 @@ class SupervisorNotebook(unittest.TestCase):
         self.assertEqual(len(charts), 4)
         other = [output["output_type"] for cell in code_cells for output in cell["outputs"] if output["output_type"] == "stream"]
         self.assertEqual(other, [])
-
-    def test_baselines_show_full_proposals(self):
-        notebook = json.loads((RESULTS_DIR / "footprint.ipynb").read_text())
-        baselines_cell = next(cell for cell in notebook["cells"] if cell.get("id") == "ae74a66c")
-        html = "".join(baselines_cell["outputs"][0]["data"]["text/html"])
-        self.assertIn("Check it against an image pull in the pilot.", html)
 
 
 if __name__ == "__main__":

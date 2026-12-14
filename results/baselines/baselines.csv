@@ -1,16 +1,16 @@
-thesis_parameter,measure,unit,edge-1,edge-2,edge-3,all,proposal
-Idle level,"Whole router CPU, median",% of one core,16.7,16.67,16.82,16.73,Expected idle level. The idle baseline before the first run should land within 0.6 points of it.
-Idle level,"Whole router memory, median",MiB,407.86,364.4,366.1,372.52,Not a baseline yet. Container images and Pod files still sit in RAM and take 104 to 145 MiB of it. Re-measure after the move to disk (#263).
-"Idle baseline, 10 min","Spread of a 10 min window's median CPU, 95 % of windows",percentage points,,,,0.56,"Keep the idle baseline at 10 min. Longer windows gain little, see window-length.png."
-"Steady window, 60 s","Difference between the median CPU of two adjacent 60 s windows, 95 % of pairs",percentage points,,,,2.51,Smallest change between the 60 s steady window and the minute after it that stands out from noise. Repeat this check with the rollout's own windows in the pilot.
-"Rest between runs, 60 s",Longest time until CPU is back in the normal band after a labelled event,s,,,,51.0,"53 of 53 router events were back within 15 min, all within 51 s. The 60 s rest covers SSH sized disturbances. Check it against an image pull in the pilot."
-"Request deadline, 2 s",Slowest request,ms,652.13,511.91,635.32,652.13,Keep the 2 s deadline. No request outside events took longer than 652 ms.
-No failed requests in steady state,Failed requests outside labelled events,requests,0.0,0.0,0.0,0.0,Keep the rule. None of 161948 requests failed.
-"Platform memory at idle, 70 MB to 1 GB","EdgeCore, EdgeMesh agent and containerd resident set, median",MiB,222.76,222.1,221.58,222.03,The 70 MB lower bound is far below the 222 MiB measured. Raise it or drop it.
-"Platform CPU at idle, EdgeMesh agent above EdgeCore","EdgeCore CPU, median",% of one core,4.7,4.71,4.71,4.71,"The thesis predicts the reverse. With one request per 11 s the EdgeMesh agent uses less CPU than EdgeCore, 0.9 % against 4.7 %. The rollout's clients must add 3.8 points to the agent for the prediction to hold."
-"Platform CPU at idle, EdgeMesh agent above EdgeCore","EdgeMesh agent CPU, median",% of one core,0.92,0.92,0.92,0.92,See the row above.
-"Sampler overhead, 1 % CPU","Process collection script CPU, median",% of one core,0.73,0.73,0.73,0.73,Within the limit. The ping and curl it starts are not counted.
-"Sampler overhead, 20 MB","Process collection script memory, median",MiB,1.06,1.06,1.06,1.06,Within the limit.
-Station differences,"Wi-Fi signal since the access point was handled on 13 December, median",dBm,-20.0,-31.0,-22.0,-22.0,The routers differ by 11 dB. Record it again before the pilot.
-Station differences,"Wi-Fi link rate, median",Mbit/s,173.3,173.3,173.3,173.3,Same negotiated receive rate on all three routers.
-To watch in long experiments,Anonymous and slab memory growth,MiB per day,6.25,6.06,5.97,,"Memory that processes and the kernel hold grows about 6 MiB per day, of which EdgeCore is about 3.8. That is 0.04 MiB in a 10 min run, too small to matter there. Watch it in long experiments."
+thesis_parameter,measure,unit,edge-1,edge-2,edge-3,all
+Idle level,"Whole router CPU, median",% of one core,16.7,16.67,16.82,16.73
+Idle level,"Whole router memory, median",MiB,407.86,364.4,366.1,372.52
+"Idle baseline, 10 min","Spread of a 10 min window's median CPU, 95 % of windows",percentage points,,,,0.56
+"Steady window, 60 s","Difference between two adjacent 60 s windows' median CPU, 95 % of pairs",percentage points,,,,2.51
+"Rest between runs, 60 s",Longest time until CPU is back to normal after a labelled event,s,,,,51.0
+"Request deadline, 2 s",Slowest request,ms,652.13,511.91,635.32,652.13
+No failed requests in steady state,Failed requests,requests,0.0,0.0,0.0,0.0
+"Platform memory at idle, 70 MB to 1 GB","EdgeCore, EdgeMesh agent and containerd resident set, median",MiB,222.76,222.1,221.58,222.03
+"Platform CPU at idle, EdgeMesh agent above EdgeCore","EdgeCore CPU, median",% of one core,4.7,4.71,4.71,4.71
+"Platform CPU at idle, EdgeMesh agent above EdgeCore","EdgeMesh agent CPU, median",% of one core,0.92,0.92,0.92,0.92
+"Sampler overhead, 1 % CPU","Process collection script CPU, median",% of one core,0.73,0.73,0.73,0.73
+"Sampler overhead, 20 MB","Process collection script memory, median",MiB,1.06,1.06,1.06,1.06
+Station differences,"Wi-Fi signal since 13 December, median",dBm,-20.0,-31.0,-22.0,-22.0
+Station differences,"Wi-Fi link rate, median",Mbit/s,173.3,173.3,173.3,173.3
+To watch in long experiments,Process and kernel memory growth,MiB per day,6.25,6.06,5.97,
