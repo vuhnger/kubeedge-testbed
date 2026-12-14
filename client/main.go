@@ -266,10 +266,11 @@ func (l *requestLog) finish(last any, limit time.Duration) error {
 	unfinished := fmt.Errorf("the log did not finish writing within %v", limit)
 	select {
 	case l.records <- last:
+		close(l.records)
 	case <-deadline:
+		close(l.records)
 		return unfinished
 	}
-	close(l.records)
 	select {
 	case <-l.done:
 		return l.err

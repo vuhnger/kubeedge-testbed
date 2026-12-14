@@ -366,20 +366,48 @@ func TestRunGivesUpOnALogThatNeverFinishesWriting(t *testing.T) {
 	}
 }
 
-func TestRunWritesTheFinalCountsEvenWhenTheQueueIsFullAtTheEnd(t *testing.T) {
-	server := serveBody(`{"version": "v1", "node": "edge-1"}`)
-	defer server.Close()
-	var log bytes.Buffer
-	probe := newProbe("client-1", server.URL, 2*time.Second, &log)
-	probe.pendingRecordLimit = 1
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
-
-	if err := probe.run(ctx, 100*time.Millisecond); err != nil {
-		t.Fatalf("run returned %v, want no overload when the one request fits the queue", err)
+func TestFinishQueuesTheLastRecordBehindAFullQueueWithoutCallingItOverload(t *testing.T) {
+	release := make(chan struct{})
+	var written lockedBuffer
+	overloaded := false
+	log := startRequestLog(hangingWriter{release: release, then: &written}, 1, 10*time.Millisecond, func() { overloaded = true })
+	log.write(map[string]int{"seq": 0})
+	time.Sleep(100 * time.Millisecond)
+	log.write(map[string]int{"seq": 1})
+	if len(log.records) != 1 {
+		t.Fatalf("queue holds %d records while the log hangs, want it full with 1", len(log.records))
 	}
-	lines := readLogLines(t, &log)
-	if len(lines) != 2 || lines[1]["final"] != true || lines[1]["dropped"] != 0.0 {
-		t.Fatalf("log %v, want one request and the final counts with nothing dropped", lines)
+
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		close(release)
+	}()
+	err := log.finish(map[string]bool{"final": true}, 2*time.Second)
+
+	if err != nil || overloaded || log.dropped.Load() != 0 {
+		t.Fatalf("finish returned %v, overloaded %v, dropped %d, want the last record queued behind the full queue", err, overloaded, log.dropped.Load())
+	}
+	if got := written.String(); got != "{\"seq\":0}\n{\"seq\":1}\n{\"final\":true}\n" {
+		t.Fatalf("log holds %q, want both records and then the last one", got)
+	}
+}
+
+func TestFinishStopsTheLogWorkerAfterTimingOut(t *testing.T) {
+	release := make(chan struct{})
+	log := startRequestLog(hangingWriter{release: release, then: io.Discard}, 1, 10*time.Millisecond, func() {})
+	log.write(map[string]int{"seq": 0})
+	time.Sleep(100 * time.Millisecond)
+	log.write(map[string]int{"seq": 1})
+
+	err := log.finish(map[string]bool{"final": true}, 100*time.Millisecond)
+	close(release)
+
+	if err == nil {
+		t.Fatal("finish returned no error, want a timeout while the log hangs")
+	}
+	select {
+	case <-log.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the log worker still runs 2 s after the log recovered, want it stopped")
 	}
 }
