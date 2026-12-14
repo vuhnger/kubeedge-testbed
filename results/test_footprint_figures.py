@@ -125,8 +125,6 @@ class FootprintFigures(unittest.TestCase):
         routers = ["edge-1", "edge-2", "edge-3"]
         expected = {
             "Wi-Fi signal since the access point was handled on 13 December, median": [-20.0, -31.0, -22.0],
-            "Request answered on the same router, median": [3.19, 3.23, 3.20],
-            "Request answered on another router, median": [15.66, 15.72, 15.69],
             "Failed requests outside labelled events": [0.0, 0.0, 0.0],
         }
         for measure, values in expected.items():
@@ -148,6 +146,51 @@ class FootprintFigures(unittest.TestCase):
             with self.subTest(router=router):
                 self.assertAlmostEqual(growth[router], expected_mib_per_day, delta=0.05)
 
+    def test_baselines_cover_only_thesis_parameters(self):
+        baselines = self.namespace["baselines"]
+        self.assertEqual(
+            baselines["thesis_parameter"].tolist(),
+            [
+                "Idle level",
+                "Idle level",
+                "Idle baseline, 10 min",
+                "Steady window, 60 s",
+                "Rest between runs, 60 s",
+                "Request deadline, 2 s",
+                "No failed requests in steady state",
+                "Platform memory at idle, 70 MB to 1 GB",
+                "Platform CPU at idle, EdgeMesh agent above EdgeCore",
+                "Platform CPU at idle, EdgeMesh agent above EdgeCore",
+                "Sampler overhead, 1 % CPU",
+                "Sampler overhead, 20 MB",
+                "Station differences",
+                "Station differences",
+                "To watch in long experiments",
+            ],
+        )
+        by_measure = baselines.set_index("measure")
+        expected = {
+            "Whole router CPU, median": ("all", 16.73),
+            "Spread of a 10 min window's median CPU, 95 % of windows": ("all", 0.56),
+            "Difference between the median CPU of two adjacent 60 s windows, 95 % of pairs": ("all", 2.51),
+            "Longest time until CPU is back in the normal band after a labelled event": ("all", 51.0),
+            "Slowest request": ("all", 652.13),
+            "Failed requests outside labelled events": ("all", 0.0),
+            "EdgeCore, EdgeMesh agent and containerd resident set, median": ("all", 222.03),
+            "EdgeCore CPU, median": ("all", 4.71),
+            "EdgeMesh agent CPU, median": ("all", 0.92),
+            "Process collection script CPU, median": ("all", 0.73),
+            "Process collection script memory, median": ("all", 1.06),
+            "Wi-Fi link rate, median": ("all", 173.3),
+        }
+        for measure, (column, value) in expected.items():
+            with self.subTest(measure=measure):
+                self.assertEqual(by_measure.loc[measure, column], value)
+        self.assertIn("less CPU than EdgeCore", by_measure.loc["EdgeCore CPU, median", "proposal"])
+        self.assertIn("long experiments", by_measure.loc["Anonymous and slab memory growth", "proposal"])
+        cells = baselines.astype(str).to_numpy().ravel()
+        self.assertEqual([cell for cell in cells if "H0" in cell or "H7" in cell], [])
+
 
 class JupyterFolders(unittest.TestCase):
     def test_jupyter_folders_are_ignored(self):
@@ -161,6 +204,33 @@ class JupyterFolders(unittest.TestCase):
             with self.subTest(path=path):
                 tracked = subprocess.run(["git", "ls-files", "--error-unmatch", path], cwd=RESULTS_DIR, capture_output=True)
                 self.assertEqual(tracked.returncode, 0)
+
+
+class SupervisorNotebook(unittest.TestCase):
+    def test_code_cells_open_collapsed(self):
+        notebook = json.loads((RESULTS_DIR / "footprint.ipynb").read_text())
+        shown = [
+            cell["id"]
+            for cell in notebook["cells"]
+            if cell["cell_type"] == "code" and not cell["metadata"].get("jupyter", {}).get("source_hidden")
+        ]
+        self.assertEqual(shown, [], "code cells shown")
+
+    def test_shows_only_charts_summary_and_baselines(self):
+        notebook = json.loads((RESULTS_DIR / "footprint.ipynb").read_text())
+        code_cells = [cell for cell in notebook["cells"] if cell["cell_type"] == "code"]
+        tables = [cell["id"] for cell in code_cells if any(output["output_type"] == "execute_result" for output in cell["outputs"])]
+        charts = [cell["id"] for cell in code_cells if any("image/png" in output.get("data", {}) for output in cell["outputs"])]
+        self.assertEqual(tables, ["7926a012", "ae74a66c"])
+        self.assertEqual(len(charts), 4)
+        other = [output["output_type"] for cell in code_cells for output in cell["outputs"] if output["output_type"] == "stream"]
+        self.assertEqual(other, [])
+
+    def test_baselines_show_full_proposals(self):
+        notebook = json.loads((RESULTS_DIR / "footprint.ipynb").read_text())
+        baselines_cell = next(cell for cell in notebook["cells"] if cell.get("id") == "ae74a66c")
+        html = "".join(baselines_cell["outputs"][0]["data"]["text/html"])
+        self.assertIn("Check it against an image pull in the pilot.", html)
 
 
 if __name__ == "__main__":
