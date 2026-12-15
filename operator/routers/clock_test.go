@@ -20,7 +20,7 @@ const clockSample = `boot-1
 ^,*,10.10.0.10,3,4,377,11,0.00002,0.00002,0.003
 10.10.0.10,54,35,858,-0.001,0.077,-0.000000014,0.000041187`
 
-func TestClockReadingRejectsBadInput(t *testing.T) {
+func TestParseClock(t *testing.T) {
 	r, err := parseClock(clockSample)
 	if err != nil || math.Abs(r.BoundMS-3) > 0.000001 {
 		t.Fatal(r, err)
@@ -32,7 +32,7 @@ func TestClockReadingRejectsBadInput(t *testing.T) {
 	}
 }
 
-func TestClockIdentityAndSourceAreChecked(t *testing.T) {
+func TestCheckClock(t *testing.T) {
 	r, err := parseClock(clockSample)
 	if err != nil {
 		t.Fatal(err)
@@ -74,15 +74,11 @@ func (c *clockRouter) Command(_ context.Context, command string) (string, error)
 	return c.sample, nil
 }
 
-func trackingLineFrom(source string, at time.Time, leap string, maxErrorSeconds float64) string {
-	return fmt.Sprintf("%s %-15s  4    -28.406      0.051  2.6e-06 %s  1  1.2e-05 -3.0e-07  4.4e-02  2.5e-03  %.3e\n", at.UTC().Format(trackingTimeLayout), source, leap, maxErrorSeconds)
+func trackingRow(source string, at time.Time, leap string, maxError float64) string {
+	return fmt.Sprintf("%s %-15s  4    -28.406      0.051  2.6e-06 %s  1  1.2e-05 -3.0e-07  4.4e-02  2.5e-03  %.3e\n", at.UTC().Format(trackingTimeLayout), source, leap, maxError)
 }
 
-func trackingLine(at time.Time, leap string, maxErrorSeconds float64) string {
-	return trackingLineFrom("10.10.0.10", at, leap, maxErrorSeconds)
-}
-
-func runStart(t *testing.T, folder string) time.Time {
+func beforeStart(t *testing.T, folder string) time.Time {
 	data, err := os.ReadFile(filepath.Join(folder, "uid-1", "clock-before.json"))
 	var before clockSet
 	if err == nil {
@@ -99,15 +95,15 @@ const trackingHeader = `========================================================
 ====================================================================================================================
 `
 
-func clockLab(t *testing.T, node *clockRouter, cloudTracking string) (*Lab, string) {
+func newClockLab(t *testing.T, node *clockRouter, cloudLog string) (*Lab, string) {
 	folder := t.TempDir()
 	lab := NewLab(folder, "uid", nil, map[string]Router{"edge-1": node})
 	lab.ReadClock = func(context.Context) (string, error) { return clockSample, nil }
-	lab.ReadCloudTracking = func() (string, error) { return cloudTracking, nil }
+	lab.ReadCloudTrackingLog = func() (string, error) { return cloudLog, nil }
 	return lab, folder
 }
 
-func readClockAfter(t *testing.T, folder string, attempt int) clockSet {
+func readAfter(t *testing.T, folder string, attempt int) clockSet {
 	data, err := os.ReadFile(filepath.Join(folder, fmt.Sprintf("uid-%d", attempt), "clock-after.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -121,7 +117,7 @@ func readClockAfter(t *testing.T, folder string, attempt int) clockSet {
 
 func TestClockCheckKeepsARejectedReadingAndReusesPostRunEvidence(t *testing.T) {
 	node := &clockRouter{sample: strings.Replace(clockSample, "Normal", "Not synchronised", 1)}
-	lab, folder := clockLab(t, node, trackingHeader)
+	lab, folder := newClockLab(t, node, trackingHeader)
 	a := engine.Attempt{Number: 1}
 	ctx, stop := context.WithCancel(t.Context())
 	stop()
@@ -147,9 +143,9 @@ func TestClockCheckKeepsARejectedReadingAndReusesPostRunEvidence(t *testing.T) {
 	}
 }
 
-func TestLargeBoundIsRecordedNotRejected(t *testing.T) {
+func TestAfterRecordsLargeBound(t *testing.T) {
 	node := &clockRouter{sample: strings.Replace(clockSample, ",0.004,", ",0.04,", 1), tracking: trackingHeader}
-	lab, folder := clockLab(t, node, trackingHeader)
+	lab, folder := newClockLab(t, node, trackingHeader)
 	a := engine.Attempt{Number: 1}
 	if err := lab.before(t.Context(), a); err != nil {
 		t.Fatal(err)
@@ -157,28 +153,28 @@ func TestLargeBoundIsRecordedNotRejected(t *testing.T) {
 	if err := lab.after(t.Context(), a); err != nil {
 		t.Fatal(err)
 	}
-	set := readClockAfter(t, folder, 1)
+	set := readAfter(t, folder, 1)
 	if math.Abs(set.MaxCombinedMS-24) > 1e-9 || math.Abs(set.WindowBoundMS["edge-1"]-21) > 1e-9 || math.Abs(set.MaxWindowCombinedMS-24) > 1e-9 {
 		t.Fatal(set)
 	}
 }
 
-func TestWindowBoundIsLargestMaxError(t *testing.T) {
+func TestAfterWindowBounds(t *testing.T) {
 	node := &clockRouter{sample: clockSample}
 	cloudLog := trackingHeader
-	lab, folder := clockLab(t, node, "")
-	lab.ReadCloudTracking = func() (string, error) { return cloudLog, nil }
+	lab, folder := newClockLab(t, node, "")
+	lab.ReadCloudTrackingLog = func() (string, error) { return cloudLog, nil }
 	a := engine.Attempt{Number: 1}
 	if err := lab.before(t.Context(), a); err != nil {
 		t.Fatal(err)
 	}
-	start := runStart(t, folder)
-	node.tracking = trackingHeader + trackingLine(start.Add(-time.Minute), "N", 0.090) + trackingLine(start, "N", 0.007) + trackingLine(start.Add(time.Minute), "N", 0.080)
-	cloudLog = trackingHeader + trackingLineFrom("129.240.2.6", start.Add(-time.Hour), "N", 0.070) + trackingLineFrom("129.240.2.6", start, "N", 0.012)
+	start := beforeStart(t, folder)
+	node.tracking = trackingHeader + trackingRow(piAddress, start.Add(-time.Minute), "N", 0.090) + trackingRow(piAddress, start, "N", 0.007) + trackingRow(piAddress, start.Add(time.Minute), "N", 0.080)
+	cloudLog = trackingHeader + trackingRow("129.240.2.6", start.Add(-time.Hour), "N", 0.070) + trackingRow("129.240.2.6", start, "N", 0.012)
 	if err := lab.after(t.Context(), a); err != nil {
 		t.Fatal(err)
 	}
-	set := readClockAfter(t, folder, 1)
+	set := readAfter(t, folder, 1)
 	if math.Abs(set.WindowBoundMS["edge-1"]-7) > 1e-9 || math.Abs(set.WindowBoundMS["cloud"]-12) > 1e-9 || math.Abs(set.MaxWindowCombinedMS-19) > 1e-9 {
 		t.Fatal(set)
 	}
@@ -191,31 +187,17 @@ func TestWindowBoundIsLargestMaxError(t *testing.T) {
 	}
 }
 
-func TestBoundCoversOneSecondAroundTheRun(t *testing.T) {
-	from := time.Date(2026, 12, 15, 10, 0, 10, 400_000_000, time.UTC)
-	to := from.Add(30 * time.Second)
-	log := trackingHeader +
-		trackingLine(from.Add(-2*time.Second), "N", 0.050) +
-		trackingLine(from.Add(-time.Second), "N", 0.004) +
-		trackingLine(to.Add(time.Second), "N", 0.005) +
-		trackingLine(to.Add(2*time.Second), "N", 0.060)
-	largest, err := largestLoggedMaxError(log, from, to, piAddress)
-	if err != nil || math.Abs(largest-5) > 1e-9 {
-		t.Fatal(largest, err)
-	}
-}
-
-func TestUnsynchronisedClockFailsRun(t *testing.T) {
+func TestAfterUnsynchronised(t *testing.T) {
 	for _, host := range []string{"cloud", "edge-1"} {
 		node := &clockRouter{sample: clockSample, tracking: trackingHeader}
 		cloudLog := trackingHeader
-		lab, folder := clockLab(t, node, "")
-		lab.ReadCloudTracking = func() (string, error) { return cloudLog, nil }
+		lab, folder := newClockLab(t, node, "")
+		lab.ReadCloudTrackingLog = func() (string, error) { return cloudLog, nil }
 		a := engine.Attempt{Number: 1}
 		if err := lab.before(t.Context(), a); err != nil {
 			t.Fatal(err)
 		}
-		unsynchronised := trackingHeader + trackingLine(runStart(t, folder), "?", 0.001)
+		unsynchronised := trackingHeader + trackingRow(piAddress, beforeStart(t, folder), "?", 0.001)
 		if host == "cloud" {
 			cloudLog = unsynchronised
 		} else {
@@ -224,32 +206,32 @@ func TestUnsynchronisedClockFailsRun(t *testing.T) {
 		if err := lab.after(t.Context(), a); err == nil || !strings.Contains(err.Error(), host) || !strings.Contains(err.Error(), "not synchronised") {
 			t.Fatal(host, err)
 		}
-		if set := readClockAfter(t, folder, 1); set.Failure == "" || set.WindowBoundMS != nil {
+		if set := readAfter(t, folder, 1); set.Failure == "" || set.WindowBoundMS != nil {
 			t.Fatal(host, set)
 		}
 	}
 }
 
-func TestRouterLeavingPiFailsRun(t *testing.T) {
+func TestAfterWrongSource(t *testing.T) {
 	node := &clockRouter{sample: clockSample, tracking: trackingHeader}
-	lab, folder := clockLab(t, node, trackingHeader)
+	lab, folder := newClockLab(t, node, trackingHeader)
 	a := engine.Attempt{Number: 1}
 	if err := lab.before(t.Context(), a); err != nil {
 		t.Fatal(err)
 	}
-	start := runStart(t, folder)
-	node.tracking = trackingHeader + trackingLineFrom("192.168.1.1", start, "N", 0.001) + trackingLine(start, "N", 0.001)
+	start := beforeStart(t, folder)
+	node.tracking = trackingHeader + trackingRow("192.168.1.1", start, "N", 0.001) + trackingRow(piAddress, start, "N", 0.001)
 	if err := lab.after(t.Context(), a); err == nil || !strings.Contains(err.Error(), "192.168.1.1") {
 		t.Fatal(err)
 	}
-	if set := readClockAfter(t, folder, 1); set.WindowBoundMS != nil {
+	if set := readAfter(t, folder, 1); set.WindowBoundMS != nil {
 		t.Fatal(set)
 	}
 }
 
-func TestFailedLogReadPublishesNoWindowBound(t *testing.T) {
+func TestAfterLogReadError(t *testing.T) {
 	node := &clockRouter{sample: clockSample, tracking: trackingHeader, trackingErr: errors.New("no tracking log")}
-	lab, folder := clockLab(t, node, trackingHeader)
+	lab, folder := newClockLab(t, node, trackingHeader)
 	a := engine.Attempt{Number: 1}
 	if err := lab.before(t.Context(), a); err != nil {
 		t.Fatal(err)
@@ -257,15 +239,15 @@ func TestFailedLogReadPublishesNoWindowBound(t *testing.T) {
 	if err := lab.after(t.Context(), a); err == nil {
 		t.Fatal("accepted a run without the router's tracking log")
 	}
-	if set := readClockAfter(t, folder, 1); set.Failure == "" || set.WindowBoundMS != nil || set.MaxWindowCombinedMS != 0 {
+	if set := readAfter(t, folder, 1); set.Failure == "" || set.WindowBoundMS != nil || set.MaxWindowCombinedMS != 0 {
 		t.Fatal(set)
 	}
 }
 
-func TestMissingPiLogFailsRun(t *testing.T) {
+func TestAfterMissingCloudLog(t *testing.T) {
 	node := &clockRouter{sample: clockSample, tracking: trackingHeader}
-	lab, _ := clockLab(t, node, trackingHeader)
-	lab.ReadCloudTracking = func() (string, error) { return "", os.ErrNotExist }
+	lab, _ := newClockLab(t, node, trackingHeader)
+	lab.ReadCloudTrackingLog = func() (string, error) { return "", os.ErrNotExist }
 	a := engine.Attempt{Number: 1}
 	if err := lab.before(t.Context(), a); err != nil {
 		t.Fatal(err)
@@ -275,9 +257,9 @@ func TestMissingPiLogFailsRun(t *testing.T) {
 	}
 }
 
-func TestWindowBoundNeedsStartReading(t *testing.T) {
+func TestWindowBoundsWithoutBefore(t *testing.T) {
 	set := clockSet{Hosts: map[string]clockReading{"cloud": {BoundMS: 1}, "edge-1": {BoundMS: 1}}}
-	if err := set.boundWindow(map[string]clockReading{"cloud": {}}, map[string]string{}); err == nil || !strings.Contains(err.Error(), "edge-1") {
+	if err := set.windowBounds(map[string]clockReading{"cloud": {}}, map[string]string{}); err == nil || !strings.Contains(err.Error(), "edge-1") {
 		t.Fatal(err)
 	}
 }
@@ -302,7 +284,7 @@ func TestReadTheCurrentChronyInvocationWithoutOpeningTheControlSocket(t *testing
 	}
 }
 
-func TestRejectedSourceStillReportsTheCombinedBound(t *testing.T) {
+func TestCheckClockWrongSource(t *testing.T) {
 	set := clockSet{Hosts: map[string]clockReading{
 		"cloud":  {BoundMS: 4},
 		"edge-1": {Source: "10.10.0.10", BoundMS: 2},
@@ -313,43 +295,54 @@ func TestRejectedSourceStillReportsTheCombinedBound(t *testing.T) {
 	}
 }
 
-func TestPiLogReadSurvivesRotation(t *testing.T) {
+func TestReadTrackingLog(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "tracking.log")
-	if _, err := readRotatedLog(path); err == nil {
+	if _, err := readTrackingLog(path); err == nil {
 		t.Fatal("accepted a missing tracking log")
 	}
 	if err := os.WriteFile(path, []byte("current\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := readRotatedLog(path); err != nil || got != "current\n" {
+	if got, err := readTrackingLog(path); err != nil || got != "current\n" {
 		t.Fatal(got, err)
 	}
 	if err := os.WriteFile(path+".1", []byte("previous\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := readRotatedLog(path); err != nil || got != "previous\ncurrent\n" {
+	if got, err := readTrackingLog(path); err != nil || got != "previous\ncurrent\n" {
 		t.Fatal(got, err)
 	}
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := readRotatedLog(path); err != nil || got != "previous\n" {
+	if got, err := readTrackingLog(path); err != nil || got != "previous\n" {
 		t.Fatal("a rotation before chrony's next update failed the read", got, err)
 	}
 }
 
-func TestMarginRowsOnlyWidenTheBound(t *testing.T) {
+func TestMaxErrorInWindow(t *testing.T) {
 	from := time.Date(2026, 12, 15, 10, 0, 10, 400_000_000, time.UTC)
 	to := from.Add(30 * time.Second)
-	for _, row := range []string{trackingLine(from.Add(-time.Second), "?", 0.009), trackingLineFrom("192.168.1.1", from.Add(-time.Second), "N", 0.009), trackingLine(to.Add(time.Second), "?", 0.009)} {
-		largest, err := largestLoggedMaxError(trackingHeader+row, from, to, piAddress)
-		if err != nil || math.Abs(largest-9) > 1e-9 {
-			t.Fatal(row, largest, err)
-		}
+	tests := []struct {
+		name, row string
+		want      float64
+		fails     bool
+	}{
+		{"two seconds before", trackingRow(piAddress, from.Add(-2*time.Second), "N", 0.050), 0, false},
+		{"one second before", trackingRow(piAddress, from.Add(-time.Second), "N", 0.004), 4, false},
+		{"inside", trackingRow(piAddress, from, "N", 0.006), 6, false},
+		{"one second after", trackingRow(piAddress, to.Add(time.Second), "N", 0.005), 5, false},
+		{"two seconds after", trackingRow(piAddress, to.Add(2*time.Second), "N", 0.060), 0, false},
+		{"unsynchronised before", trackingRow(piAddress, from.Add(-time.Second), "?", 0.009), 9, false},
+		{"other source before", trackingRow("192.168.1.1", from.Add(-time.Second), "N", 0.009), 9, false},
+		{"unsynchronised after", trackingRow(piAddress, to.Add(time.Second), "?", 0.009), 9, false},
+		{"unsynchronised inside", trackingRow(piAddress, from, "?", 0.001), 0, true},
+		{"other source inside", trackingRow("192.168.1.1", to, "N", 0.001), 0, true},
 	}
-	for _, row := range []string{trackingLine(from, "?", 0.001), trackingLineFrom("192.168.1.1", to, "N", 0.001)} {
-		if _, err := largestLoggedMaxError(trackingHeader+row, from, to, piAddress); err == nil {
-			t.Fatal("accepted a row inside the run", row)
+	for _, tt := range tests {
+		got, err := maxErrorInWindow(trackingHeader+tt.row, from, to, piAddress)
+		if (err != nil) != tt.fails || math.Abs(got-tt.want) > 1e-9 {
+			t.Errorf("%s: got %v, %v", tt.name, got, err)
 		}
 	}
 }

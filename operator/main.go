@@ -87,7 +87,7 @@ func main() {
 		lab.CalibrationOnly = spec.CalibrationOnly
 		if spec.Shared.ConfigMap != "" {
 			lab.ReadClock = routers.CloudClock
-			lab.ReadCloudTracking = routers.CloudTracking
+			lab.ReadCloudTrackingLog = routers.CloudTrackingLog
 		}
 		return &rollout.Lab{Lab: testbed{Lab: lab, api: api}, API: kube, Nodes: slices.Sorted(maps.Keys(nodes)), Spec: spec, Folder: folder, UID: uid, ManifestDir: "/manifests", Resolve: registry.Resolve, Prepare: lab.Prepare}
 	})

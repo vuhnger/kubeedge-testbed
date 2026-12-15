@@ -140,16 +140,16 @@ func (s *clockSet) check(previous map[string]clockReading) error {
 	return nil
 }
 
-func largestLoggedMaxError(log string, from, to time.Time, requiredSource string) (float64, error) {
+func maxErrorInWindow(log string, from, to time.Time, source string) (float64, error) {
+	from = from.Truncate(time.Second)
 	var largest float64
-	first, last := from.Add(-trackingLogMargin).Truncate(time.Second), to.Add(trackingLogMargin)
 	for line := range strings.Lines(log) {
 		fields := strings.Fields(line)
 		if len(fields) != trackingFieldCount {
 			continue
 		}
-		logged, err := time.Parse(trackingTimeLayout, fields[0]+" "+fields[1])
-		if err != nil || logged.Before(first) || logged.After(last) {
+		at, err := time.Parse(trackingTimeLayout, fields[0]+" "+fields[1])
+		if err != nil || at.Before(from.Add(-trackingLogMargin)) || at.After(to.Add(trackingLogMargin)) {
 			continue
 		}
 		maxError, err := seconds(fields[13])
@@ -157,43 +157,43 @@ func largestLoggedMaxError(log string, from, to time.Time, requiredSource string
 			return 0, err
 		}
 		largest = max(largest, 1000*maxError)
-		if logged.Before(from.Truncate(time.Second)) || logged.After(to) {
+		if at.Before(from) || at.After(to) {
 			continue
 		}
 		if fields[7] == "?" {
-			return 0, fmt.Errorf("chrony was not synchronised at %s", logged.Format(trackingTimeLayout))
+			return 0, fmt.Errorf("chrony not synchronised at %s", at.Format(trackingTimeLayout))
 		}
-		if requiredSource != "" && fields[2] != requiredSource {
-			return 0, fmt.Errorf("chrony followed %s instead of %s at %s", fields[2], requiredSource, logged.Format(trackingTimeLayout))
+		if source != "" && fields[2] != source {
+			return 0, fmt.Errorf("chrony followed %s at %s", fields[2], at.Format(trackingTimeLayout))
 		}
 	}
 	return largest, nil
 }
 
-func (s *clockSet) boundWindow(before map[string]clockReading, logs map[string]string) error {
+func (s *clockSet) windowBounds(before map[string]clockReading, logs map[string]string) error {
 	bounds := map[string]float64{}
 	for name, r := range s.Hosts {
 		start, ok := before[name]
 		if !ok {
-			return fmt.Errorf("%s: missing the clock reading before the run", name)
+			return fmt.Errorf("%s: no clock reading before the run", name)
 		}
-		requiredSource := piAddress
+		source := piAddress
 		if name == "cloud" {
-			requiredSource = ""
+			source = ""
 		}
-		logged, err := largestLoggedMaxError(logs[name], start.Start, r.Finish, requiredSource)
+		logged, err := maxErrorInWindow(logs[name], start.Start, r.Finish, source)
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
 		bounds[name] = max(start.BoundMS, r.BoundMS, logged)
 	}
-	var largestCombined float64
+	var combined float64
 	for name, bound := range bounds {
 		if name != "cloud" {
-			largestCombined = max(largestCombined, bound+bounds["cloud"])
+			combined = max(combined, bound+bounds["cloud"])
 		}
 	}
-	s.WindowBoundMS, s.MaxWindowCombinedMS = bounds, largestCombined
+	s.WindowBoundMS, s.MaxWindowCombinedMS = bounds, combined
 	return nil
 }
 
@@ -221,22 +221,26 @@ func CloudClock(ctx context.Context) (string, error) {
 	return strings.TrimSpace(string(boot)) + "\n" + id + "\n" + string(raw), err
 }
 
-func CloudTracking() (string, error) {
-	return readRotatedLog(cloudTrackingLog)
+func CloudTrackingLog() (string, error) {
+	return readTrackingLog(cloudTrackingLog)
 }
 
-func readRotatedLog(path string) (string, error) {
-	previous, previousErr := os.ReadFile(path + ".1")
-	current, currentErr := os.ReadFile(path)
-	switch {
-	case previousErr != nil && !errors.Is(previousErr, os.ErrNotExist):
-		return "", previousErr
-	case currentErr != nil && !errors.Is(currentErr, os.ErrNotExist):
-		return "", currentErr
-	case previousErr != nil && currentErr != nil:
-		return "", currentErr
+func readTrackingLog(path string) (string, error) {
+	var log []byte
+	for _, name := range []string{path + ".1", path} {
+		data, err := os.ReadFile(name)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		log = append(log, data...)
 	}
-	return string(previous) + string(current), nil
+	if log == nil {
+		return "", fmt.Errorf("no tracking log at %s", path)
+	}
+	return string(log), nil
 }
 
 func readClock(ctx context.Context, read func(context.Context) (string, error)) (clockReading, error) {
@@ -262,7 +266,7 @@ func (l *Lab) clocks(ctx context.Context, a engine.Attempt) (clockSet, error) {
 }
 
 func (l *Lab) trackingLogs(ctx context.Context, a engine.Attempt, since time.Time) (map[string]string, error) {
-	cloud, cloudErr := l.ReadCloudTracking()
+	cloud, cloudErr := l.ReadCloudTrackingLog()
 	logs := map[string]string{"cloud": cloud}
 	var mu sync.Mutex
 	routerErr := l.each(a, func(r recording) error {
@@ -334,7 +338,7 @@ func (l *Lab) after(ctx context.Context, a engine.Attempt) error {
 		if err == nil {
 			var logs map[string]string
 			if logs, err = l.trackingLogs(ctx, a, before.Hosts["cloud"].Start); err == nil {
-				err = set.boundWindow(before.Hosts, logs)
+				err = set.windowBounds(before.Hosts, logs)
 			}
 		}
 	}
