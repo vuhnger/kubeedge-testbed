@@ -271,6 +271,20 @@
         mode: "0644"
       notify: Restart chrony
 
+    - name: Rotate the clock log weekly and keep last week's log
+      community.openwrt.lineinfile:
+        path: /etc/crontabs/root
+        regex: /srv/chrony/tracking\.log
+        line: 0 3 * * 0 mv /srv/chrony/tracking.log /srv/chrony/tracking.log.1 && chronyc cyclelogs
+        create: true
+        mode: "0600"
+
+    - name: Run cron now and when the router boots
+      community.openwrt.service:
+        name: cron
+        state: started
+        enabled: true
+
     - name: Keep EdgeCore's pod files on the router's disk
       community.openwrt.copy:
         src: ../router/files/etc/init.d/edgecore
