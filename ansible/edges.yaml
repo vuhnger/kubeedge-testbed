@@ -264,10 +264,29 @@
           mode: "0755"
       notify: Restart containerd
 
+    - name: Look for the folder chronyd made on the disk for its logs
+      community.openwrt.stat:
+        path: /srv/chrony
+      register: chrony_folder
+
+    - name: Keep the drift estimate chronyd saved in RAM when the drift file moves to the disk
+      community.openwrt.command:
+        cmd: cp -p /var/run/chrony/drift /srv/chrony/drift
+        creates: /srv/chrony/drift
+        removes: /var/run/chrony/drift
+      when: chrony_folder.stat.exists
+
     - name: Log each clock update to the router's disk
       community.openwrt.copy:
         src: ../router/files/etc/chrony/chrony.conf
         dest: /etc/chrony/chrony.conf
+        mode: "0644"
+      notify: Restart chrony
+
+    - name: Step the clock at boot when it is more than 0.1 s off, as chrony's manual suggests
+      community.openwrt.copy:
+        src: ../router/files/etc/config/chrony
+        dest: /etc/config/chrony
         mode: "0644"
       notify: Restart chrony
 
@@ -324,7 +343,7 @@
 
     - name: Look for container and pod files left in RAM
       community.openwrt.command:
-        cmd: test -d /tmp/lib/containerd -o -d /tmp/lib/kubelet
+        cmd: test -d /tmp/lib/containerd -o -d /tmp/lib/kubelet/pods
       register: files_in_ram
       changed_when: false
       failed_when: false
