@@ -96,6 +96,10 @@ duplicate_service_rules() {
 	}' "$nat_file"
 }
 
+tracking_rows_since() {
+	awk -v since="$1" 'NF == 14 && $1 " " $2 >= since' "$2"
+}
+
 collector_stopped() {
 	! pidof collector >/dev/null
 }
@@ -154,11 +158,11 @@ clock)
 	;;
 clocklog)
 	since="$(date -u -d "@$id" '+%Y-%m-%d %H:%M:%S')"
-	set -- /srv/chrony/tracking.log
+	# Read the current log before looking for last week's: if cron rotates it in between, its rows are still in .1.
+	tracking_rows_since "$since" /srv/chrony/tracking.log
 	if [ -f /srv/chrony/tracking.log.1 ]; then
-		set -- "$@" /srv/chrony/tracking.log.1
+		tracking_rows_since "$since" /srv/chrony/tracking.log.1
 	fi
-	awk -v since="$since" 'NF == 14 && $1 " " $2 >= since' "$@"
 	;;
 ready)
 	if pidof node_exporter >/dev/null || pidof node-exporter >/dev/null; then
