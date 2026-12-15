@@ -20,7 +20,7 @@ const clockSample = `boot-1
 ^,*,10.10.0.10,3,4,377,11,0.00002,0.00002,0.003
 10.10.0.10,54,35,858,-0.001,0.077,-0.000000014,0.000041187`
 
-func TestClockAllowanceAndSynchronisation(t *testing.T) {
+func TestClockReadingRejectsBadInput(t *testing.T) {
 	r, err := parseClock(clockSample)
 	if err != nil || math.Abs(r.BoundMS-3) > 0.000001 {
 		t.Fatal(r, err)
@@ -32,7 +32,7 @@ func TestClockAllowanceAndSynchronisation(t *testing.T) {
 	}
 }
 
-func TestEveryPairMustStayWithinTheClockAllowance(t *testing.T) {
+func TestClockIdentityAndSourceAreChecked(t *testing.T) {
 	r, err := parseClock(clockSample)
 	if err != nil {
 		t.Fatal(err)
@@ -147,7 +147,7 @@ func TestClockCheckKeepsARejectedReadingAndReusesPostRunEvidence(t *testing.T) {
 	}
 }
 
-func TestALargeCombinedBoundIsRecordedAndNotRejected(t *testing.T) {
+func TestLargeBoundIsRecordedNotRejected(t *testing.T) {
 	node := &clockRouter{sample: strings.Replace(clockSample, ",0.004,", ",0.04,", 1), tracking: trackingHeader}
 	lab, folder := clockLab(t, node, trackingHeader)
 	a := engine.Attempt{Number: 1}
@@ -163,7 +163,7 @@ func TestALargeCombinedBoundIsRecordedAndNotRejected(t *testing.T) {
 	}
 }
 
-func TestWindowBoundTakesTheLargestChronyMaxErrorDuringTheRun(t *testing.T) {
+func TestWindowBoundIsLargestMaxError(t *testing.T) {
 	node := &clockRouter{sample: clockSample}
 	cloudLog := trackingHeader
 	lab, folder := clockLab(t, node, "")
@@ -191,7 +191,7 @@ func TestWindowBoundTakesTheLargestChronyMaxErrorDuringTheRun(t *testing.T) {
 	}
 }
 
-func TestLoggedMaxErrorCoversOneSecondEitherSideOfTheRun(t *testing.T) {
+func TestBoundCoversOneSecondAroundTheRun(t *testing.T) {
 	from := time.Date(2026, 12, 15, 10, 0, 10, 400_000_000, time.UTC)
 	to := from.Add(30 * time.Second)
 	log := trackingHeader +
@@ -205,7 +205,7 @@ func TestLoggedMaxErrorCoversOneSecondEitherSideOfTheRun(t *testing.T) {
 	}
 }
 
-func TestUnsynchronisedClockDuringTheRunFailsTheAttempt(t *testing.T) {
+func TestUnsynchronisedClockFailsRun(t *testing.T) {
 	for _, host := range []string{"cloud", "edge-1"} {
 		node := &clockRouter{sample: clockSample, tracking: trackingHeader}
 		cloudLog := trackingHeader
@@ -230,7 +230,7 @@ func TestUnsynchronisedClockDuringTheRunFailsTheAttempt(t *testing.T) {
 	}
 }
 
-func TestRouterThatLeftThePiDuringTheRunFailsTheAttempt(t *testing.T) {
+func TestRouterLeavingPiFailsRun(t *testing.T) {
 	node := &clockRouter{sample: clockSample, tracking: trackingHeader}
 	lab, folder := clockLab(t, node, trackingHeader)
 	a := engine.Attempt{Number: 1}
@@ -262,7 +262,7 @@ func TestFailedLogReadPublishesNoWindowBound(t *testing.T) {
 	}
 }
 
-func TestMissingTrackingLogFailsTheAttempt(t *testing.T) {
+func TestMissingPiLogFailsRun(t *testing.T) {
 	node := &clockRouter{sample: clockSample, tracking: trackingHeader}
 	lab, _ := clockLab(t, node, trackingHeader)
 	lab.ReadCloudTracking = func() (string, error) { return "", os.ErrNotExist }
@@ -275,7 +275,7 @@ func TestMissingTrackingLogFailsTheAttempt(t *testing.T) {
 	}
 }
 
-func TestWindowBoundNeedsTheReadingBeforeTheRun(t *testing.T) {
+func TestWindowBoundNeedsStartReading(t *testing.T) {
 	set := clockSet{Hosts: map[string]clockReading{"cloud": {BoundMS: 1}, "edge-1": {BoundMS: 1}}}
 	if err := set.boundWindow(map[string]clockReading{"cloud": {}}, map[string]string{}); err == nil || !strings.Contains(err.Error(), "edge-1") {
 		t.Fatal(err)
@@ -313,7 +313,7 @@ func TestRejectedSourceStillReportsTheCombinedBound(t *testing.T) {
 	}
 }
 
-func TestPiTrackingLogIncludesTheFileRotatedDuringTheRun(t *testing.T) {
+func TestPiLogReadSurvivesRotation(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "tracking.log")
 	if _, err := readRotatedLog(path); err == nil {
 		t.Fatal("accepted a missing tracking log")
@@ -338,7 +338,7 @@ func TestPiTrackingLogIncludesTheFileRotatedDuringTheRun(t *testing.T) {
 	}
 }
 
-func TestRowsJustBeforeTheRunCountTowardTheBoundButCannotRejectIt(t *testing.T) {
+func TestMarginRowsOnlyWidenTheBound(t *testing.T) {
 	from := time.Date(2026, 12, 15, 10, 0, 10, 400_000_000, time.UTC)
 	to := from.Add(30 * time.Second)
 	for _, row := range []string{trackingLine(from.Add(-time.Second), "?", 0.009), trackingLineFrom("192.168.1.1", from.Add(-time.Second), "N", 0.009), trackingLine(to.Add(time.Second), "?", 0.009)} {
