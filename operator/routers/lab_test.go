@@ -2,6 +2,7 @@ package routers_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -37,10 +38,12 @@ if [ "$1" = start ]; then
  echo "recording $2" >> edgecore.log
  printf '{"run":"%s","node":"%s","seq":0,"ts":"2026-12-14T12:00:00.000Z","mono_ms":0}\n' "$2" "$(cat hostname)" > "collector-$2-$(cat hostname).jsonl"
 fi`,
-		"crictl":   "#!/bin/sh\necho mesh",
-		"readlink": "#!/bin/sh\nif [ -e logging ]; then echo ./edgecore.log; else echo /dev/null; fi",
-		"pidof":    "#!/bin/sh\n[ \"$1\" = edgecore ] && echo 1",
-		"sleep":    "#!/bin/sh\nexit 0",
+		"crictl":        "#!/bin/sh\necho mesh",
+		"iptables-save": "#!/bin/sh\ncat nat-rules",
+		"nat-rules":     "-A KUBE-PORTALS-CONTAINER -d 10.43.30.12/32 -p tcp -m tcp --dport 80 -j DNAT --to-destination 169.254.96.16:46755\n-A KUBE-PORTALS-HOST -d 10.43.30.12/32 -p tcp -m tcp --dport 80 -j DNAT --to-destination 169.254.96.16:46755\n",
+		"readlink":      "#!/bin/sh\nif [ -e logging ]; then echo ./edgecore.log; else echo /dev/null; fi",
+		"pidof":         "#!/bin/sh\n[ \"$1\" = edgecore ] && echo 1",
+		"sleep":         "#!/bin/sh\nexit 0",
 	} {
 		if err := os.WriteFile(filepath.Join(r.root, file), []byte(contents), 0755); err != nil {
 			t.Fatal(err)
@@ -178,6 +181,46 @@ func TestIdleRequiresOnlyOneEdgeMeshContainer(t *testing.T) {
 		if err := lab.Reset(t.Context(), engine.Attempt{}); err == nil {
 			t.Fatal("accepted extra " + extra)
 		}
+	}
+}
+
+func TestResetEdgeMeshRules(t *testing.T) {
+	stale := "-A KUBE-PORTALS-CONTAINER -d 10.43.30.12/32 -p tcp -m tcp --dport 80 -j DNAT --to-destination 169.254.96.16:40001\n"
+	cases := []struct {
+		name, extraRules, iptablesSave, wantErr string
+	}{
+		{name: "accepts one rule per service"},
+		{name: "rejects duplicate rules", extraRules: stale, wantErr: "10.43.30.12/32 tcp 80"},
+		{name: "rejects unreadable rules", iptablesSave: "#!/bin/sh\necho cannot read the nat table >&2\nexit 1", wantErr: "cannot read the nat table"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			node := newRouter(t, "edge-1")
+			rules, err := os.OpenFile(filepath.Join(node.root, "nat-rules"), os.O_APPEND|os.O_WRONLY, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = rules.WriteString(c.extraRules)
+			if err := errors.Join(err, rules.Close()); err != nil {
+				t.Fatal(err)
+			}
+			if c.iptablesSave != "" {
+				if err := os.WriteFile(filepath.Join(node.root, "iptables-save"), []byte(c.iptablesSave), 0755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			lab := routers.NewLab(t.TempDir(), "uid", []string{"resources"}, map[string]routers.Router{"edge-1": node})
+			err = lab.Reset(t.Context(), engine.Attempt{})
+			if c.wantErr == "" {
+				if err != nil {
+					t.Fatalf("Reset() error = %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), c.wantErr) {
+				t.Fatalf("Reset() error = %v, want %q", err, c.wantErr)
+			}
+		})
 	}
 }
 

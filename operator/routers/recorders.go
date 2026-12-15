@@ -198,6 +198,9 @@ func load(ctx context.Context, folder, run string) error {
 	return nil
 }
 
+// sampleInterval matches -interval in ansible/files/collector.init.
+const sampleInterval = time.Second
+
 func (r recording) checkSamples(path string) error {
 	file, err := os.Open(path)
 	if err != nil {
@@ -205,6 +208,7 @@ func (r recording) checkSamples(path string) error {
 	}
 	defer func() { _ = file.Close() }()
 	lines := bufio.NewScanner(file)
+	interval := sampleInterval.Milliseconds()
 	var seq, last int64
 	var previous time.Time
 	for lines.Scan() {
@@ -217,7 +221,7 @@ func (r recording) checkSamples(path string) error {
 		if err := json.Unmarshal(lines.Bytes(), &sample); err != nil {
 			return err
 		}
-		if sample.Run != r.run || sample.Node != r.name || sample.TS.IsZero() || sample.Seq == nil || *sample.Seq != seq || sample.Mono == nil || *sample.Mono/5000 != seq || *sample.Mono-last > 7500 {
+		if sample.Run != r.run || sample.Node != r.name || sample.TS.IsZero() || sample.Seq == nil || *sample.Seq != seq || sample.Mono == nil || *sample.Mono/interval != seq || *sample.Mono-last > interval*3/2 {
 			return fmt.Errorf("missing or invalid sample %d", seq)
 		}
 		if seq > 0 {
@@ -232,7 +236,7 @@ func (r recording) checkSamples(path string) error {
 	if err := lines.Err(); err != nil {
 		return err
 	}
-	if seq <= int64(r.window/(5*time.Second)) {
+	if seq <= int64(r.window/sampleInterval) {
 		return fmt.Errorf("only %d samples for %s", seq, r.window)
 	}
 	return nil
