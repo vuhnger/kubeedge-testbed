@@ -155,7 +155,9 @@ clock)
 clocklog)
 	since="$(date -u -d "@$id" '+%Y-%m-%d %H:%M:%S')"
 	set -- /srv/chrony/tracking.log
-	if [ -f /srv/chrony/tracking.log.1 ]; then set -- "$@" /srv/chrony/tracking.log.1; fi
+	if [ -f /srv/chrony/tracking.log.1 ]; then
+		set -- "$@" /srv/chrony/tracking.log.1
+	fi
 	awk -v since="$since" 'NF == 14 && $1 " " $2 >= since' "$@"
 	;;
 ready)
