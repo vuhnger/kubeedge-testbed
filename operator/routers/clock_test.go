@@ -300,6 +300,12 @@ func TestReadTrackingLog(t *testing.T) {
 	if _, err := readTrackingLog(path); err == nil {
 		t.Fatal("accepted a missing tracking log")
 	}
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := readTrackingLog(path); err != nil || got != "" {
+		t.Fatal(got, err)
+	}
 	if err := os.WriteFile(path, []byte("current\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -309,7 +315,7 @@ func TestReadTrackingLog(t *testing.T) {
 	if err := os.WriteFile(path+".1", []byte("previous\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := readTrackingLog(path); err != nil || got != "previous\ncurrent\n" {
+	if got, err := readTrackingLog(path); err != nil || got != "current\nprevious\n" {
 		t.Fatal(got, err)
 	}
 	if err := os.Remove(path); err != nil {

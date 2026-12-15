@@ -226,8 +226,10 @@ func CloudTrackingLog() (string, error) {
 }
 
 func readTrackingLog(path string) (string, error) {
-	var log []byte
-	for _, name := range []string{path + ".1", path} {
+	var log strings.Builder
+	found := false
+	// Read the current file first: if logrotate moves it between the two reads, its rows are still in .1.
+	for _, name := range []string{path, path + ".1"} {
 		data, err := os.ReadFile(name)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
@@ -235,12 +237,13 @@ func readTrackingLog(path string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		log = append(log, data...)
+		found = true
+		log.Write(data)
 	}
-	if log == nil {
+	if !found {
 		return "", fmt.Errorf("no tracking log at %s", path)
 	}
-	return string(log), nil
+	return log.String(), nil
 }
 
 func readClock(ctx context.Context, read func(context.Context) (string, error)) (clockReading, error) {
