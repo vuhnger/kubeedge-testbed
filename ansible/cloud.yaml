@@ -169,6 +169,24 @@
         group: _chrony
         mode: "0755"
 
+    - name: Rotate the testbed chrony log weekly as Debian rotates chrony's own
+      ansible.builtin.copy:
+        dest: /etc/logrotate.d/testbed-chrony
+        mode: "0644"
+        content: |
+          /var/log/testbed-chrony/*.log {
+              weekly
+              rotate 4
+              compress
+              delaycompress
+              missingok
+              nocreate
+              sharedscripts
+              postrotate
+                  /usr/bin/chronyc cyclelogs > /dev/null 2>&1 || true
+              endscript
+          }
+
     - name: Serve time to the testbed and log each clock update
       ansible.builtin.copy:
         dest: /etc/chrony/conf.d/testbed.conf
