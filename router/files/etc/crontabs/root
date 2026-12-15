@@ -1,0 +1,1 @@
+0 3 * * 0 mv /srv/chrony/tracking.log /srv/chrony/tracking.log.1 && chronyc cyclelogs

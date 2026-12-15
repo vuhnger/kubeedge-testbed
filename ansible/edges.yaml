@@ -67,6 +67,11 @@
         name: chronyd
         state: restarted
 
+    - name: Restart cron
+      community.openwrt.service:
+        name: cron
+        state: restarted
+
   tasks:
     - name: Install the campaign recorder
       tags: operator
@@ -270,6 +275,13 @@
         dest: /etc/chrony/chrony.conf
         mode: "0644"
       notify: Restart chrony
+
+    - name: Rotate the clock log weekly and keep last week's log
+      community.openwrt.copy:
+        src: ../router/files/etc/crontabs/root
+        dest: /etc/crontabs/root
+        mode: "0600"
+      notify: Restart cron
 
     - name: Keep EdgeCore's pod files on the router's disk
       community.openwrt.copy:
