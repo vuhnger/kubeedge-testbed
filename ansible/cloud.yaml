@@ -449,11 +449,11 @@
         dest: "{{ cache_dir }}/web/"
         mode: preserve
 
-    - name: Build and push web
+    - name: Build and push web with a fixed timestamp so a redeploy keeps its digest
       ansible.builtin.shell: |
         set -eu
         CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags "-s -w -X main.version={{ item }}" -o web .
-        buildah build --arch amd64 --tag localhost:5000/web:{{ item }} .
+        buildah build --arch amd64 --timestamp 0 --tag localhost:5000/web:{{ item }} .
         buildah push --tls-verify=false localhost:5000/web:{{ item }}
         rm web
       args:
@@ -470,12 +470,12 @@
         dest: "{{ cache_dir }}/client/"
         mode: preserve
 
-    - name: Build and push client
+    - name: Build and push client with a fixed timestamp so a redeploy keeps its digest
       tags: operator
       ansible.builtin.shell: |
         set -eu
         CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags "-s -w" -o client .
-        buildah build --arch amd64 --tag localhost:5000/client:1 .
+        buildah build --arch amd64 --timestamp 0 --tag localhost:5000/client:1 .
         buildah push --tls-verify=false localhost:5000/client:1
         rm client
       args:
