@@ -62,6 +62,11 @@
         state: restarted
       when: storage_reboot is not defined or storage_reboot is skipped
 
+    - name: Restart chrony
+      community.openwrt.service:
+        name: chronyd
+        state: restarted
+
   tasks:
     - name: Install the campaign recorder
       tags: operator
@@ -258,6 +263,13 @@
         - path: etc/init.d/containerd
           mode: "0755"
       notify: Restart containerd
+
+    - name: Log each clock update to the router's disk
+      community.openwrt.copy:
+        src: ../router/files/etc/chrony/chrony.conf
+        dest: /etc/chrony/chrony.conf
+        mode: "0644"
+      notify: Restart chrony
 
     - name: Keep EdgeCore's pod files on the router's disk
       community.openwrt.copy:

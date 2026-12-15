@@ -33,6 +33,7 @@ func TestMeasurementImportReplaysWithoutDuplicatesAndUsesTheLastV1(t *testing.T)
 		"apply.json":               `{"apply_sent":"2026-12-14T12:00:00.990Z","t_apply":"2026-12-14T12:00:01Z"}`,
 		"convergence.json":         `{"first":{"a":"2026-12-14T12:00:03.250Z"},"final":{"a":true}}`,
 		"clock-before.json":        `{"Hosts":{"cloud":{"BoundMS":2.5,"Boot":"abc"}}}`,
+		"clock-after.json":         `{"Hosts":{"cloud":{"BoundMS":2.5,"Boot":"abc"}},"WindowBoundMS":{"cloud":2,"a":3},"MaxWindowCombinedMS":5}`,
 		"../journal/00000001.json": `{"attempt":1,"variant":"d","phase":"Resting","Position":1,"end":"2026-12-14T12:00:03.500Z","stopReason":"converged"}`,
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(data+"\n"), 0600); err != nil {
@@ -48,9 +49,9 @@ func TestMeasurementImportReplaysWithoutDuplicatesAndUsesTheLastV1(t *testing.T)
 			t.Fatal(err)
 		}
 	}
-	query := `SELECT (FROM requests SELECT count(*)), (FROM api SELECT count(*)),(FROM clocks SELECT count(*)),(FROM counts SELECT sum(completed)),delay_ms,overlapping_reply, t_v2_after_reply IS NULL FROM switches;`
+	query := `SELECT (FROM requests SELECT count(*)), (FROM api SELECT count(*)),(FROM clocks SELECT count(*)),(FROM counts SELECT sum(completed)),delay_ms,overlapping_reply, t_v2_after_reply IS NULL, clock_bound_ms, switch_order FROM switches;`
 	data, err := exec.Command("duckdb", "-no-agent", "-noheader", "-csv", filepath.Join(root, "campaign.duckdb"), query).CombinedOutput()
-	if err != nil || strings.TrimSpace(string(data)) != "5,1,1,5,-250.0,true,true" {
+	if err != nil || strings.TrimSpace(string(data)) != "5,1,2,5,-250.0,true,true,5.0,before" {
 		t.Fatal(string(data), err)
 	}
 	lab.CalibrationOnly = true
@@ -69,6 +70,15 @@ func TestMeasurementImportReplaysWithoutDuplicatesAndUsesTheLastV1(t *testing.T)
  SELECT overlapping_reply IS FALSE FROM switches;`
 	data, err = exec.Command("duckdb", "-no-agent", "-noheader", "-csv", filepath.Join(root, "campaign.duckdb"), broken).CombinedOutput()
 	if err != nil || strings.TrimSpace(string(data)) != "-250.0,true,true,true\ntrue\ntrue" {
+		t.Fatal(string(data), err)
+	}
+	orders := `UPDATE run_files SET payload='{"WindowBoundMS":{"cloud":124,"a":124}}' WHERE name='clock-after'; SELECT switch_order FROM switches;
+ UPDATE run_files SET payload='{"WindowBoundMS":{"cloud":124,"a":125}}' WHERE name='clock-after'; SELECT switch_order FROM switches;
+ UPDATE run_files SET payload='{"first":{"a":"2026-12-14T12:00:02.500Z"},"final":{"a":true}}' WHERE name='convergence'; SELECT delay_ms, switch_order FROM switches;
+ UPDATE run_files SET payload='{"WindowBoundMS":{"cloud":250,"a":250}}' WHERE name='clock-after'; SELECT switch_order FROM switches;
+ DELETE FROM run_files WHERE name='clock-after'; SELECT clock_bound_ms IS NULL, switch_order IS NULL FROM switches;`
+	data, err = exec.Command("duckdb", "-no-agent", "-noheader", "-csv", filepath.Join(root, "campaign.duckdb"), orders).CombinedOutput()
+	if err != nil || strings.TrimSpace(string(data)) != "before\nundecided\n500.0,after\nundecided\ntrue,true" {
 		t.Fatal(string(data), err)
 	}
 }
