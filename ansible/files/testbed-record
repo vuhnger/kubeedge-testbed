@@ -86,14 +86,14 @@ logging_disabled() {
 }
 
 duplicate_service_rules() {
-	nat_table="$(mktemp)"
-	trap 'rm -f "$nat_table"' EXIT
-	iptables-save -t nat > "$nat_table" || return 1
+	nat_file="$(mktemp nat.XXXXXX)"
+	trap 'rm -f "$nat_file"' EXIT
+	iptables-save -t nat > "$nat_file" || return 1
 	awk '$1 == "-A" && $2 ~ /^KUBE-PORTALS-/ && / -j DNAT / {
 		service = $2
 		for (i = 3; i < NF; i++) if ($i == "-d" || $i == "-p" || $i == "--dport") service = service " " $(i + 1)
 		if (seen[service]++ == 1) print service
-	}' "$nat_table"
+	}' "$nat_file"
 }
 
 collector_stopped() {

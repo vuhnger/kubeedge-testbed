@@ -192,7 +192,7 @@ func TestCollectorImportRejectsSamplesDuckDBCannotIdentify(t *testing.T) {
 
 func TestCheckSamples(t *testing.T) {
 	node := recording{name: "edge-1", run: "uid-1", window: 3 * time.Second}
-	collectorFile := func(monos ...int64) string {
+	collectorLines := func(monos ...int64) string {
 		var rows strings.Builder
 		start := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 		for seq, mono := range monos {
@@ -206,10 +206,10 @@ func TestCheckSamples(t *testing.T) {
 		file    string
 		wantErr bool
 	}{
-		{"one per second", collectorFile(0, 1000, 2000, 3000), false},
-		{"late within the slot", collectorFile(0, 1000, 2400, 3000), false},
-		{"missing sample", collectorFile(0, 1000, 3000, 4000), true},
-		{"too few for the window", collectorFile(0, 1000, 2000), true},
+		{"one per second", collectorLines(0, 1000, 2000, 3000), false},
+		{"late within the slot", collectorLines(0, 1000, 2400, 3000), false},
+		{"missing sample", collectorLines(0, 1000, 3000, 4000), true},
+		{"too few for the window", collectorLines(0, 1000, 2000), true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
