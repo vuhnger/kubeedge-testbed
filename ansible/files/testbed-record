@@ -86,7 +86,8 @@ logging_disabled() {
 }
 
 duplicate_service_rules() {
-	iptables-save -t nat | awk '$1 == "-A" && $2 ~ /^KUBE-PORTALS-/ && / -j DNAT / {
+	rules="$(iptables-save -t nat)" || return 1
+	echo "$rules" | awk '$1 == "-A" && $2 ~ /^KUBE-PORTALS-/ && / -j DNAT / {
 		service = $2
 		for (i = 3; i < NF; i++) if ($i == "-d" || $i == "-p" || $i == "--dport") service = service " " $(i + 1)
 		if (seen[service]++ == 1) print service

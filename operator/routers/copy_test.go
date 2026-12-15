@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vuhnger/kubeedge-testbed/operator/engine"
 )
@@ -186,5 +187,39 @@ func TestCollectorImportRejectsSamplesDuckDBCannotIdentify(t *testing.T) {
 		if err := load(t.Context(), folder, "uid-1"); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("load %s: got %v, want %q", fields, err, want)
 		}
+	}
+}
+
+func TestCheckSamples(t *testing.T) {
+	r := recording{name: "edge-1", run: "uid-1", window: 3 * time.Second}
+	samples := func(monos ...int64) string {
+		var rows strings.Builder
+		start := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+		for seq, mono := range monos {
+			ts := start.Add(time.Duration(mono) * time.Millisecond).Format(time.RFC3339Nano)
+			fmt.Fprintf(&rows, `{"run":"uid-1","node":"edge-1","seq":%d,"ts":%q,"mono_ms":%d}`+"\n", seq, ts, mono)
+		}
+		return rows.String()
+	}
+	cases := []struct {
+		name    string
+		file    string
+		wantErr bool
+	}{
+		{"one per second", samples(0, 1000, 2000, 3000), false},
+		{"late within the slot", samples(0, 1000, 2400, 3000), false},
+		{"missing sample", samples(0, 1000, 3000, 4000), true},
+		{"too few for the window", samples(0, 1000, 2000), true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "collector.jsonl")
+			if err := os.WriteFile(path, []byte(c.file), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.checkSamples(path); (err != nil) != c.wantErr {
+				t.Fatalf("checkSamples() error = %v, want error %v", err, c.wantErr)
+			}
+		})
 	}
 }
