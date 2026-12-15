@@ -135,7 +135,7 @@ evict)
 absent) wait_for_state layer_absent ;;
 clock)
 	cat /proc/sys/kernel/random/boot_id /var/run/chrony/chronyd.pid
-	chronyc -nc -h 127.0.0.1 -m tracking sources sourcestats
+	chronyc -nc -m tracking sources sourcestats 'ntpdata 10.10.0.10'
 	;;
 ready)
 	if pidof node_exporter >/dev/null || pidof node-exporter >/dev/null; then

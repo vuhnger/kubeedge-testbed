@@ -18,17 +18,23 @@ import (
 	"github.com/vuhnger/kubeedge-testbed/operator/engine"
 )
 
-const clockLimit = 10 * time.Millisecond
+const (
+	clockLimit        = 10 * time.Millisecond
+	maxFrequencyError = 15e-6
+	ntpdataFieldCount = 38
+	piAddress         = "10.10.0.10"
+)
 
 type clockReading struct {
-	Start, Finish             time.Time
-	Raw, Boot, Daemon, Source string
-	BoundMS, OffsetMS         float64
+	Start, Finish                 time.Time
+	Raw, Boot, Daemon, Source     string
+	BoundMS, OffsetMS, HopBoundMS float64
+	HasHop                        bool
 }
 
 type clockSet struct {
 	OverLimit     bool
-	MaxCombinedMS float64
+	MaxHopBoundMS float64
 	Hosts         map[string]clockReading
 	Wall, Elapsed time.Duration
 	Failure       string
@@ -64,13 +70,25 @@ func parseClock(raw string) (clockReading, error) {
 		return r, errors.New("negative root distance component")
 	}
 	r.BoundMS = 1000 * (math.Abs(residual) + dispersion + delay/2)
-	offset, err := selectedOffset(lines[3:], r.Source)
-	r.OffsetMS = offset * 1000
-	return r, err
+	source, err := selectedSource(lines[3:], r.Source)
+	if err != nil {
+		return r, err
+	}
+	r.OffsetMS = source.offset * 1000
+	if source.hasPeer {
+		r.HasHop = true
+		r.HopBoundMS = 1000 * (math.Abs(residual) + source.peerDelay/2 + source.peerDispersion + maxFrequencyError*source.sampleAge)
+	}
+	return r, nil
 }
 
-func selectedOffset(lines []string, source string) (float64, error) {
-	var offset float64
+type sourceReading struct {
+	offset, sampleAge, peerDelay, peerDispersion float64
+	hasPeer                                      bool
+}
+
+func selectedSource(lines []string, source string) (sourceReading, error) {
+	var s sourceReading
 	var selected, settled bool
 	for _, line := range lines {
 		fields := strings.Split(line, ",")
@@ -78,22 +96,36 @@ func selectedOffset(lines []string, source string) (float64, error) {
 		case len(fields) == 10 && fields[1] == "*" && fields[2] == source:
 			reach, err := strconv.ParseUint(fields[5], 8, 8)
 			if err != nil || reach == 0 {
-				return 0, errors.New("time source unreachable")
+				return s, errors.New("time source unreachable")
 			}
-			value, err := seconds(fields[7])
-			if err != nil {
-				return 0, err
+			age, e1 := seconds(fields[6])
+			offset, e2 := seconds(fields[7])
+			if err := errors.Join(e1, e2); err != nil {
+				return s, err
 			}
-			offset, selected = value, true
+			if age < 0 {
+				return s, errors.New("negative sample age")
+			}
+			s.sampleAge, s.offset, selected = age, offset, true
 		case len(fields) == 8 && fields[0] == source:
 			samples, err := strconv.Atoi(fields[1])
 			settled = err == nil && samples > 3
+		case len(fields) == ntpdataFieldCount && fields[0] == source:
+			delay, e1 := seconds(fields[19])
+			dispersion, e2 := seconds(fields[20])
+			if err := errors.Join(e1, e2); err != nil {
+				return s, err
+			}
+			if delay < 0 || dispersion < 0 {
+				return s, errors.New("negative peer distance component")
+			}
+			s.peerDelay, s.peerDispersion, s.hasPeer = delay, dispersion, true
 		}
 	}
 	if !selected || !settled {
-		return 0, fmt.Errorf("need a selected source past the first three samples: %s", source)
+		return s, fmt.Errorf("need a selected source past the first three samples: %s", source)
 	}
-	return offset, nil
+	return s, nil
 }
 
 func compareElapsed(wall, elapsed, limit time.Duration) error {
@@ -105,17 +137,29 @@ func compareElapsed(wall, elapsed, limit time.Duration) error {
 
 func (s *clockSet) check(previous map[string]clockReading, calibrationOnly bool) error {
 	readings := s.Hosts
-	cloud, ok := readings["cloud"]
-	if !ok || len(readings) < 2 {
+	if _, ok := readings["cloud"]; !ok || len(readings) < 2 {
 		return errors.New("missing cloud or router clocks")
 	}
-	s.MaxCombinedMS = 0
+	s.MaxHopBoundMS = 0
+	var missingHop []string
 	for name, r := range readings {
-		if name != "cloud" {
-			s.MaxCombinedMS = max(s.MaxCombinedMS, r.BoundMS+cloud.BoundMS)
+		if name == "cloud" {
+			continue
 		}
+		if !r.HasHop {
+			missingHop = append(missingHop, name)
+			continue
+		}
+		bound := r.HopBoundMS
+		if before, ok := previous[name]; ok {
+			bound = max(bound, before.HopBoundMS) + 1000*maxFrequencyError*s.Elapsed.Seconds()
+		}
+		s.MaxHopBoundMS = max(s.MaxHopBoundMS, bound)
 	}
-	s.OverLimit = s.MaxCombinedMS >= float64(clockLimit.Milliseconds())
+	s.OverLimit = s.MaxHopBoundMS >= float64(clockLimit.Milliseconds())
+	if len(missingHop) > 0 {
+		return fmt.Errorf("no measurement of the hop to the Pi from %v", missingHop)
+	}
 	for name, r := range readings {
 		if previous != nil {
 			before, ok := previous[name]
@@ -129,12 +173,12 @@ func (s *clockSet) check(previous map[string]clockReading, calibrationOnly bool)
 		if name == "cloud" {
 			continue
 		}
-		if r.Source != "10.10.0.10" {
+		if r.Source != piAddress {
 			return fmt.Errorf("%s is not following the Pi", name)
 		}
 	}
 	if s.OverLimit && !calibrationOnly {
-		return fmt.Errorf("combined clock allowance %.4fms", s.MaxCombinedMS)
+		return fmt.Errorf("router-to-Pi clock bound %.4fms", s.MaxHopBoundMS)
 	}
 	return nil
 }

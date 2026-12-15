@@ -33,9 +33,9 @@ FROM records WHERE (payload->>'final') = 'true';
 
 CREATE OR REPLACE VIEW clocks AS
 SELECT run, name, host.key AS node, (payload->>'OverLimit')::BOOLEAN AS over_limit,
-       (payload->>'MaxCombinedMS')::DOUBLE AS max_combined_ms, (host.value->>'Start')::TIMESTAMP_NS AS started,
+       (payload->>'MaxHopBoundMS')::DOUBLE AS max_hop_bound_ms, (host.value->>'Start')::TIMESTAMP_NS AS started,
        (host.value->>'Finish')::TIMESTAMP_NS AS finished, host.value->>'Source' AS source,
-       (host.value->>'BoundMS')::DOUBLE AS bound_ms, (host.value->>'OffsetMS')::DOUBLE AS offset_ms,
+       (host.value->>'BoundMS')::DOUBLE AS bound_ms, (host.value->>'HopBoundMS')::DOUBLE AS hop_bound_ms, (host.value->>'OffsetMS')::DOUBLE AS offset_ms,
        host.value->>'Boot' AS boot, host.value->>'Daemon' AS daemon, host.value->>'Raw' AS raw
 FROM run_files, json_each(payload, '$.Hosts') AS host WHERE starts_with(name, 'clock-');
 
