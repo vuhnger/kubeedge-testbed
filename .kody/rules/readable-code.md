@@ -14,7 +14,8 @@ Flag changed code that a reader has to read twice to follow.
 - Long boolean conditions without a named variable or helper.
 - Clever one-liners, chained ternaries or dense expressions where plain statements would do.
 - Comments that explain what the next line does instead of why. Code should read without them.
-- Defensive checks, error wrapping or fallbacks on trusted internal paths. Validate only at system boundaries.
+- Defensive checks or fallbacks that repeat a guarantee the code already has at that point. Do not flag cancellation, deadline or state guards, such as a check after a `select`.
+- Error wrapping that adds no context.
 - Two copies of the same logic, or an abstraction with a single caller.
 - Dead code or parameters the change made unused.
 
