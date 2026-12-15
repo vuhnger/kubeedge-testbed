@@ -152,17 +152,20 @@ func largestLoggedMaxError(log string, from, to time.Time, requiredSource string
 		if err != nil || logged.Before(first) || logged.After(last) {
 			continue
 		}
+		maxError, err := seconds(fields[13])
+		if err != nil {
+			return 0, err
+		}
+		largest = max(largest, 1000*maxError)
+		if logged.Before(from.Truncate(time.Second)) || logged.After(to) {
+			continue
+		}
 		if fields[7] == "?" {
 			return 0, fmt.Errorf("chrony was not synchronised at %s", logged.Format(trackingTimeLayout))
 		}
 		if requiredSource != "" && fields[2] != requiredSource {
 			return 0, fmt.Errorf("chrony followed %s instead of %s at %s", fields[2], requiredSource, logged.Format(trackingTimeLayout))
 		}
-		maxError, err := seconds(fields[13])
-		if err != nil {
-			return 0, err
-		}
-		largest = max(largest, 1000*maxError)
 	}
 	return largest, nil
 }
@@ -223,12 +226,17 @@ func CloudTracking() (string, error) {
 }
 
 func readRotatedLog(path string) (string, error) {
-	previous, err := os.ReadFile(path + ".1")
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", err
+	previous, previousErr := os.ReadFile(path + ".1")
+	current, currentErr := os.ReadFile(path)
+	switch {
+	case previousErr != nil && !errors.Is(previousErr, os.ErrNotExist):
+		return "", previousErr
+	case currentErr != nil && !errors.Is(currentErr, os.ErrNotExist):
+		return "", currentErr
+	case previousErr != nil && currentErr != nil:
+		return "", currentErr
 	}
-	current, err := os.ReadFile(path)
-	return string(previous) + string(current), err
+	return string(previous) + string(current), nil
 }
 
 func readClock(ctx context.Context, read func(context.Context) (string, error)) (clockReading, error) {

@@ -330,4 +330,26 @@ func TestPiTrackingLogIncludesTheFileRotatedDuringTheRun(t *testing.T) {
 	if got, err := readRotatedLog(path); err != nil || got != "previous\ncurrent\n" {
 		t.Fatal(got, err)
 	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := readRotatedLog(path); err != nil || got != "previous\n" {
+		t.Fatal("a rotation before chrony's next update failed the read", got, err)
+	}
+}
+
+func TestRowsJustBeforeTheRunCountTowardTheBoundButCannotRejectIt(t *testing.T) {
+	from := time.Date(2026, 12, 15, 10, 0, 10, 400_000_000, time.UTC)
+	to := from.Add(30 * time.Second)
+	for _, row := range []string{trackingLine(from.Add(-time.Second), "?", 0.009), trackingLineFrom("192.168.1.1", from.Add(-time.Second), "N", 0.009), trackingLine(to.Add(time.Second), "?", 0.009)} {
+		largest, err := largestLoggedMaxError(trackingHeader+row, from, to, piAddress)
+		if err != nil || math.Abs(largest-9) > 1e-9 {
+			t.Fatal(row, largest, err)
+		}
+	}
+	for _, row := range []string{trackingLine(from, "?", 0.001), trackingLineFrom("192.168.1.1", to, "N", 0.001)} {
+		if _, err := largestLoggedMaxError(trackingHeader+row, from, to, piAddress); err == nil {
+			t.Fatal("accepted a row inside the run", row)
+		}
+	}
 }
