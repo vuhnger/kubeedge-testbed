@@ -85,6 +85,14 @@ logging_disabled() {
 	[ "$(edgecore_stderr)" = /dev/null ]
 }
 
+duplicate_service_rules() {
+	iptables-save -t nat | awk '$1 == "-A" && $2 ~ /^KUBE-PORTALS-/ && / -j DNAT / {
+		service = $2
+		for (i = 3; i < NF; i++) if ($i == "-d" || $i == "-p" || $i == "--dport") service = service " " $(i + 1)
+		if (seen[service]++ == 1) print service
+	}'
+}
+
 collector_stopped() {
 	! pidof collector >/dev/null
 }
@@ -155,6 +163,11 @@ ready)
 	mesh="$(crictl ps -q --name '^edgemesh-agent$' --label io.kubernetes.pod.namespace=kubeedge)"
 	if [ -z "$mesh" ] || [ "$running" != "$mesh" ] || [ "$(echo "$mesh" | wc -l)" -ne 1 ]; then
 		echo "expected only one EdgeMesh container" >&2
+		exit 1
+	fi
+	duplicates="$(duplicate_service_rules)" || exit 1
+	if [ -n "$duplicates" ]; then
+		echo "more than one EdgeMesh rule for $duplicates" >&2
 		exit 1
 	fi
 	if pidof collector >/dev/null || ls collector-*.jsonl >/dev/null 2>&1; then

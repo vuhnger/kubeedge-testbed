@@ -146,7 +146,7 @@ func (l *Lab) running(ctx context.Context) (bool, error) {
 }
 
 func (l *Lab) clientPod(node string, a engine.Attempt, c *engine.StartClients) *v1.Pod {
-	limits := v1.ResourceList{v1.ResourceCPU: resource.MustParse("50m"), v1.ResourceMemory: resource.MustParse("32Mi"), v1.ResourceEphemeralStorage: resource.MustParse("16Mi")}
+	limits := v1.ResourceList{v1.ResourceCPU: resource.MustParse("500m"), v1.ResourceMemory: resource.MustParse("32Mi"), v1.ResourceEphemeralStorage: resource.MustParse("16Mi")}
 	path := fmt.Sprintf("/logs/client-%s-%d-%s.jsonl", l.UID, a.Number, node)
 	return &v1.Pod{
 		ObjectMeta: meta.ObjectMeta{GenerateName: "client-", Labels: map[string]string{"app": clientLabel, owner: l.UID}},

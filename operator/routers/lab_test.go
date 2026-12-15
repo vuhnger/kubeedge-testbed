@@ -37,10 +37,11 @@ if [ "$1" = start ]; then
  echo "recording $2" >> edgecore.log
  printf '{"run":"%s","node":"%s","seq":0,"ts":"2026-12-14T12:00:00.000Z","mono_ms":0}\n' "$2" "$(cat hostname)" > "collector-$2-$(cat hostname).jsonl"
 fi`,
-		"crictl":   "#!/bin/sh\necho mesh",
-		"readlink": "#!/bin/sh\nif [ -e logging ]; then echo ./edgecore.log; else echo /dev/null; fi",
-		"pidof":    "#!/bin/sh\n[ \"$1\" = edgecore ] && echo 1",
-		"sleep":    "#!/bin/sh\nexit 0",
+		"crictl":        "#!/bin/sh\necho mesh",
+		"iptables-save": "#!/bin/sh\ncat <<END\n-A KUBE-PORTALS-CONTAINER -d 10.43.30.12/32 -p tcp -m comment --comment \"default/web:http-web\" -m tcp --dport 80 -j DNAT --to-destination 169.254.96.16:46755\n-A KUBE-PORTALS-HOST -d 10.43.30.12/32 -p tcp -m comment --comment \"default/web:http-web\" -m tcp --dport 80 -j DNAT --to-destination 169.254.96.16:46755\nEND\n",
+		"readlink":      "#!/bin/sh\nif [ -e logging ]; then echo ./edgecore.log; else echo /dev/null; fi",
+		"pidof":         "#!/bin/sh\n[ \"$1\" = edgecore ] && echo 1",
+		"sleep":         "#!/bin/sh\nexit 0",
 	} {
 		if err := os.WriteFile(filepath.Join(r.root, file), []byte(contents), 0755); err != nil {
 			t.Fatal(err)
@@ -178,6 +179,20 @@ func TestIdleRequiresOnlyOneEdgeMeshContainer(t *testing.T) {
 		if err := lab.Reset(t.Context(), engine.Attempt{}); err == nil {
 			t.Fatal("accepted extra " + extra)
 		}
+	}
+}
+
+func TestReadyRejectsDuplicateEdgeMeshRules(t *testing.T) {
+	node := newRouter(t, "edge-1")
+	stale := "-A KUBE-PORTALS-CONTAINER -d 10.43.30.12/32 -p tcp -m comment --comment \"default/web:http-web\" -m tcp --dport 80 -j DNAT --to-destination 169.254.96.16:40001"
+	script := "#!/bin/sh\ncat <<'END'\n-A KUBE-PORTALS-CONTAINER -d 10.43.30.12/32 -p tcp -m comment --comment \"default/web:http-web\" -m tcp --dport 80 -j DNAT --to-destination 169.254.96.16:46755\n-A KUBE-PORTALS-HOST -d 10.43.30.12/32 -p tcp -m comment --comment \"default/web:http-web\" -m tcp --dport 80 -j DNAT --to-destination 169.254.96.16:46755\n" + stale + "\nEND\n"
+	if err := os.WriteFile(filepath.Join(node.root, "iptables-save"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	lab := routers.NewLab(t.TempDir(), "uid", []string{"resources"}, map[string]routers.Router{"edge-1": node})
+	err := lab.Reset(t.Context(), engine.Attempt{})
+	if err == nil || !strings.Contains(err.Error(), "10.43.30.12/32 tcp 80") {
+		t.Fatalf("accepted a duplicate rule: %v", err)
 	}
 }
 
