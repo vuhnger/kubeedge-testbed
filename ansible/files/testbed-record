@@ -121,10 +121,15 @@ client-*)
 	;;
 esac
 
-image_absent() {
+# Sets web_image to a stored reference to the web image that evict removes.
+find_stored_web_image() {
 	images="$(ctr -n k8s.io images ls -q)" || exit 1
+	web_image="$(echo "$images" | grep -Fx -m 1 -e "$ref" -e registry.cloud:5000/web:v2)"
+}
+
+image_absent() {
+	if find_stored_web_image; then return 1; fi
 	content="$(ctr -n k8s.io content ls -q)" || exit 1
-	if echo "$images" | grep -Fxq -e registry.cloud:5000/web:v2 -e "$ref"; then return 1; fi
 	! echo "$content" | grep -Fxq "sha256:$id"
 }
 
@@ -149,11 +154,9 @@ warm)
 evict)
 	ref="registry.cloud:5000/web@sha256:$id"
 	# A web:v2 from an earlier build has another digest but still fails image_absent.
-	images="$(ctr -n k8s.io images ls -q)"
-	for image in "$ref" registry.cloud:5000/web:v2; do
-		if echo "$images" | grep -Fxq "$image"; then
-			crictl rmi "$image"
-		fi
+	# Removing one reference can remove the other with it, so look again after each removal.
+	while find_stored_web_image; do
+		crictl rmi "$web_image"
 	done
 	wait_for_state image_absent
 	;;

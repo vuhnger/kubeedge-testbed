@@ -264,19 +264,17 @@
           mode: "0755"
       notify: Restart containerd
 
-    - name: Create the folder chronyd keeps its drift file and logs in
-      community.openwrt.file:
+    - name: Look for the folder chronyd made on the disk for its logs
+      community.openwrt.stat:
         path: /srv/chrony
-        state: directory
-        owner: chrony
-        group: chrony
-        mode: "0750"
+      register: chrony_folder
 
     - name: Keep the drift estimate chronyd saved in RAM when the drift file moves to the disk
       community.openwrt.command:
         cmd: cp -p /var/run/chrony/drift /srv/chrony/drift
         creates: /srv/chrony/drift
         removes: /var/run/chrony/drift
+      when: chrony_folder.stat.exists
 
     - name: Log each clock update to the router's disk
       community.openwrt.copy:
