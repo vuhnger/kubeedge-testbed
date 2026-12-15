@@ -154,7 +154,7 @@ clock)
 	;;
 clocklog)
 	since="$(date -u -d "@$id" '+%Y-%m-%d %H:%M:%S')"
-	awk -v since="$since" 'NF == 14 && $1 " " $2 >= since' /root/measure/chrony/tracking.log
+	awk -v since="$since" 'NF == 14 && $1 " " $2 >= since' /srv/chrony/tracking.log
 	;;
 ready)
 	if pidof node_exporter >/dev/null || pidof node-exporter >/dev/null; then
