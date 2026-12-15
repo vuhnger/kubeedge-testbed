@@ -191,7 +191,7 @@ func TestResetEdgeMeshRules(t *testing.T) {
 	}{
 		{name: "accepts one rule per service"},
 		{name: "rejects duplicate rules", extraRules: stale, wantErr: "10.43.30.12/32 tcp 80"},
-		{name: "rejects unreadable rules", iptablesSave: "#!/bin/sh\nexit 1", wantErr: "ready"},
+		{name: "rejects unreadable rules", iptablesSave: "#!/bin/sh\necho cannot read the nat table >&2\nexit 1", wantErr: "cannot read the nat table"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -211,7 +211,13 @@ func TestResetEdgeMeshRules(t *testing.T) {
 			}
 			lab := routers.NewLab(t.TempDir(), "uid", []string{"resources"}, map[string]routers.Router{"edge-1": node})
 			err = lab.Reset(t.Context(), engine.Attempt{})
-			if c.wantErr == "" && err != nil || c.wantErr != "" && (err == nil || !strings.Contains(err.Error(), c.wantErr)) {
+			if c.wantErr == "" {
+				if err != nil {
+					t.Fatalf("Reset() error = %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), c.wantErr) {
 				t.Fatalf("Reset() error = %v, want %q", err, c.wantErr)
 			}
 		})

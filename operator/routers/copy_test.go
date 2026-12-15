@@ -191,8 +191,8 @@ func TestCollectorImportRejectsSamplesDuckDBCannotIdentify(t *testing.T) {
 }
 
 func TestCheckSamples(t *testing.T) {
-	r := recording{name: "edge-1", run: "uid-1", window: 3 * time.Second}
-	samples := func(monos ...int64) string {
+	node := recording{name: "edge-1", run: "uid-1", window: 3 * time.Second}
+	collectorFile := func(monos ...int64) string {
 		var rows strings.Builder
 		start := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 		for seq, mono := range monos {
@@ -206,10 +206,10 @@ func TestCheckSamples(t *testing.T) {
 		file    string
 		wantErr bool
 	}{
-		{"one per second", samples(0, 1000, 2000, 3000), false},
-		{"late within the slot", samples(0, 1000, 2400, 3000), false},
-		{"missing sample", samples(0, 1000, 3000, 4000), true},
-		{"too few for the window", samples(0, 1000, 2000), true},
+		{"one per second", collectorFile(0, 1000, 2000, 3000), false},
+		{"late within the slot", collectorFile(0, 1000, 2400, 3000), false},
+		{"missing sample", collectorFile(0, 1000, 3000, 4000), true},
+		{"too few for the window", collectorFile(0, 1000, 2000), true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -217,7 +217,7 @@ func TestCheckSamples(t *testing.T) {
 			if err := os.WriteFile(path, []byte(c.file), 0600); err != nil {
 				t.Fatal(err)
 			}
-			if err := r.checkSamples(path); (err != nil) != c.wantErr {
+			if err := node.checkSamples(path); (err != nil) != c.wantErr {
 				t.Fatalf("checkSamples() error = %v, want error %v", err, c.wantErr)
 			}
 		})
