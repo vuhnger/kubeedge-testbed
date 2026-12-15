@@ -47,6 +47,9 @@ spec:
             - name: host-units
               mountPath: /run/host-units
               readOnly: true
+            - name: host-chrony
+              mountPath: /run/host-chrony
+              readOnly: true
             - name: campaigns
               mountPath: /var/lib/testbed/campaigns
             - name: ssh
@@ -58,6 +61,10 @@ spec:
         - name: host-units
           hostPath:
             path: /run/systemd/units
+            type: Directory
+        - name: host-chrony
+          hostPath:
+            path: /var/log/testbed-chrony
             type: Directory
         - name: campaigns
           hostPath:

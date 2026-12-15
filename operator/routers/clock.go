@@ -18,7 +18,14 @@ import (
 	"github.com/vuhnger/kubeedge-testbed/operator/engine"
 )
 
-const clockLimit = 10 * time.Millisecond
+const (
+	wallClockStepLimit = 10 * time.Millisecond
+	cloudTrackingLog   = "/run/host-chrony/tracking.log"
+	piAddress          = "10.10.0.10"
+	trackingTimeLayout = "2006-01-02 15:04:05"
+	trackingFieldCount = 14
+	trackingLogMargin  = time.Second
+)
 
 type clockReading struct {
 	Start, Finish             time.Time
@@ -27,11 +34,12 @@ type clockReading struct {
 }
 
 type clockSet struct {
-	OverLimit     bool
-	MaxCombinedMS float64
-	Hosts         map[string]clockReading
-	Wall, Elapsed time.Duration
-	Failure       string
+	MaxCombinedMS       float64
+	Hosts               map[string]clockReading
+	WindowBoundMS       map[string]float64 `json:",omitempty"`
+	MaxWindowCombinedMS float64            `json:",omitempty"`
+	Wall, Elapsed       time.Duration
+	Failure             string
 }
 
 func seconds(field string) (float64, error) {
@@ -103,7 +111,7 @@ func compareElapsed(wall, elapsed, limit time.Duration) error {
 	return nil
 }
 
-func (s *clockSet) check(previous map[string]clockReading, calibrationOnly bool) error {
+func (s *clockSet) check(previous map[string]clockReading) error {
 	readings := s.Hosts
 	cloud, ok := readings["cloud"]
 	if !ok || len(readings) < 2 {
@@ -115,27 +123,77 @@ func (s *clockSet) check(previous map[string]clockReading, calibrationOnly bool)
 			s.MaxCombinedMS = max(s.MaxCombinedMS, r.BoundMS+cloud.BoundMS)
 		}
 	}
-	s.OverLimit = s.MaxCombinedMS >= float64(clockLimit.Milliseconds())
 	for name, r := range readings {
 		if previous != nil {
 			before, ok := previous[name]
 			if !ok || r.Daemon != before.Daemon || r.Boot != before.Boot {
 				return fmt.Errorf("%s: clock identity changed", name)
 			}
-			if name != "cloud" && math.Abs(r.OffsetMS-before.OffsetMS) > float64(clockLimit.Milliseconds()) {
-				return fmt.Errorf("%s: clock offset changed by over 10ms", name)
-			}
 		}
 		if name == "cloud" {
 			continue
 		}
-		if r.Source != "10.10.0.10" {
+		if r.Source != piAddress {
 			return fmt.Errorf("%s is not following the Pi", name)
 		}
 	}
-	if s.OverLimit && !calibrationOnly {
-		return fmt.Errorf("combined clock allowance %.4fms", s.MaxCombinedMS)
+	return nil
+}
+
+func maxErrorInWindow(log string, from, to time.Time, source string) (float64, error) {
+	from = from.Truncate(time.Second)
+	var largest float64
+	for line := range strings.Lines(log) {
+		fields := strings.Fields(line)
+		if len(fields) != trackingFieldCount {
+			continue
+		}
+		at, err := time.Parse(trackingTimeLayout, fields[0]+" "+fields[1])
+		if err != nil || at.Before(from.Add(-trackingLogMargin)) || at.After(to.Add(trackingLogMargin)) {
+			continue
+		}
+		maxError, err := seconds(fields[13])
+		if err != nil {
+			return 0, err
+		}
+		largest = max(largest, 1000*maxError)
+		if at.Before(from) || at.After(to) {
+			continue
+		}
+		if fields[7] == "?" {
+			return 0, fmt.Errorf("chrony not synchronised at %s", at.Format(trackingTimeLayout))
+		}
+		if source != "" && fields[2] != source {
+			return 0, fmt.Errorf("chrony followed %s at %s", fields[2], at.Format(trackingTimeLayout))
+		}
 	}
+	return largest, nil
+}
+
+func (s *clockSet) windowBounds(before map[string]clockReading, logs map[string]string) error {
+	bounds := map[string]float64{}
+	for name, r := range s.Hosts {
+		start, ok := before[name]
+		if !ok {
+			return fmt.Errorf("%s: no clock reading before the run", name)
+		}
+		source := piAddress
+		if name == "cloud" {
+			source = ""
+		}
+		logged, err := maxErrorInWindow(logs[name], start.Start, r.Finish, source)
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		bounds[name] = max(start.BoundMS, r.BoundMS, logged)
+	}
+	var combined float64
+	for name, bound := range bounds {
+		if name != "cloud" {
+			combined = max(combined, bound+bounds["cloud"])
+		}
+	}
+	s.WindowBoundMS, s.MaxWindowCombinedMS = bounds, combined
 	return nil
 }
 
@@ -163,6 +221,31 @@ func CloudClock(ctx context.Context) (string, error) {
 	return strings.TrimSpace(string(boot)) + "\n" + id + "\n" + string(raw), err
 }
 
+func CloudTrackingLog() (string, error) {
+	return readTrackingLog(cloudTrackingLog)
+}
+
+func readTrackingLog(path string) (string, error) {
+	var log strings.Builder
+	found := false
+	// Read the current file first: if logrotate moves it between the two reads, its rows are still in .1.
+	for _, name := range []string{path, path + ".1"} {
+		data, err := os.ReadFile(name)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		found = true
+		log.Write(data)
+	}
+	if !found {
+		return "", fmt.Errorf("no tracking log at %s", path)
+	}
+	return log.String(), nil
+}
+
 func readClock(ctx context.Context, read func(context.Context) (string, error)) (clockReading, error) {
 	start := time.Now().UTC()
 	raw, err := read(ctx)
@@ -185,6 +268,20 @@ func (l *Lab) clocks(ctx context.Context, a engine.Attempt) (clockSet, error) {
 	return set, errors.Join(cloudErr, routerErr)
 }
 
+func (l *Lab) trackingLogs(ctx context.Context, a engine.Attempt, since time.Time) (map[string]string, error) {
+	cloud, cloudErr := l.ReadCloudTrackingLog()
+	logs := map[string]string{"cloud": cloud}
+	var mu sync.Mutex
+	routerErr := l.each(a, func(r recording) error {
+		log, err := r.Command(ctx, "clocklog "+strconv.FormatInt(since.Add(-trackingLogMargin).Unix(), 10))
+		mu.Lock()
+		logs[r.name] = log
+		mu.Unlock()
+		return err
+	})
+	return logs, errors.Join(cloudErr, routerErr)
+}
+
 func (l *Lab) before(ctx context.Context, a engine.Attempt) error {
 	dir := filepath.Join(l.folder, l.runID(a))
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -194,7 +291,7 @@ func (l *Lab) before(ctx context.Context, a engine.Attempt) error {
 		start := time.Now()
 		set, err := l.clocks(ctx, a)
 		if err == nil {
-			err = set.check(nil, l.CalibrationOnly)
+			err = set.check(nil)
 		}
 		if err == nil {
 			l.started = start
@@ -240,7 +337,13 @@ func (l *Lab) after(ctx context.Context, a engine.Attempt) error {
 		if readErr == nil {
 			readErr = json.Unmarshal(data, &before)
 		}
-		err = errors.Join(readErr, set.check(before.Hosts, l.CalibrationOnly), compareElapsed(set.Wall, set.Elapsed, clockLimit))
+		err = errors.Join(readErr, set.check(before.Hosts), compareElapsed(set.Wall, set.Elapsed, wallClockStepLimit))
+		if err == nil {
+			var logs map[string]string
+			if logs, err = l.trackingLogs(ctx, a, before.Hosts["cloud"].Start); err == nil {
+				err = set.windowBounds(before.Hosts, logs)
+			}
+		}
 	}
 	if err != nil {
 		set.Failure = err.Error()

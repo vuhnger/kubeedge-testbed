@@ -161,13 +161,57 @@
         path: /etc/hosts
         line: "{{ cloud_address }} cloud registry.cloud"
 
-    - name: Serve time to the testbed
+    - name: Create a chrony log folder the operator can read
+      ansible.builtin.file:
+        path: /var/log/testbed-chrony
+        state: directory
+        owner: _chrony
+        group: _chrony
+        mode: "0755"
+
+    - name: Rotate the testbed chrony log weekly as Debian rotates chrony's own
+      ansible.builtin.copy:
+        dest: /etc/logrotate.d/testbed-chrony
+        mode: "0644"
+        content: |
+          /var/log/testbed-chrony/*.log {
+              weekly
+              rotate 4
+              compress
+              delaycompress
+              missingok
+              nocreate
+              sharedscripts
+              postrotate
+                  /usr/bin/chronyc cyclelogs > /dev/null 2>&1 || true
+              endscript
+          }
+
+    - name: Serve time to the testbed and log each clock update
       ansible.builtin.copy:
         dest: /etc/chrony/conf.d/testbed.conf
         mode: "0644"
         content: |
           allow 10.10.0.0/24
           local stratum 10
+          logdir /var/log/testbed-chrony
+          log tracking
+      notify: Restart chrony
+
+    - name: Stop following the public pool
+      ansible.builtin.lineinfile:
+        path: /etc/chrony/chrony.conf
+        regexp: '^pool 2\.debian\.pool\.ntp\.org'
+        line: "#pool 2.debian.pool.ntp.org iburst"
+      notify: Restart chrony
+
+    - name: Follow the University of Oslo time servers
+      ansible.builtin.copy:
+        dest: /etc/chrony/sources.d/testbed.sources
+        mode: "0644"
+        content: |
+          server ntp1.uio.no iburst
+          server ntp2.uio.no iburst
       notify: Restart chrony
 
     - name: Create the download folder
