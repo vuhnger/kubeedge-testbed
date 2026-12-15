@@ -271,6 +271,13 @@
         mode: "0644"
       notify: Restart chrony
 
+    - name: Step the clock at boot when it is more than 0.1 s off, as chrony's manual suggests
+      community.openwrt.copy:
+        src: ../router/files/etc/config/chrony
+        dest: /etc/config/chrony
+        mode: "0644"
+      notify: Restart chrony
+
     - name: Rotate the clock log weekly and keep last week's log
       community.openwrt.lineinfile:
         path: /etc/crontabs/root
@@ -324,7 +331,7 @@
 
     - name: Look for container and pod files left in RAM
       community.openwrt.command:
-        cmd: test -d /tmp/lib/containerd -o -d /tmp/lib/kubelet
+        cmd: test -d /tmp/lib/containerd -o -d /tmp/lib/kubelet/pods
       register: files_in_ram
       changed_when: false
       failed_when: false
