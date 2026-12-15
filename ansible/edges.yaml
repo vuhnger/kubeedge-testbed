@@ -264,6 +264,12 @@
           mode: "0755"
       notify: Restart containerd
 
+    - name: Keep the drift estimate chronyd saved in RAM when the drift file moves to the disk
+      community.openwrt.command:
+        cmd: cp -p /var/run/chrony/drift /srv/chrony/drift
+        creates: /srv/chrony/drift
+        removes: /var/run/chrony/drift
+
     - name: Log each clock update to the router's disk
       community.openwrt.copy:
         src: ../router/files/etc/chrony/chrony.conf
