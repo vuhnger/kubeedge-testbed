@@ -1,0 +1,7 @@
+run,host,edgecore_log_mib_per_day,memory_mib_per_day,edgecore_memory_mib_per_day,cpu_percent_per_day
+4 to 7 December,edge-1,40.59,61.69,3.44,4.87
+4 to 7 December,edge-2,40.61,56.45,3.2,5.09
+4 to 7 December,edge-3,40.6,56.92,3.45,5.02
+7 to 14 December,edge-1,40.93,12.64,3.78,0.12
+7 to 14 December,edge-2,40.89,8.32,3.75,0.06
+7 to 14 December,edge-3,40.89,8.51,3.76,0.06
