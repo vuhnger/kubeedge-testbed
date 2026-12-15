@@ -5,5 +5,5 @@ config server
 	option iburst '1'
 
 config makestep 'makestep'
-	option threshold '1.0'
+	option threshold '0.1'
 	option limit '3'
