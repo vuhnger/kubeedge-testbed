@@ -169,6 +169,23 @@
         group: _chrony
         mode: "0755"
 
+    - name: Create the folder for chrony's service overrides
+      ansible.builtin.file:
+        path: /etc/systemd/system/chrony.service.d
+        state: directory
+        mode: "0755"
+
+    - name: Let chrony write to its testbed log folder
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/chrony.service.d/testbed-log.conf
+        mode: "0644"
+        content: |
+          [Service]
+          ReadWritePaths=/var/log/testbed-chrony
+      notify:
+        - Reload systemd
+        - Restart chrony
+
     - name: Rotate the testbed chrony log weekly as Debian rotates chrony's own
       ansible.builtin.copy:
         dest: /etc/logrotate.d/testbed-chrony
