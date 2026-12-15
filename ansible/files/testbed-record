@@ -148,7 +148,10 @@ warm)
 	;;
 evict)
 	ref="registry.cloud:5000/web@sha256:$id"
-	if crictl inspecti "$ref" >/dev/null 2>&1; then crictl rmi "$ref"; fi
+	# A web:v2 from an earlier build has another digest but still fails image_absent.
+	for image in "$ref" registry.cloud:5000/web:v2; do
+		if crictl inspecti "$image" >/dev/null 2>&1; then crictl rmi "$image"; fi
+	done
 	wait_for_state image_absent
 	;;
 absent) wait_for_state layer_absent ;;
