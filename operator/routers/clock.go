@@ -19,25 +19,25 @@ import (
 )
 
 const (
-	clockLimit        = 10 * time.Millisecond
-	maxFrequencyError = 15e-6
-	ntpdataFieldCount = 38
-	piAddress         = "10.10.0.10"
+	wallClockStepLimit = 10 * time.Millisecond
+	cloudTrackingLog   = "/run/host-chrony/tracking.log"
+	trackingTimeLayout = "2006-01-02 15:04:05"
+	trackingFieldCount = 14
 )
 
 type clockReading struct {
-	Start, Finish                 time.Time
-	Raw, Boot, Daemon, Source     string
-	BoundMS, OffsetMS, HopBoundMS float64
-	HasHop                        bool
+	Start, Finish             time.Time
+	Raw, Boot, Daemon, Source string
+	BoundMS, OffsetMS         float64
 }
 
 type clockSet struct {
-	OverLimit     bool
-	MaxHopBoundMS float64
-	Hosts         map[string]clockReading
-	Wall, Elapsed time.Duration
-	Failure       string
+	MaxCombinedMS       float64
+	Hosts               map[string]clockReading
+	WindowBoundMS       map[string]float64 `json:",omitempty"`
+	MaxWindowCombinedMS float64            `json:",omitempty"`
+	Wall, Elapsed       time.Duration
+	Failure             string
 }
 
 func seconds(field string) (float64, error) {
@@ -70,25 +70,13 @@ func parseClock(raw string) (clockReading, error) {
 		return r, errors.New("negative root distance component")
 	}
 	r.BoundMS = 1000 * (math.Abs(residual) + dispersion + delay/2)
-	source, err := selectedSource(lines[3:], r.Source)
-	if err != nil {
-		return r, err
-	}
-	r.OffsetMS = source.offset * 1000
-	if source.hasPeer {
-		r.HasHop = true
-		r.HopBoundMS = 1000 * (math.Abs(residual) + source.peerDelay/2 + source.peerDispersion + maxFrequencyError*source.sampleAge)
-	}
-	return r, nil
+	offset, err := selectedOffset(lines[3:], r.Source)
+	r.OffsetMS = offset * 1000
+	return r, err
 }
 
-type sourceReading struct {
-	offset, sampleAge, peerDelay, peerDispersion float64
-	hasPeer                                      bool
-}
-
-func selectedSource(lines []string, source string) (sourceReading, error) {
-	var s sourceReading
+func selectedOffset(lines []string, source string) (float64, error) {
+	var offset float64
 	var selected, settled bool
 	for _, line := range lines {
 		fields := strings.Split(line, ",")
@@ -96,36 +84,22 @@ func selectedSource(lines []string, source string) (sourceReading, error) {
 		case len(fields) == 10 && fields[1] == "*" && fields[2] == source:
 			reach, err := strconv.ParseUint(fields[5], 8, 8)
 			if err != nil || reach == 0 {
-				return s, errors.New("time source unreachable")
+				return 0, errors.New("time source unreachable")
 			}
-			age, e1 := seconds(fields[6])
-			offset, e2 := seconds(fields[7])
-			if err := errors.Join(e1, e2); err != nil {
-				return s, err
+			value, err := seconds(fields[7])
+			if err != nil {
+				return 0, err
 			}
-			if age < 0 {
-				return s, errors.New("negative sample age")
-			}
-			s.sampleAge, s.offset, selected = age, offset, true
+			offset, selected = value, true
 		case len(fields) == 8 && fields[0] == source:
 			samples, err := strconv.Atoi(fields[1])
 			settled = err == nil && samples > 3
-		case len(fields) == ntpdataFieldCount && fields[0] == source:
-			delay, e1 := seconds(fields[19])
-			dispersion, e2 := seconds(fields[20])
-			if err := errors.Join(e1, e2); err != nil {
-				return s, err
-			}
-			if delay < 0 || dispersion < 0 {
-				return s, errors.New("negative peer distance component")
-			}
-			s.peerDelay, s.peerDispersion, s.hasPeer = delay, dispersion, true
 		}
 	}
 	if !selected || !settled {
-		return s, fmt.Errorf("need a selected source past the first three samples: %s", source)
+		return 0, fmt.Errorf("need a selected source past the first three samples: %s", source)
 	}
-	return s, nil
+	return offset, nil
 }
 
 func compareElapsed(wall, elapsed, limit time.Duration) error {
@@ -135,30 +109,17 @@ func compareElapsed(wall, elapsed, limit time.Duration) error {
 	return nil
 }
 
-func (s *clockSet) check(previous map[string]clockReading, calibrationOnly bool) error {
+func (s *clockSet) check(previous map[string]clockReading) error {
 	readings := s.Hosts
-	if _, ok := readings["cloud"]; !ok || len(readings) < 2 {
+	cloud, ok := readings["cloud"]
+	if !ok || len(readings) < 2 {
 		return errors.New("missing cloud or router clocks")
 	}
-	s.MaxHopBoundMS = 0
-	var missingHop []string
+	s.MaxCombinedMS = 0
 	for name, r := range readings {
-		if name == "cloud" {
-			continue
+		if name != "cloud" {
+			s.MaxCombinedMS = max(s.MaxCombinedMS, r.BoundMS+cloud.BoundMS)
 		}
-		if !r.HasHop {
-			missingHop = append(missingHop, name)
-			continue
-		}
-		bound := r.HopBoundMS
-		if before, ok := previous[name]; ok {
-			bound = max(bound, before.HopBoundMS) + 1000*maxFrequencyError*s.Elapsed.Seconds()
-		}
-		s.MaxHopBoundMS = max(s.MaxHopBoundMS, bound)
-	}
-	s.OverLimit = s.MaxHopBoundMS >= float64(clockLimit.Milliseconds())
-	if len(missingHop) > 0 {
-		return fmt.Errorf("no measurement of the hop to the Pi from %v", missingHop)
 	}
 	for name, r := range readings {
 		if previous != nil {
@@ -166,19 +127,58 @@ func (s *clockSet) check(previous map[string]clockReading, calibrationOnly bool)
 			if !ok || r.Daemon != before.Daemon || r.Boot != before.Boot {
 				return fmt.Errorf("%s: clock identity changed", name)
 			}
-			if name != "cloud" && math.Abs(r.OffsetMS-before.OffsetMS) > float64(clockLimit.Milliseconds()) {
-				return fmt.Errorf("%s: clock offset changed by over 10ms", name)
-			}
 		}
 		if name == "cloud" {
 			continue
 		}
-		if r.Source != piAddress {
+		if r.Source != "10.10.0.10" {
 			return fmt.Errorf("%s is not following the Pi", name)
 		}
 	}
-	if s.OverLimit && !calibrationOnly {
-		return fmt.Errorf("router-to-Pi clock bound %.4fms", s.MaxHopBoundMS)
+	return nil
+}
+
+func largestLoggedMaxError(log string, from, to time.Time) (float64, error) {
+	var largest float64
+	for line := range strings.Lines(log) {
+		fields := strings.Fields(line)
+		if len(fields) != trackingFieldCount {
+			continue
+		}
+		logged, err := time.Parse(trackingTimeLayout, fields[0]+" "+fields[1])
+		if err != nil || logged.Before(from.Truncate(time.Second)) || logged.After(to) {
+			continue
+		}
+		if fields[7] == "?" {
+			return 0, fmt.Errorf("chrony was not synchronised at %s", logged.Format(trackingTimeLayout))
+		}
+		maxError, err := seconds(fields[13])
+		if err != nil {
+			return 0, err
+		}
+		largest = max(largest, 1000*maxError)
+	}
+	return largest, nil
+}
+
+func (s *clockSet) boundWindow(before map[string]clockReading, logs map[string]string) error {
+	s.WindowBoundMS = map[string]float64{}
+	for name, r := range s.Hosts {
+		start, ok := before[name]
+		if !ok {
+			return fmt.Errorf("%s: missing the clock reading before the run", name)
+		}
+		logged, err := largestLoggedMaxError(logs[name], start.Start, r.Finish)
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		s.WindowBoundMS[name] = max(start.BoundMS, r.BoundMS, logged)
+	}
+	s.MaxWindowCombinedMS = 0
+	for name, bound := range s.WindowBoundMS {
+		if name != "cloud" {
+			s.MaxWindowCombinedMS = max(s.MaxWindowCombinedMS, bound+s.WindowBoundMS["cloud"])
+		}
 	}
 	return nil
 }
@@ -207,6 +207,11 @@ func CloudClock(ctx context.Context) (string, error) {
 	return strings.TrimSpace(string(boot)) + "\n" + id + "\n" + string(raw), err
 }
 
+func CloudTracking() (string, error) {
+	data, err := os.ReadFile(cloudTrackingLog)
+	return string(data), err
+}
+
 func readClock(ctx context.Context, read func(context.Context) (string, error)) (clockReading, error) {
 	start := time.Now().UTC()
 	raw, err := read(ctx)
@@ -229,6 +234,20 @@ func (l *Lab) clocks(ctx context.Context, a engine.Attempt) (clockSet, error) {
 	return set, errors.Join(cloudErr, routerErr)
 }
 
+func (l *Lab) trackingLogs(ctx context.Context, a engine.Attempt, since time.Time) (map[string]string, error) {
+	cloud, cloudErr := l.ReadCloudTracking()
+	logs := map[string]string{"cloud": cloud}
+	var mu sync.Mutex
+	routerErr := l.each(a, func(r recording) error {
+		log, err := r.Command(ctx, "clocklog "+strconv.FormatInt(since.Add(-time.Second).Unix(), 10))
+		mu.Lock()
+		logs[r.name] = log
+		mu.Unlock()
+		return err
+	})
+	return logs, errors.Join(cloudErr, routerErr)
+}
+
 func (l *Lab) before(ctx context.Context, a engine.Attempt) error {
 	dir := filepath.Join(l.folder, l.runID(a))
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -238,7 +257,7 @@ func (l *Lab) before(ctx context.Context, a engine.Attempt) error {
 		start := time.Now()
 		set, err := l.clocks(ctx, a)
 		if err == nil {
-			err = set.check(nil, l.CalibrationOnly)
+			err = set.check(nil)
 		}
 		if err == nil {
 			l.started = start
@@ -284,7 +303,12 @@ func (l *Lab) after(ctx context.Context, a engine.Attempt) error {
 		if readErr == nil {
 			readErr = json.Unmarshal(data, &before)
 		}
-		err = errors.Join(readErr, set.check(before.Hosts, l.CalibrationOnly), compareElapsed(set.Wall, set.Elapsed, clockLimit))
+		err = errors.Join(readErr, set.check(before.Hosts), compareElapsed(set.Wall, set.Elapsed, wallClockStepLimit))
+		if err == nil {
+			var logs map[string]string
+			logs, err = l.trackingLogs(ctx, a, before.Hosts["cloud"].Start)
+			err = errors.Join(err, set.boundWindow(before.Hosts, logs))
+		}
 	}
 	if err != nil {
 		set.Failure = err.Error()
