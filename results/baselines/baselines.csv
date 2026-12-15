@@ -3,7 +3,7 @@ Idle CPU (% of one core),16.73
 Idle memory (MiB),372.52
 Spread of a 10 min idle baseline (percentage points),0.56
 Noise between two 60 s steady windows (percentage points),2.51
-Longest recovery after a disturbance (s),51
+Longest recovery after a disturbance (s),45
 Slowest request (ms),652.13
 Failed requests,0
 "EdgeCore, EdgeMesh agent and containerd memory (MiB)",222.03

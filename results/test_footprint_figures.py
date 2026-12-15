@@ -129,6 +129,25 @@ class FootprintFigures(unittest.TestCase):
                 self.assertEqual(set(" ".join(unknown["nodes"]).split()), {"edge-1", "edge-2", "edge-3"})
         self.assertIn("Unknown", texts_in(self.saved["comparison/over-time.png"]))
 
+    def test_overlapping_events_merge_before_recovery_is_timed(self):
+        merge_overlapping_events = self.namespace["merge_overlapping_events"]
+        events = pd.DataFrame({
+            "start_s": [0, 10, 30, 100],
+            "end_s": [20, 25, 40, 110],
+            "nodes": ["edge-1 edge-2", "edge-1", "edge-1", "edge-2"],
+        })
+        merged = merge_overlapping_events(events)
+        self.assertEqual(
+            list(merged.itertuples(index=False, name=None)),
+            [("edge-1", 0, 25), ("edge-1", 30, 40), ("edge-2", 0, 20), ("edge-2", 100, 110)],
+        )
+
+    def test_no_recovery_is_timed_from_inside_another_event(self):
+        disturbances = self.namespace["merge_overlapping_events"](self.events)
+        for host, host_events in disturbances.groupby("host"):
+            with self.subTest(host=host):
+                self.assertTrue((host_events["start_s"].iloc[1:].to_numpy() > host_events["end_s"].iloc[:-1].to_numpy()).all())
+
     def test_baselines_are_metric_and_value(self):
         baselines = self.namespace["baselines"]
         self.assertEqual(baselines.columns.tolist(), ["metric", "value"])
@@ -139,7 +158,7 @@ class FootprintFigures(unittest.TestCase):
                 "Idle memory (MiB)": 372.52,
                 "Spread of a 10 min idle baseline (percentage points)": 0.56,
                 "Noise between two 60 s steady windows (percentage points)": 2.51,
-                "Longest recovery after a disturbance (s)": 51,
+                "Longest recovery after a disturbance (s)": 45,
                 "Slowest request (ms)": 652.13,
                 "Failed requests": 0,
                 "EdgeCore, EdgeMesh agent and containerd memory (MiB)": 222.03,
@@ -183,8 +202,13 @@ class SupervisorNotebook(unittest.TestCase):
         tables = [cell["id"] for cell in code_cells if any(output["output_type"] == "execute_result" for output in cell["outputs"])]
         charts = [cell["id"] for cell in code_cells if any("image/png" in output.get("data", {}) for output in cell["outputs"])]
         self.assertEqual(tables, ["7926a012", "ae74a66c"])
-        self.assertEqual(len(charts), 3)
-        other = [output["output_type"] for cell in code_cells for output in cell["outputs"] if output["output_type"] == "stream"]
+        self.assertEqual(charts, ["3d74af11", "e348641b", "4338d172"])
+        other = [
+            output["output_type"]
+            for cell in code_cells
+            for output in cell["outputs"]
+            if output["output_type"] in {"stream", "error"}
+        ]
         self.assertEqual(other, [])
 
 
