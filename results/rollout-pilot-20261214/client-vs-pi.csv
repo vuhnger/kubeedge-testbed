@@ -1,0 +1,33 @@
+run,controller,node,comparison,offset_s
+22669e1c-2283-4841-a6c0-e39222b42e0f-1,deployment,edge-1,First v2 answer minus Pi sees v2 Ready,0.08105206489562988
+22669e1c-2283-4841-a6c0-e39222b42e0f-1,deployment,edge-2,First v2 answer minus Pi sees v2 Ready,0.06419682502746582
+22669e1c-2283-4841-a6c0-e39222b42e0f-1,deployment,edge-3,First v2 answer minus Pi sees v2 Ready,0.023614168167114258
+22669e1c-2283-4841-a6c0-e39222b42e0f-2,daemonset,edge-1,First v2 answer minus Pi sees v2 Ready,0.06862497329711914
+22669e1c-2283-4841-a6c0-e39222b42e0f-2,daemonset,edge-2,First v2 answer minus Pi sees v2 Ready,0.027032852172851562
+22669e1c-2283-4841-a6c0-e39222b42e0f-2,daemonset,edge-3,First v2 answer minus Pi sees v2 Ready,0.14984798431396484
+22669e1c-2283-4841-a6c0-e39222b42e0f-3,deployment,edge-1,First v2 answer minus Pi sees v2 Ready,0.1863868236541748
+22669e1c-2283-4841-a6c0-e39222b42e0f-3,deployment,edge-2,First v2 answer minus Pi sees v2 Ready,0.17183494567871094
+22669e1c-2283-4841-a6c0-e39222b42e0f-3,deployment,edge-3,First v2 answer minus Pi sees v2 Ready,0.1289210319519043
+22669e1c-2283-4841-a6c0-e39222b42e0f-4,daemonset,edge-1,First v2 answer minus Pi sees v2 Ready,0.09226608276367188
+22669e1c-2283-4841-a6c0-e39222b42e0f-4,daemonset,edge-2,First v2 answer minus Pi sees v2 Ready,-0.11228394508361816
+22669e1c-2283-4841-a6c0-e39222b42e0f-4,daemonset,edge-3,First v2 answer minus Pi sees v2 Ready,0.10833191871643066
+22669e1c-2283-4841-a6c0-e39222b42e0f-1,deployment,edge-1,Last v1 answer minus Pi sees v1 marked for deletion,-0.13399815559387207
+22669e1c-2283-4841-a6c0-e39222b42e0f-1,deployment,edge-2,Last v1 answer minus Pi sees v1 marked for deletion,-0.13660287857055664
+22669e1c-2283-4841-a6c0-e39222b42e0f-1,deployment,edge-3,Last v1 answer minus Pi sees v1 marked for deletion,-0.12266397476196289
+22669e1c-2283-4841-a6c0-e39222b42e0f-2,daemonset,edge-2,Last v1 answer minus Pi sees v1 marked for deletion,-0.018496036529541016
+22669e1c-2283-4841-a6c0-e39222b42e0f-2,daemonset,edge-3,Last v1 answer minus Pi sees v1 marked for deletion,0.012206077575683594
+22669e1c-2283-4841-a6c0-e39222b42e0f-3,deployment,edge-1,Last v1 answer minus Pi sees v1 marked for deletion,0.0804908275604248
+22669e1c-2283-4841-a6c0-e39222b42e0f-3,deployment,edge-2,Last v1 answer minus Pi sees v1 marked for deletion,-0.05378293991088867
+22669e1c-2283-4841-a6c0-e39222b42e0f-3,deployment,edge-3,Last v1 answer minus Pi sees v1 marked for deletion,0.0022988319396972656
+22669e1c-2283-4841-a6c0-e39222b42e0f-4,daemonset,edge-2,Last v1 answer minus Pi sees v1 marked for deletion,0.060781002044677734
+22669e1c-2283-4841-a6c0-e39222b42e0f-4,daemonset,edge-3,Last v1 answer minus Pi sees v1 marked for deletion,-0.0006189346313476562
+22669e1c-2283-4841-a6c0-e39222b42e0f-1,deployment,edge-1,Last v1 answer minus Pi sees v1 gone,-2.110311985015869
+22669e1c-2283-4841-a6c0-e39222b42e0f-1,deployment,edge-2,Last v1 answer minus Pi sees v1 gone,-2.1544618606567383
+22669e1c-2283-4841-a6c0-e39222b42e0f-1,deployment,edge-3,Last v1 answer minus Pi sees v1 gone,-2.1446640491485596
+22669e1c-2283-4841-a6c0-e39222b42e0f-2,daemonset,edge-2,Last v1 answer minus Pi sees v1 gone,-1.217979907989502
+22669e1c-2283-4841-a6c0-e39222b42e0f-2,daemonset,edge-3,Last v1 answer minus Pi sees v1 gone,-1.891352891921997
+22669e1c-2283-4841-a6c0-e39222b42e0f-3,deployment,edge-1,Last v1 answer minus Pi sees v1 gone,-1.9010570049285889
+22669e1c-2283-4841-a6c0-e39222b42e0f-3,deployment,edge-2,Last v1 answer minus Pi sees v1 gone,-2.0733580589294434
+22669e1c-2283-4841-a6c0-e39222b42e0f-3,deployment,edge-3,Last v1 answer minus Pi sees v1 gone,-1.0504481792449951
+22669e1c-2283-4841-a6c0-e39222b42e0f-4,daemonset,edge-2,Last v1 answer minus Pi sees v1 gone,-1.1587791442871094
+22669e1c-2283-4841-a6c0-e39222b42e0f-4,daemonset,edge-3,Last v1 answer minus Pi sees v1 gone,-1.0798978805541992

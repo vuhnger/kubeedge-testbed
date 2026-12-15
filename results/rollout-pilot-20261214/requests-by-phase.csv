@@ -1,0 +1,5 @@
+controller,phase,requests,failed,p50_ms,p99_ms,max_ms,started_over_50_ms_late
+daemonset,rollout,5451,0,17.4,372.6,1098.9,143
+daemonset,steady,3619,0,17.5,491.7,858.9,100
+deployment,rollout,5400,0,17.1,321.7,535.2,110
+deployment,steady,3608,0,17.6,399.9,621.7,140

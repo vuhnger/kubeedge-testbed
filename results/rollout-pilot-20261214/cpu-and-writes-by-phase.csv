@@ -1,0 +1,5 @@
+controller,phase,router_cpu_percent,edgecore_cpu_percent,edgemesh_cpu_percent,runtime_cpu_percent,write_kib_per_s
+daemonset,rollout,8.35,4.58,12.06,5.64,187.91
+daemonset,steady,7.5,4.02,11.93,4.38,38.4
+deployment,rollout,9.0,4.47,12.05,5.63,188.49
+deployment,steady,8.04,4.13,11.89,4.39,132.19
