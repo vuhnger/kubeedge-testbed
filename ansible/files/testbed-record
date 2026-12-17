@@ -118,15 +118,20 @@ cut_log_complete() {
 	[ "$(wc -l < "$cut_log")" -ge 2 ]
 }
 
-finish_cut_log() {
+cut_owned() {
+	cut_active && [ "$(cat cut-owner)" = "$id" ]
+}
+
+finish_inactive_cut_log() {
 	(
 		flock 8
-		cut_log_complete && exit 0
-		if ! cut_active || [ "$(cat cut-owner)" != "$id" ]; then
-			echo manual >> "$cut_log"
-			exit 0
+		if cut_owned; then
+			grep -qx failed "$cut_log"
+			exit
 		fi
-		exit 1
+		if ! cut_log_complete || [ "$(tail -n 1 "$cut_log")" = failed ]; then
+			echo manual >> "$cut_log"
+		fi
 	) 8> cut.lock
 }
 
@@ -323,6 +328,10 @@ cut)
 		exec 8> cut.lock
 		flock 8
 		cut_log_complete && exit 0
+		if ! cut_owned; then
+			echo manual >> "$cut_log"
+			exit 0
+		fi
 		attempts=0
 		while cut_active && [ "$attempts" -lt 5 ]; do
 			nft delete table inet testbed-cut || sleep 1
@@ -340,8 +349,8 @@ cutlog)
 	cut_log="cut-$id-$node"
 	[ -e "$cut_log" ] || exit 0
 	wait_limit=600
-	wait_for_state finish_cut_log
-	if grep -qx failed "$cut_log"; then
+	wait_for_state finish_inactive_cut_log
+	if [ "$(tail -n 1 "$cut_log")" = failed ]; then
 		echo "could not restore the link for $id" >&2
 		exit 1
 	fi

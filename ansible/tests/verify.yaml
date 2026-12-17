@@ -10,6 +10,7 @@
           test -x /etc/init.d/collector
           test "$(grep -cF '{{ operator_public_key }}' /etc/dropbear/authorized_keys)" = 1
           test -x /usr/bin/testbed-record
+          flock -h 2>&1 | grep -q 'Usage: flock'
           options='command="/usr/bin/testbed-record",no-port-forwarding,no-agent-forwarding,no-X11-forwarding,no-pty'
           grep -qxF "$options {{ operator_public_key }}" /etc/dropbear/authorized_keys
           if SSH_ORIGINAL_COMMAND=id /usr/bin/testbed-record; then exit 1; fi
