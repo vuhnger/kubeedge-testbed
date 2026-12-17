@@ -166,36 +166,27 @@ func cutStuck(t *testing.T) {
 	}
 }
 
-func cutLateManualRestore(t *testing.T) {
-	r := newCutRouter(t, "edge-1")
-	if _, err := r.Command(t.Context(), "cut uid-1 2"); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(filepath.Join(r.root, "nft-ruleset")); err != nil {
-		t.Fatal(err)
-	}
-	release(t, r)
-	times, err := r.Command(t.Context(), "cutlog uid-1")
-	want := `{"run":"uid-1","node":"edge-1","cut":"1797547611.000000001","restored":null}`
-	if err != nil || times != want {
-		t.Fatalf("cut times %q, want %q: %v", times, want, err)
-	}
-}
-
 func cutManualRestore(t *testing.T) {
-	r := newCutRouter(t, "edge-1")
-	if _, err := r.Command(t.Context(), "cut uid-1 2"); err != nil {
-		t.Fatal(err)
+	for _, timerFirst := range []bool{false, true} {
+		t.Run(map[bool]string{false: "read before timer", true: "read after timer"}[timerFirst], func(t *testing.T) {
+			r := newCutRouter(t, "edge-1")
+			if _, err := r.Command(t.Context(), "cut uid-1 2"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(filepath.Join(r.root, "nft-ruleset")); err != nil {
+				t.Fatal(err)
+			}
+			if timerFirst {
+				release(t, r)
+			}
+			times, err := r.Command(t.Context(), "cutlog uid-1")
+			want := `{"run":"uid-1","node":"edge-1","cut":"1797547611.000000001","restored":null}`
+			if err != nil || times != want {
+				t.Fatalf("cut times %q, want %q: %v", times, want, err)
+			}
+			release(t, r)
+		})
 	}
-	if err := os.Remove(filepath.Join(r.root, "nft-ruleset")); err != nil {
-		t.Fatal(err)
-	}
-	times, err := r.Command(t.Context(), "cutlog uid-1")
-	want := `{"run":"uid-1","node":"edge-1","cut":"1797547611.000000001","restored":null}`
-	if err != nil || times != want {
-		t.Fatalf("cut times %q, want %q: %v", times, want, err)
-	}
-	release(t, r)
 }
 
 func cutReady(t *testing.T) {
@@ -271,7 +262,6 @@ func TestCut(t *testing.T) {
 	t.Run("rollback", cutRollback)
 	t.Run("stuck", cutStuck)
 	t.Run("manual restore", cutManualRestore)
-	t.Run("late manual restore", cutLateManualRestore)
 	t.Run("ready", cutReady)
 	t.Run("import", cutImport)
 }
