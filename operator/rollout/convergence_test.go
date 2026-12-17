@@ -16,7 +16,7 @@ func webPod(node, image string, ready bool) *v1.Pod {
 	return p
 }
 
-func TestFirstConvergenceSurvivesReversalAndCountsTerminatingPods(t *testing.T) {
+func TestFirstConvergence(t *testing.T) {
 	t0 := time.Now()
 	c := newConvergence([]string{"a", "b"}, "old", "new", "campaign")
 	old := webPod("a", "old", false)
@@ -42,7 +42,7 @@ func TestFirstConvergenceSurvivesReversalAndCountsTerminatingPods(t *testing.T) 
 	}
 }
 
-func TestUnrelatedPodsCannotEstablishOrDelayConvergence(t *testing.T) {
+func TestConvergenceUnrelatedPods(t *testing.T) {
 	c := newConvergence([]string{"a"}, "old", "new", "campaign")
 	other := webPod("a", "new", true)
 	other.Labels[owner] = "other"

@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-func TestWatchRelistsAfterExpiredHistoryAndKeepsTheGap(t *testing.T) {
+func TestWatchExpiredHistory(t *testing.T) {
 	dir := t.TempDir()
 	api := fake.NewSimpleClientset()
 	subscription := watch.NewRaceFreeFake()
@@ -52,7 +52,7 @@ func TestWatchRelistsAfterExpiredHistoryAndKeepsTheGap(t *testing.T) {
 	}
 }
 
-func TestWatchRecordsReadyPodsAndFinishesOnConvergence(t *testing.T) {
+func TestWatchConvergence(t *testing.T) {
 	api := fake.NewSimpleClientset()
 	dir := t.TempDir()
 	ctx, stop := context.WithTimeout(t.Context(), 4*time.Second)

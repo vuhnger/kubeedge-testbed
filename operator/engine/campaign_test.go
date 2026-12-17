@@ -28,7 +28,7 @@ func campaign() engine.Spec {
 	return engine.Spec{Start: time.Unix(1700000000, 0).UTC(), Repetitions: 2, Variants: []engine.Variant{{Name: "one"}, {Name: "two"}}, Run: []engine.StepSpec{{Wait: "1ms"}, {Wait: "1ms"}}, StepTimeout: "1s"}
 }
 
-func TestCampaignFollowsSeededOrder(t *testing.T) {
+func TestCampaignOrder(t *testing.T) {
 	var first []string
 	for range 2 {
 		routers := &lab{}
@@ -58,7 +58,7 @@ func TestCampaignFollowsSeededOrder(t *testing.T) {
 	}
 }
 
-func TestRestartDuringCollectionKeepsCompletedSteps(t *testing.T) {
+func TestRestartDuringCollection(t *testing.T) {
 	routers := &lab{}
 	ctx, stop := context.WithCancel(t.Context())
 	runner := engine.Runner{Folder: t.TempDir(), Lab: routers, Report: func(s engine.Status) {
@@ -82,7 +82,7 @@ func TestRestartDuringCollectionKeepsCompletedSteps(t *testing.T) {
 	}
 }
 
-func TestInterruptedMeasurementReplacesTheSameVariantOnce(t *testing.T) {
+func TestInterruptedMeasurement(t *testing.T) {
 	routers := &lab{}
 	ctx, stop := context.WithCancel(t.Context())
 	runner := engine.Runner{Folder: t.TempDir(), Lab: routers, Report: func(s engine.Status) {
@@ -120,7 +120,7 @@ func (l *failingLab) Start(ctx context.Context, a engine.Attempt) error {
 	}
 	return context.DeadlineExceeded
 }
-func TestThirdConsecutiveRecorderFailureBlocksReplacements(t *testing.T) {
+func TestRecorderFailureLimit(t *testing.T) {
 	routers := &failingLab{}
 	spec := campaign()
 	spec.ReplaceInvalid = true
@@ -143,7 +143,7 @@ func (l *unavailableRouter) Collect(ctx context.Context, a engine.Attempt) error
 	return nil
 }
 
-func TestLostRouterPreventsNextStartUntilCollectionResumes(t *testing.T) {
+func TestLostRouter(t *testing.T) {
 	routers := &unavailableRouter{}
 	spec := campaign()
 	spec.Repetitions = 1
@@ -159,7 +159,7 @@ func TestLostRouterPreventsNextStartUntilCollectionResumes(t *testing.T) {
 	}
 }
 
-func TestOnlyOneProcessCanOwnTheDataFolder(t *testing.T) {
+func TestDataFolderLock(t *testing.T) {
 	folder := t.TempDir()
 	lock, err := engine.Lock(folder)
 	if err != nil {
@@ -181,7 +181,7 @@ func TestOnlyOneProcessCanOwnTheDataFolder(t *testing.T) {
 	}
 }
 
-func TestInvalidCampaignDoesNotReserveTheFolder(t *testing.T) {
+func TestInvalidCampaign(t *testing.T) {
 	routers := &lab{}
 	runner := engine.Runner{Folder: t.TempDir(), Lab: routers}
 	bad := campaign()
@@ -195,7 +195,7 @@ func TestInvalidCampaignDoesNotReserveTheFolder(t *testing.T) {
 	}
 }
 
-func TestInterruptedWindowEndsAtTheLastDurableBoundary(t *testing.T) {
+func TestInterruptedWindow(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	spec := campaign()
 	spec.Repetitions = 1
@@ -223,7 +223,7 @@ func (*disconnected) Collect(context.Context, engine.Attempt) error {
 	return engine.Unaccounted{Err: context.DeadlineExceeded}
 }
 
-func TestUnchangedOutageDoesNotGrowTheJournal(t *testing.T) {
+func TestUnchangedOutage(t *testing.T) {
 	runner := engine.Runner{Folder: t.TempDir(), Lab: &disconnected{}}
 	entries := 0
 	for range 3 {

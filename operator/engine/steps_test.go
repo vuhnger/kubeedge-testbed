@@ -31,7 +31,7 @@ func rollout() engine.Spec {
 	}
 }
 
-func TestNonConvergenceIsAnOutcomeAndNeverReplaced(t *testing.T) {
+func TestNonConvergence(t *testing.T) {
 	l := &rolloutLab{}
 	runner := engine.Runner{Folder: t.TempDir(), Lab: l}
 	status, err := runner.Run(t.Context(), rollout())
@@ -40,7 +40,7 @@ func TestNonConvergenceIsAnOutcomeAndNeverReplaced(t *testing.T) {
 	}
 }
 
-func TestProbeSettingsBoundTheLoad(t *testing.T) {
+func TestProbeSettings(t *testing.T) {
 	for _, settings := range []engine.StartClients{{Image: "probe", Interval: "1ns", Deadline: "2s"}, {Image: "probe", Interval: "100ms", Deadline: "3s"}} {
 		spec := rollout()
 		spec.Images.Present = append(spec.Images.Present, settings.Image)
@@ -52,7 +52,7 @@ func TestProbeSettingsBoundTheLoad(t *testing.T) {
 	}
 }
 
-func TestCalibrationIsNeverCountedAsAValidMeasurement(t *testing.T) {
+func TestCalibrationExcluded(t *testing.T) {
 	spec := rollout()
 	spec.CalibrationOnly = true
 	runner := engine.Runner{Folder: t.TempDir(), Lab: &rolloutLab{}}
