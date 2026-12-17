@@ -89,27 +89,27 @@ class FootprintFigures(unittest.TestCase):
     def tearDownClass(cls):
         plt.close("all")
 
-    def test_saves_three_charts(self):
+    def test_chart_files(self):
         charts = {path for path in self.saved if path.endswith(".png")}
         self.assertEqual(
             charts,
             {"comparison/footprint.png", "comparison/over-time.png", "soak-20261214/events.png"},
         )
 
-    def test_every_panel_shows_its_time_axis(self):
+    def test_panel_time_axis(self):
         for chart in TIME_CHARTS:
             self.assertIn(chart, self.saved)
             for axes in self.saved[chart].axes:
                 with self.subTest(chart=chart, panel=axes.get_title(loc="left")):
                     self.assertGreaterEqual(len(tick_label_texts(axes)), 2)
 
-    def test_time_labels_do_not_overlap(self):
+    def test_time_label_overlap(self):
         for chart in TIME_CHARTS:
             for axes in self.saved[chart].axes:
                 with self.subTest(chart=chart, panel=axes.get_title(loc="left")):
                     self.assertEqual(overlapping_tick_labels(axes), [])
 
-    def test_charts_name_every_event_kind(self):
+    def test_event_kind_labels(self):
         self.assertIn("Image pulled into RAM", set(self.events.get("kind", [])))
         over_time = texts_in(self.saved["comparison/over-time.png"])
         for kind in self.events["kind"].unique():
@@ -120,7 +120,7 @@ class FootprintFigures(unittest.TestCase):
             self.assertIn(kind, events_chart)
         self.assertNotIn("Image pulled into RAM", events_chart)
 
-    def test_unexplained_disturbances_are_labelled(self):
+    def test_unexplained_disturbances(self):
         for moment in ["2026-12-08T09:56:00Z", "2026-12-11T13:54:00Z"]:
             with self.subTest(moment=moment):
                 moment_s = pd.Timestamp(moment).timestamp()
@@ -129,7 +129,7 @@ class FootprintFigures(unittest.TestCase):
                 self.assertEqual(set(" ".join(unknown["nodes"]).split()), {"edge-1", "edge-2", "edge-3"})
         self.assertIn("Unknown", texts_in(self.saved["comparison/over-time.png"]))
 
-    def test_overlapping_events_merge_before_recovery_is_timed(self):
+    def test_overlapping_events(self):
         merge_overlapping_events = self.namespace["merge_overlapping_events"]
         events = pd.DataFrame({
             "start_s": [0, 10, 30, 100],
@@ -142,13 +142,13 @@ class FootprintFigures(unittest.TestCase):
             [("edge-1", 0, 25), ("edge-1", 30, 40), ("edge-2", 0, 20), ("edge-2", 100, 110)],
         )
 
-    def test_no_recovery_is_timed_from_inside_another_event(self):
+    def test_recovery_inside_event(self):
         disturbances = self.namespace["merge_overlapping_events"](self.events)
         for host, host_events in disturbances.groupby("host"):
             with self.subTest(host=host):
                 self.assertTrue((host_events["start_s"].iloc[1:].to_numpy() > host_events["end_s"].iloc[:-1].to_numpy()).all())
 
-    def test_baselines_are_metric_and_value(self):
+    def test_baseline_columns(self):
         baselines = self.namespace["baselines"]
         self.assertEqual(baselines.columns.tolist(), ["metric", "value"])
         self.assertEqual(
@@ -173,13 +173,13 @@ class FootprintFigures(unittest.TestCase):
         )
 
 class JupyterFolders(unittest.TestCase):
-    def test_jupyter_folders_are_ignored(self):
+    def test_jupyter_ignore(self):
         for folder in [".ipynb_checkpoints", ".virtual_documents"]:
             with self.subTest(folder=folder):
                 ignored = subprocess.run(["git", "check-ignore", "-q", f"{folder}/footprint.ipynb"], cwd=RESULTS_DIR)
                 self.assertEqual(ignored.returncode, 0)
 
-    def test_notebook_and_charts_stay_tracked(self):
+    def test_tracked_files(self):
         for path in ["footprint.ipynb", "comparison/over-time.png", "soak-20261214/events.csv"]:
             with self.subTest(path=path):
                 tracked = subprocess.run(["git", "ls-files", "--error-unmatch", path], cwd=RESULTS_DIR, capture_output=True)
@@ -187,7 +187,7 @@ class JupyterFolders(unittest.TestCase):
 
 
 class SupervisorNotebook(unittest.TestCase):
-    def test_code_cells_open_collapsed(self):
+    def test_collapsed_cells(self):
         notebook = json.loads((RESULTS_DIR / "footprint.ipynb").read_text())
         shown = [
             cell["id"]
@@ -196,7 +196,7 @@ class SupervisorNotebook(unittest.TestCase):
         ]
         self.assertEqual(shown, [], "code cells shown")
 
-    def test_shows_only_charts_summary_and_baselines(self):
+    def test_notebook_outputs(self):
         notebook = json.loads((RESULTS_DIR / "footprint.ipynb").read_text())
         code_cells = [cell for cell in notebook["cells"] if cell["cell_type"] == "code"]
         tables = [cell["id"] for cell in code_cells if any(output["output_type"] == "execute_result" for output in cell["outputs"])]
