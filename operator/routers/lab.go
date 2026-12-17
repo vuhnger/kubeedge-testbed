@@ -56,7 +56,7 @@ func NewLab(folder, uid string, record []string, nodes map[string]Router) *Lab {
 		lab.recorders = append(lab.recorders, resources{})
 	}
 	if slices.Contains(record, "cut") {
-		lab.recorders = append(lab.recorders, cutTimes{})
+		lab.recorders = slices.Insert(lab.recorders, 0, recorder(cutTimes{}))
 	}
 	return lab
 }

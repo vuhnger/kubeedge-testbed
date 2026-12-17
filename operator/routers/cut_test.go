@@ -88,23 +88,31 @@ func cutRestore(t *testing.T) {
 	if strings.Contains(rules, "reject") {
 		t.Errorf("cut rules must drop, never reject:\n%s", rules)
 	}
-	for _, malformed := range []string{"cut x 5", "cut uid-1 0", "cut uid-1 05", "cut uid-1 5 7", "cut uid-1"} {
-		if _, err := r.Command(t.Context(), malformed); err == nil {
-			t.Errorf("accepted %q", malformed)
-		}
-	}
-	if _, err := r.Command(t.Context(), "cut uid-1 2"); err == nil {
-		t.Error("cut twice for one run")
-	}
 	release(t, r)
 	slept, err := os.ReadFile(filepath.Join(r.root, "slept"))
 	if err != nil || strings.TrimSpace(string(slept)) != "2" {
 		t.Fatalf("cut slept %q before restoring: %v", slept, err)
 	}
-	times, err := r.Command(t.Context(), "cuttimes uid-1")
+	times, err := r.Command(t.Context(), "cutlog uid-1")
 	want := `{"run":"uid-1","node":"edge-1","cut":"1797547611.000000001","restored":"1797547612.000000002"}`
 	if err != nil || times != want {
 		t.Fatalf("cut times %q, want %q: %v", times, want, err)
+	}
+}
+
+func cutInvalid(t *testing.T) {
+	r := newCutRouter(t, "edge-1")
+	for _, malformed := range []string{"cut x 5", "cut uid-1 0", "cut uid-1 05", "cut uid-1 601", "cut uid-1 5 7", "cut uid-1"} {
+		if _, err := r.Command(t.Context(), malformed); err == nil {
+			t.Errorf("accepted %q", malformed)
+		}
+	}
+	if _, err := r.Command(t.Context(), "cut uid-1 2"); err != nil {
+		t.Fatal(err)
+	}
+	release(t, r)
+	if _, err := r.Command(t.Context(), "cut uid-1 2"); err == nil {
+		t.Error("cut twice for one run")
 	}
 }
 
@@ -116,7 +124,7 @@ func cutManualRestore(t *testing.T) {
 	if err := os.Remove(filepath.Join(r.root, "nft-ruleset")); err != nil {
 		t.Fatal(err)
 	}
-	times, err := r.Command(t.Context(), "cuttimes uid-1")
+	times, err := r.Command(t.Context(), "cutlog uid-1")
 	want := `{"run":"uid-1","node":"edge-1","cut":"1797547611.000000001","restored":null}`
 	if err != nil || times != want {
 		t.Fatalf("cut times %q, want %q: %v", times, want, err)
@@ -193,6 +201,7 @@ func cutImport(t *testing.T) {
 
 func TestCut(t *testing.T) {
 	t.Run("restore", cutRestore)
+	t.Run("invalid", cutInvalid)
 	t.Run("manual restore", cutManualRestore)
 	t.Run("ready", cutReady)
 	t.Run("import", cutImport)

@@ -48,9 +48,9 @@ func positive(value string) bool {
 	return err == nil && duration > 0
 }
 
-func wholeSeconds(value string) bool {
+func validCut(value string) bool {
 	duration, err := time.ParseDuration(value)
-	return err == nil && duration > 0 && duration%time.Second == 0
+	return err == nil && duration > 0 && duration <= 10*time.Minute && duration%time.Second == 0
 }
 
 func (s StepSpec) validate() error {
@@ -139,8 +139,8 @@ func (s Spec) validateRun() error {
 		return errors.New("cut step and cut recorder must be used together")
 	}
 	for _, v := range s.Variants {
-		if cut != wholeSeconds(v.Cut) {
-			return fmt.Errorf("variant %s: give a cut length in whole seconds exactly when the run has a cut step", v.Name)
+		if cut != validCut(v.Cut) {
+			return fmt.Errorf("variant %s: give a cut length of whole seconds up to 10m exactly when the run has a cut step", v.Name)
 		}
 	}
 	if deployed {

@@ -32,7 +32,7 @@ type cutTimes struct{}
 func (cutTimes) start(context.Context, recording) error { return nil }
 
 func (cutTimes) collect(ctx context.Context, r recording) error {
-	times, err := r.Command(ctx, "cuttimes "+r.run)
+	times, err := r.Command(ctx, "cutlog "+r.run)
 	if err != nil {
 		return err
 	}

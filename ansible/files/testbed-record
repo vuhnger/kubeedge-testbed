@@ -48,14 +48,14 @@ enable|disable)
 	echo "$id" | grep -Eq '^[a-z0-9][a-z0-9-]{0,62}$' || exit 2
 	[ -z "$offset" ] || exit 2
 	;;
-start|stop|remove|cuttimes)
+start|stop|remove|cutlog)
 	run_id
 	[ -z "$offset" ] || exit 2
 	;;
 cut)
 	run_id
 	number "$offset"
-	[ "$offset" -gt 0 ] || exit 2
+	[ "$offset" -gt 0 ] && [ "$offset" -le 600 ] || exit 2
 	[ -z "$length" ] || exit 2
 	;;
 describe|copy)
@@ -295,18 +295,19 @@ cut)
 		echo "link already cut for $id" >&2
 		exit 1
 	fi
+	echo "$id" > cut-owner
 	(
-		trap '' HUP
+		trap '' HUP INT TERM PIPE
 		set +e
 		sleep "$offset"
-		if cut_active && nft delete table inet testbed-cut; then
-			echo "restored $(wall_time)" >> "$cut_log"
-		fi
+		[ "$(cat cut-owner)" = "$id" ] && cut_active && nft delete table inet testbed-cut || exit 0
+		restored="$(wall_time)" && echo "restored $restored" >> "$cut_log"
 	) < /dev/null > /dev/null 2>&1 &
 	cut_rules | nft -f -
-	echo "cut $(wall_time)" > "$cut_log"
+	cut_time="$(wall_time)"
+	echo "cut $cut_time" > "$cut_log"
 	;;
-cuttimes)
+cutlog)
 	cut_log="cut-$id-$node"
 	[ -e "$cut_log" ] || exit 0
 	wait_limit=300

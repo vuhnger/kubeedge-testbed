@@ -13,12 +13,30 @@ patches:
       - op: replace
         path: /spec/variants
         value:
-          - {name: deployment-60s, cut: 60s, workload: {configMap: web-deployment}}
-          - {name: deployment-150s, cut: 150s, workload: {configMap: web-deployment}}
-          - {name: deployment-360s, cut: 360s, workload: {configMap: web-deployment}}
-          - {name: daemonset-60s, cut: 60s, workload: {configMap: web-daemonset}}
-          - {name: daemonset-150s, cut: 150s, workload: {configMap: web-daemonset}}
-          - {name: daemonset-360s, cut: 360s, workload: {configMap: web-daemonset}}
+          - name: deployment-60s
+            cut: 60s
+            workload:
+              configMap: web-deployment
+          - name: deployment-150s
+            cut: 150s
+            workload:
+              configMap: web-deployment
+          - name: deployment-360s
+            cut: 360s
+            workload:
+              configMap: web-deployment
+          - name: daemonset-60s
+            cut: 60s
+            workload:
+              configMap: web-daemonset
+          - name: daemonset-150s
+            cut: 150s
+            workload:
+              configMap: web-daemonset
+          - name: daemonset-360s
+            cut: 360s
+            workload:
+              configMap: web-daemonset
       - op: add
         path: /spec/record/-
         value: cut
