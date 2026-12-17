@@ -52,7 +52,7 @@ func idle(name string) *unstructured.Unstructured {
 	return obj
 }
 
-func TestAdmission(t *testing.T) {
+func TestCampaignAdmission(t *testing.T) {
 	api, _ := cluster(t)
 	for name, fields := range map[string]map[string]any{
 		"two-steps":                      {"run": []any{map[string]any{"deploy": map[string]any{}, "wait": "1s"}}},
@@ -145,7 +145,7 @@ func waitForPhase(t *testing.T, api client.Client, name, want string) *unstructu
 	return obj
 }
 
-func TestCampaignQueue(t *testing.T) {
+func TestServe(t *testing.T) {
 	api, config := cluster(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	finished := make(chan error, 1)
@@ -181,7 +181,7 @@ func TestCampaignQueue(t *testing.T) {
 	}
 }
 
-func TestResetNodesReady(t *testing.T) {
+func TestCheckNodes(t *testing.T) {
 	var nodes []core.Node
 	for _, name := range []string{"cloud", "edge-1", "edge-2", "edge-3"} {
 		node := core.Node{}
@@ -202,7 +202,7 @@ func TestResetNodesReady(t *testing.T) {
 
 }
 
-func TestHeadlampPermissions(t *testing.T) {
+func TestAccessPolicy(t *testing.T) {
 	api, config := cluster(t)
 	ctx := t.Context()
 	file, err := os.Open("../manifests/operator/access.yaml")
@@ -273,7 +273,7 @@ func TestHeadlampPermissions(t *testing.T) {
 	}
 }
 
-func TestHeadlampViewer(t *testing.T) {
+func TestHeadlampDeployment(t *testing.T) {
 	file, err := os.Open("../manifests/operator/headlamp.yaml")
 	if err != nil {
 		t.Fatal(err)
@@ -299,7 +299,7 @@ func TestHeadlampViewer(t *testing.T) {
 	}
 }
 
-func TestInvalidQueuedCampaign(t *testing.T) {
+func TestOperator_Next(t *testing.T) {
 	obj := idle("bad")
 	obj.Object["spec"].(map[string]any)["rest"] = "99999999999999999999h"
 	obj.Object["status"] = map[string]any{"phase": "Queued", "start": time.Now().UTC().Format(time.RFC3339Nano)}
@@ -319,7 +319,7 @@ func TestInvalidQueuedCampaign(t *testing.T) {
 	}
 }
 
-func TestIdleWorker(t *testing.T) {
+func TestOperator_Work(t *testing.T) {
 	obj := idle("missed")
 	api := fake.NewClientBuilder().WithStatusSubresource(obj).WithObjects(obj).Build()
 	worker := operator{api: api, root: t.TempDir(), wake: make(chan struct{}, 1), newLab: func(string, string, engine.Spec) engine.Lab { return standInLab{} }}
