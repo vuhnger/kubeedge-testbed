@@ -28,6 +28,7 @@ esac`,
 n=$(($(cat ucode-calls 2>/dev/null || echo 0) + 1))
 echo "$n" > ucode-calls
 echo "179754761$n.00000000$n"`,
+		"flock": "#!/bin/sh\nexit 0",
 		"sleep": `#!/bin/sh
 while [ ! -e release ]; do /bin/sleep 0.01; done
 echo "$1" >> slept`,
@@ -45,15 +46,26 @@ func release(t *testing.T, r *router) {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(5 * time.Second)
-	for {
-		if _, err := os.Stat(filepath.Join(r.root, "nft-ruleset")); os.IsNotExist(err) {
-			return
-		}
+	for !cutLogsComplete(r) {
 		if time.Now().After(deadline) {
-			t.Fatal("cut not restored")
+			t.Fatal("restore timer did not finish")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+func cutLogsComplete(r *router) bool {
+	logs, err := filepath.Glob(filepath.Join(r.root, "cut-*-*"))
+	if err != nil || len(logs) == 0 {
+		return false
+	}
+	for _, log := range logs {
+		data, err := os.ReadFile(log)
+		if err != nil || strings.Count(string(data), "\n") < 2 {
+			return false
+		}
+	}
+	return true
 }
 
 func cutRestore(t *testing.T) {
@@ -129,6 +141,28 @@ func cutRollback(t *testing.T) {
 	}
 }
 
+func cutStuck(t *testing.T) {
+	r := newCutRouter(t, "edge-1")
+	nft, err := os.ReadFile(filepath.Join(r.root, "nft"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stuck := strings.Replace(string(nft), `"delete table inet testbed-cut") rm nft-ruleset ;;`, `"delete table inet testbed-cut") exit 1 ;;`, 1)
+	if err := os.WriteFile(filepath.Join(r.root, "nft"), []byte(stuck), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Command(t.Context(), "cut uid-1 2"); err != nil {
+		t.Fatal(err)
+	}
+	release(t, r)
+	if _, err := r.Command(t.Context(), "cutlog uid-1"); err == nil {
+		t.Error("reported a stuck cut as restored")
+	}
+	if _, err := r.Command(t.Context(), "ready"); err == nil {
+		t.Error("accepted ready while still cut")
+	}
+}
+
 func cutManualRestore(t *testing.T) {
 	r := newCutRouter(t, "edge-1")
 	if _, err := r.Command(t.Context(), "cut uid-1 2"); err != nil {
@@ -137,12 +171,12 @@ func cutManualRestore(t *testing.T) {
 	if err := os.Remove(filepath.Join(r.root, "nft-ruleset")); err != nil {
 		t.Fatal(err)
 	}
-	release(t, r)
 	times, err := r.Command(t.Context(), "cutlog uid-1")
 	want := `{"run":"uid-1","node":"edge-1","cut":"1797547611.000000001","restored":null}`
 	if err != nil || times != want {
 		t.Fatalf("cut times %q, want %q: %v", times, want, err)
 	}
+	release(t, r)
 }
 
 func cutReady(t *testing.T) {
@@ -216,6 +250,7 @@ func TestCut(t *testing.T) {
 	t.Run("restore", cutRestore)
 	t.Run("invalid", cutInvalid)
 	t.Run("rollback", cutRollback)
+	t.Run("stuck", cutStuck)
 	t.Run("manual restore", cutManualRestore)
 	t.Run("ready", cutReady)
 	t.Run("import", cutImport)

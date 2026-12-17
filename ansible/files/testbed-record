@@ -114,8 +114,20 @@ cut_active() {
 	nft list table inet testbed-cut >/dev/null 2>&1
 }
 
-cut_settled() {
+cut_log_complete() {
 	[ "$(wc -l < "$cut_log")" -ge 2 ]
+}
+
+finish_cut_log() {
+	(
+		flock 8
+		cut_log_complete && exit 0
+		if ! cut_active || [ "$(cat cut-owner)" != "$id" ]; then
+			echo manual >> "$cut_log"
+			exit 0
+		fi
+		exit 1
+	) 8> cut.lock
 }
 
 wall_time() {
@@ -291,6 +303,8 @@ remove)
 	;;
 cut)
 	cut_log="cut-$id-$node"
+	exec 8> cut.lock
+	flock 8
 	if cut_active || [ -e "$cut_log" ]; then
 		echo "link already cut for $id" >&2
 		exit 1
@@ -304,11 +318,20 @@ cut)
 	(
 		trap '' HUP INT TERM PIPE
 		set +e
+		exec 8>&-
 		sleep "$offset"
-		if [ "$(cat cut-owner)" = "$id" ] && cut_active && nft delete table inet testbed-cut && restore_time="$(wall_time)"; then
-			echo "restored $restore_time" >> "$cut_log"
+		exec 8> cut.lock
+		flock 8
+		cut_log_complete && exit 0
+		attempts=0
+		while cut_active && [ "$attempts" -lt 5 ]; do
+			nft delete table inet testbed-cut || sleep 1
+			attempts="$((attempts + 1))"
+		done
+		if cut_active; then
+			echo failed >> "$cut_log"
 		else
-			echo "unrestored" >> "$cut_log"
+			echo "restored $(wall_time)" >> "$cut_log"
 		fi
 	) < /dev/null > /dev/null 2>&1 &
 	trap - EXIT HUP INT TERM PIPE
@@ -317,8 +340,12 @@ cutlog)
 	cut_log="cut-$id-$node"
 	[ -e "$cut_log" ] || exit 0
 	wait_limit=600
-	wait_for_state cut_settled
-	restore_time="$(sed -n 's/^restored \(.*\)/"\1"/p' "$cut_log")"
+	wait_for_state finish_cut_log
+	if grep -qx failed "$cut_log"; then
+		echo "could not restore the link for $id" >&2
+		exit 1
+	fi
+	restore_time="$(sed -n 's/^restored \(..*\)/"\1"/p' "$cut_log")"
 	printf '{"run":"%s","node":"%s","cut":"%s","restored":%s}\n' "$id" "$node" \
 		"$(sed -n 's/^cut //p' "$cut_log")" "${restore_time:-null}"
 	;;
