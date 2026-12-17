@@ -56,7 +56,7 @@ func release(t *testing.T, r *router) {
 	}
 }
 
-func TestCutAutoRestore(t *testing.T) {
+func cutRestore(t *testing.T) {
 	r := newCutRouter(t, "edge-1")
 	if _, err := r.Command(t.Context(), "cut uid-1 2"); err != nil {
 		t.Fatal(err)
@@ -108,7 +108,7 @@ func TestCutAutoRestore(t *testing.T) {
 	}
 }
 
-func TestCutTimesAfterManualRestore(t *testing.T) {
+func cutManualRestore(t *testing.T) {
 	r := newCutRouter(t, "edge-1")
 	if _, err := r.Command(t.Context(), "cut uid-1 2"); err != nil {
 		t.Fatal(err)
@@ -124,7 +124,7 @@ func TestCutTimesAfterManualRestore(t *testing.T) {
 	release(t, r)
 }
 
-func TestReadyDuringCut(t *testing.T) {
+func cutReady(t *testing.T) {
 	r := newCutRouter(t, "edge-1")
 	if _, err := r.Command(t.Context(), "ready"); err != nil {
 		t.Fatal(err)
@@ -160,7 +160,7 @@ func (l cuttingLab) RunStep(ctx context.Context, a engine.Attempt, step engine.S
 	return "", nil
 }
 
-func TestCutTimesImport(t *testing.T) {
+func cutImport(t *testing.T) {
 	folder := t.TempDir()
 	nodes := map[string]routers.Router{}
 	for _, name := range []string{"edge-1", "edge-2"} {
@@ -189,4 +189,11 @@ func TestCutTimesImport(t *testing.T) {
 	if err != nil || strings.TrimSpace(string(rows)) != want {
 		t.Fatalf("cuts:\n%s\nwant:\n%s\n%v", rows, want, err)
 	}
+}
+
+func TestCut(t *testing.T) {
+	t.Run("restore", cutRestore)
+	t.Run("manual restore", cutManualRestore)
+	t.Run("ready", cutReady)
+	t.Run("import", cutImport)
 }

@@ -62,7 +62,7 @@ func TestCalibrationIsNeverCountedAsAValidMeasurement(t *testing.T) {
 	}
 }
 
-func TestCutValidation(t *testing.T) {
+func TestCut(t *testing.T) {
 	withCut := func(cut string, position int) engine.Spec {
 		spec := rollout()
 		spec.Variants[0].Cut = cut

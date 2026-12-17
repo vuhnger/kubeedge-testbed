@@ -32,7 +32,7 @@ func (recordingRouter) CopyRange(context.Context, string, int64, int64, io.Write
 	return nil
 }
 
-func TestCutStepVariantLength(t *testing.T) {
+func TestCut(t *testing.T) {
 	log := &commandLog{}
 	nodes := map[string]routers.Router{}
 	for _, name := range []string{"edge-1", "edge-2", "edge-3"} {
