@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -124,7 +123,7 @@ func (l *Lab) Start(ctx context.Context, a engine.Attempt) error {
 }
 
 func (l *Lab) Cut(ctx context.Context, a engine.Attempt, length time.Duration) error {
-	seconds := int(math.Ceil(length.Seconds()))
+	seconds := int(length / time.Second)
 	return l.each(a, func(r recording) error {
 		_, err := r.Command(ctx, fmt.Sprintf("cut %s %d", r.run, seconds))
 		return err

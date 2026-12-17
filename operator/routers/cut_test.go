@@ -66,19 +66,32 @@ func TestCutAutoRestore(t *testing.T) {
 		t.Fatal("cut installed no rules: ", err)
 	}
 	rules := string(ruleset)
-	for _, order := range [][2]string{
-		{"ip saddr 10.10.0.10 tcp dport 22 accept", "ip saddr 10.10.0.10 drop"},
-		{"ip saddr 10.10.0.10 udp sport 123 accept", "ip saddr 10.10.0.10 drop"},
-		{"ip daddr 10.10.0.10 tcp sport 22 accept", "ip daddr 10.10.0.10 drop"},
-		{"ip daddr 10.10.0.10 udp dport 123 accept", "ip daddr 10.10.0.10 drop"},
+	chains := map[string]string{}
+	for _, chain := range strings.Split(rules, "chain ")[1:] {
+		name, body, _ := strings.Cut(chain, " {")
+		chains[name] = body
+	}
+	for _, order := range []struct{ chain, accept, drop string }{
+		{"input", "ip saddr 10.10.0.10 tcp dport 22 accept", "ip saddr 10.10.0.10 drop"},
+		{"input", "ip saddr 10.10.0.10 udp sport 123 accept", "ip saddr 10.10.0.10 drop"},
+		{"output", "ip daddr 10.10.0.10 tcp sport 22 accept", "ip daddr 10.10.0.10 drop"},
+		{"output", "ip daddr 10.10.0.10 udp dport 123 accept", "ip daddr 10.10.0.10 drop"},
+		{"forward", "hook forward", "ip saddr 10.10.0.10 drop"},
+		{"forward", "hook forward", "ip daddr 10.10.0.10 drop"},
 	} {
-		first, last := strings.Index(rules, order[0]), strings.LastIndex(rules, order[1])
-		if first < 0 || last < 0 || first > last {
-			t.Errorf("cut rules lack %q before %q:\n%s", order[0], order[1], rules)
+		body := chains[order.chain]
+		accept, drop := strings.Index(body, order.accept), strings.Index(body, order.drop)
+		if !strings.Contains(body, "hook "+order.chain) || accept < 0 || drop < 0 || accept > drop {
+			t.Errorf("%s chain lacks %q before %q:\n%s", order.chain, order.accept, order.drop, rules)
 		}
 	}
-	if !strings.Contains(rules, "hook forward") || strings.Contains(rules, "reject") {
-		t.Errorf("cut rules must drop forwarded traffic and never reject:\n%s", rules)
+	if strings.Contains(rules, "reject") {
+		t.Errorf("cut rules must drop, never reject:\n%s", rules)
+	}
+	for _, malformed := range []string{"cut x 5", "cut uid-1 0", "cut uid-1 05", "cut uid-1 5 7", "cut uid-1"} {
+		if _, err := r.Command(t.Context(), malformed); err == nil {
+			t.Errorf("accepted %q", malformed)
+		}
 	}
 	if _, err := r.Command(t.Context(), "cut uid-1 2"); err == nil {
 		t.Error("cut twice for one run")
@@ -93,6 +106,22 @@ func TestCutAutoRestore(t *testing.T) {
 	if err != nil || times != want {
 		t.Fatalf("cut times %q, want %q: %v", times, want, err)
 	}
+}
+
+func TestCutTimesAfterManualRestore(t *testing.T) {
+	r := newCutRouter(t, "edge-1")
+	if _, err := r.Command(t.Context(), "cut uid-1 2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(r.root, "nft-ruleset")); err != nil {
+		t.Fatal(err)
+	}
+	times, err := r.Command(t.Context(), "cuttimes uid-1")
+	want := `{"run":"uid-1","node":"edge-1","cut":"1797547611.000000001","restored":null}`
+	if err != nil || times != want {
+		t.Fatalf("cut times %q, want %q: %v", times, want, err)
+	}
+	release(t, r)
 }
 
 func TestReadyDuringCut(t *testing.T) {

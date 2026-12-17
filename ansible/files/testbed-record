@@ -75,7 +75,7 @@ edgecore_stderr() {
 }
 
 wait_for_state() {
-	remaining=120
+	remaining="${wait_limit:-120}"
 	until "$@"; do
 		[ "$remaining" -gt 0 ] || exit 1
 		remaining="$((remaining - 1))"
@@ -114,8 +114,8 @@ cut_active() {
 	nft list table inet testbed-cut >/dev/null 2>&1
 }
 
-cut_restored() {
-	grep -q '^restored ' "$cut_log"
+cut_inactive() {
+	! cut_active
 }
 
 wall_time() {
@@ -295,21 +295,25 @@ cut)
 		echo "link already cut for $id" >&2
 		exit 1
 	fi
-	cut_rules | nft -f -
-	echo "cut $(wall_time)" > "$cut_log"
 	(
 		trap '' HUP
+		set +e
 		sleep "$offset"
-		nft delete table inet testbed-cut
-		echo "restored $(wall_time)" >> "$cut_log"
+		if cut_active && nft delete table inet testbed-cut; then
+			echo "restored $(wall_time)" >> "$cut_log"
+		fi
 	) < /dev/null > /dev/null 2>&1 &
+	cut_rules | nft -f -
+	echo "cut $(wall_time)" > "$cut_log"
 	;;
 cuttimes)
 	cut_log="cut-$id-$node"
 	[ -e "$cut_log" ] || exit 0
-	wait_for_state cut_restored
-	printf '{"run":"%s","node":"%s","cut":"%s","restored":"%s"}\n' "$id" "$node" \
-		"$(sed -n 's/^cut //p' "$cut_log")" "$(sed -n 's/^restored //p' "$cut_log")"
+	wait_limit=300
+	wait_for_state cut_inactive
+	restored="$(sed -n 's/^restored \(.*\)/"\1"/p' "$cut_log")"
+	printf '{"run":"%s","node":"%s","cut":"%s","restored":%s}\n' "$id" "$node" \
+		"$(sed -n 's/^cut //p' "$cut_log")" "${restored:-null}"
 	;;
 describe)
 	case "$id" in

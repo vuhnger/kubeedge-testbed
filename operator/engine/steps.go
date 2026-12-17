@@ -48,6 +48,11 @@ func positive(value string) bool {
 	return err == nil && duration > 0
 }
 
+func wholeSeconds(value string) bool {
+	duration, err := time.ParseDuration(value)
+	return err == nil && duration > 0 && duration%time.Second == 0
+}
+
 func (s StepSpec) validate() error {
 	count := 0
 	for _, set := range []bool{s.Wait != "", s.Deploy != nil, s.StartClients != nil, s.PatchImage != nil, s.Cut != nil, s.WaitUntil != nil} {
@@ -134,8 +139,8 @@ func (s Spec) validateRun() error {
 		return errors.New("cut step and cut recorder must be used together")
 	}
 	for _, v := range s.Variants {
-		if cut != positive(v.Cut) {
-			return fmt.Errorf("variant %s: give a positive cut length exactly when the run has a cut step", v.Name)
+		if cut != wholeSeconds(v.Cut) {
+			return fmt.Errorf("variant %s: give a cut length in whole seconds exactly when the run has a cut step", v.Name)
 		}
 	}
 	if deployed {

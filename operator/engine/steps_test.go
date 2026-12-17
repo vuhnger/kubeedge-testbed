@@ -78,6 +78,7 @@ func TestCutValidation(t *testing.T) {
 	for name, spec := range map[string]engine.Spec{
 		"no cut recorder":   unrecorded,
 		"zero length":       withCut("0s", 3),
+		"partial second":    withCut("1500ms", 3),
 		"missing length":    withCut("", 3),
 		"cut before patch":  withCut("150s", 2),
 		"length, no step":   func() engine.Spec { s := rollout(); s.Variants[0].Cut = "150s"; return s }(),
