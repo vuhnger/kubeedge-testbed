@@ -8,6 +8,12 @@ SELECT concat(getvariable('uid'), '-', json->>'attempt') AS run,
        (json->>'cause') IS NULL AND NOT getvariable('calibration') AS valid
 FROM read_json_objects(getvariable('journal')) WHERE (json->>'phase') = 'Resting';
 
+CREATE OR REPLACE VIEW cuts AS
+SELECT run, payload->>'node' AS node,
+       make_timestamp_ns(replace(payload->>'cut', '.', '')::BIGINT) AS t_cut,
+       make_timestamp_ns(replace(payload->>'restored', '.', '')::BIGINT) AS t_restored
+FROM records WHERE starts_with(source, 'cut-');
+
 CREATE OR REPLACE VIEW switches AS
 WITH answers AS (
     SELECT run, client, node, version, sent,
