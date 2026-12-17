@@ -27,7 +27,7 @@ func serveBody(body string) *httptest.Server {
 	}))
 }
 
-func TestSendRecordsTheVersionAndNodeOfAnAnswer(t *testing.T) {
+func TestSendAnswerFields(t *testing.T) {
 	server := serveBody(`{"version": "v2", "node": "edge-2"}`)
 	defer server.Close()
 
@@ -53,7 +53,7 @@ func closedPortURL(t *testing.T) string {
 	return "http://" + address + "/"
 }
 
-func TestSendLabelsAClosedPortRefused(t *testing.T) {
+func TestSendRefused(t *testing.T) {
 	record := newTestProbe(closedPortURL(t), 2*time.Second).send(0, time.Now(), time.Now())
 
 	if record.Outcome != "refused" || record.Error == nil || !strings.Contains(*record.Error, "connection refused") {
@@ -67,7 +67,7 @@ func TestSendLabelsAClosedPortRefused(t *testing.T) {
 	}
 }
 
-func TestSendLabelsAServerThatClosesAfterConnectingReset(t *testing.T) {
+func TestSendReset(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		connection, _, err := w.(http.Hijacker).Hijack()
 		if err == nil {
@@ -83,7 +83,7 @@ func TestSendLabelsAServerThatClosesAfterConnectingReset(t *testing.T) {
 	}
 }
 
-func TestSendLabelsAnAnswerThatIsNotAValidWebAnswerReset(t *testing.T) {
+func TestSendInvalidAnswer(t *testing.T) {
 	cases := []struct {
 		name   string
 		status int
@@ -117,7 +117,7 @@ func TestSendLabelsAnAnswerThatIsNotAValidWebAnswerReset(t *testing.T) {
 	}
 }
 
-func TestSendLabelsAnAnswerAfterTheDeadlineTimeout(t *testing.T) {
+func TestSendTimeout(t *testing.T) {
 	release := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
 	defer server.Close()
@@ -133,7 +133,7 @@ func TestSendLabelsAnAnswerAfterTheDeadlineTimeout(t *testing.T) {
 	}
 }
 
-func TestSendOpensANewConnectionForEveryRequest(t *testing.T) {
+func TestSendNewConnection(t *testing.T) {
 	var connections atomic.Int64
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"version": "v1", "node": "edge-1"}`))
@@ -158,7 +158,7 @@ func TestSendOpensANewConnectionForEveryRequest(t *testing.T) {
 	}
 }
 
-func TestSendMeasuresLagFromTheDueTimeOfTheSlot(t *testing.T) {
+func TestSendLag(t *testing.T) {
 	server := serveBody(`{"version": "v1", "node": "edge-1"}`)
 	defer server.Close()
 
@@ -185,7 +185,7 @@ func readLogLines(t *testing.T, log *bytes.Buffer) []map[string]any {
 	return lines
 }
 
-func TestRunSendsOnFixedSlotsWithoutWaitingForSlowAnswers(t *testing.T) {
+func TestRunFixedSlots(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		time.Sleep(600 * time.Millisecond)
 		_, _ = w.Write([]byte(`{"version": "v1", "node": "edge-1"}`))
@@ -215,7 +215,7 @@ type failingWriter struct{}
 
 func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("no space left on device") }
 
-func TestRunStopsSendingAndReturnsTheErrorWhenTheLogCannotBeWritten(t *testing.T) {
+func TestRunLogError(t *testing.T) {
 	server := serveBody(`{"version": "v1", "node": "edge-1"}`)
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -232,7 +232,7 @@ func TestRunStopsSendingAndReturnsTheErrorWhenTheLogCannotBeWritten(t *testing.T
 	}
 }
 
-func TestRunDrainsRequestsInFlightAndEndsWithTheCounts(t *testing.T) {
+func TestRunDrain(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		time.Sleep(300 * time.Millisecond)
 		_, _ = w.Write([]byte(`{"version": "v1", "node": "edge-1"}`))
@@ -284,7 +284,7 @@ func (b *lockedBuffer) String() string {
 	return b.buffer.String()
 }
 
-func TestRunWritesCompletedRequestsWithinASecondWhileRunning(t *testing.T) {
+func TestRunFlushInterval(t *testing.T) {
 	server := serveBody(`{"version": "v1", "node": "edge-1"}`)
 	defer server.Close()
 	var log lockedBuffer
@@ -314,7 +314,7 @@ func (w hangingWriter) Write(p []byte) (int, error) {
 	return w.then.Write(p)
 }
 
-func TestRunStopsSendingWhenTheLogHangsAndCountsTheRecordsItDropped(t *testing.T) {
+func TestRunDroppedRecords(t *testing.T) {
 	var requests atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requests.Add(1)
@@ -351,7 +351,7 @@ func TestRunStopsSendingWhenTheLogHangsAndCountsTheRecordsItDropped(t *testing.T
 	}
 }
 
-func TestRunGivesUpOnALogThatNeverFinishesWriting(t *testing.T) {
+func TestRunLogTimeout(t *testing.T) {
 	server := serveBody(`{"version": "v1", "node": "edge-1"}`)
 	defer server.Close()
 	release := make(chan struct{})
@@ -372,7 +372,7 @@ func TestRunGivesUpOnALogThatNeverFinishesWriting(t *testing.T) {
 	}
 }
 
-func TestFinishQueuesTheLastRecordBehindAFullQueueWithoutCallingItOverload(t *testing.T) {
+func TestFinishFullQueue(t *testing.T) {
 	release := make(chan struct{})
 	var written lockedBuffer
 	overloaded := false
@@ -398,7 +398,7 @@ func TestFinishQueuesTheLastRecordBehindAFullQueueWithoutCallingItOverload(t *te
 	}
 }
 
-func TestFinishStopsTheLogWorkerAfterTimingOut(t *testing.T) {
+func TestFinishTimeout(t *testing.T) {
 	release := make(chan struct{})
 	log := startRequestLog(hangingWriter{release: release, then: io.Discard}, 1, 10*time.Millisecond, func() {})
 	log.write(map[string]int{"seq": 0})
@@ -418,7 +418,7 @@ func TestFinishStopsTheLogWorkerAfterTimingOut(t *testing.T) {
 	}
 }
 
-func TestOverloadRecordsEveryMissedSlotWithoutStoppingOtherRequests(t *testing.T) {
+func TestOverloadMissedSlots(t *testing.T) {
 	ctx, release := context.WithTimeout(t.Context(), 10*time.Second)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-ctx.Done() }))
 	defer server.Close()
@@ -472,7 +472,7 @@ func TestOverloadRecordsEveryMissedSlotWithoutStoppingOtherRequests(t *testing.T
 	}
 }
 
-func TestExpiredSlotCannotUseAFreePermit(t *testing.T) {
+func TestExpiredSlot(t *testing.T) {
 	permits := make(chan struct{}, 1)
 	if reserveRequest(t.Context(), permits, time.Now()) || len(permits) != 0 {
 		t.Fatal("admitted an expired request or leaked a permit")
@@ -492,7 +492,7 @@ func (c cancelOnReservation) Err() error {
 	return c.Context.Err()
 }
 
-func TestCancellationOnReservationReleasesThePermit(t *testing.T) {
+func TestReservationCancel(t *testing.T) {
 	permits := make(chan struct{}, 1)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -502,7 +502,7 @@ func TestCancellationOnReservationReleasesThePermit(t *testing.T) {
 	}
 }
 
-func TestBriefSaturationCanClearBeforeTheNextSlot(t *testing.T) {
+func TestBriefSaturation(t *testing.T) {
 	busy := make(chan struct{}, 1)
 	busy <- struct{}{}
 	if reserveRequest(t.Context(), busy, time.Now().Add(-time.Second)) {
@@ -516,7 +516,7 @@ func TestBriefSaturationCanClearBeforeTheNextSlot(t *testing.T) {
 	}
 }
 
-func TestShutdownBetweenSlotsDoesNotCountAsOverload(t *testing.T) {
+func TestShutdownBetweenSlots(t *testing.T) {
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
 	var data bytes.Buffer
