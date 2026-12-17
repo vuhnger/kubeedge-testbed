@@ -41,7 +41,7 @@ func (r *remoteLog) CopyRange(_ context.Context, _ string, offset, length int64,
 	return err
 }
 
-func TestOnlyTransportFailuresWaitForTheRouter(t *testing.T) {
+func TestTransportFailureWait(t *testing.T) {
 	for _, problem := range []error{errInvalidRange, io.ErrUnexpectedEOF} {
 		router := &remoteLog{copyErr: problem}
 		attempt := recording{Router: router}
@@ -53,7 +53,7 @@ func TestOnlyTransportFailuresWaitForTheRouter(t *testing.T) {
 	}
 }
 
-func TestResumeCopiesOnlyTheVerifiedByteRange(t *testing.T) {
+func TestResumeByteRange(t *testing.T) {
 	target := filepath.Join(t.TempDir(), "edgecore.log")
 	router := &remoteLog{}
 	attempt := recording{Router: router}
@@ -90,7 +90,7 @@ func writeCollectorFile(t *testing.T, dir, node, fields string) {
 	}
 }
 
-func TestCollectorImportRetriesWhenVerifiedFilesOrTheDatabaseChange(t *testing.T) {
+func TestCollectorImportRetry(t *testing.T) {
 	folder := t.TempDir()
 	dir := filepath.Join(folder, "uid-1")
 	if err := os.Mkdir(dir, 0700); err != nil {
@@ -171,7 +171,7 @@ func TestCollectorImportRetriesWhenVerifiedFilesOrTheDatabaseChange(t *testing.T
 	}
 }
 
-func TestCollectorImportRejectsSamplesDuckDBCannotIdentify(t *testing.T) {
+func TestCollectorImportUnknownSamples(t *testing.T) {
 	for _, fields := range []string{
 		`"run":"uid-1","node":"edge-1","Seq":0`,
 		`"run":"uid-1","node":null,"seq":0`,

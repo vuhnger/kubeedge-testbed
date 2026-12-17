@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestClientLogRequiresEverySlotAndACompleteDrain(t *testing.T) {
+func TestClientLogComplete(t *testing.T) {
 	first := `{"client":"edge-1","seq":0,"mono_ms":0,"sent":"2026-12-14T12:00:00Z","outcome":"timeout","latency_ms":2000,"lag_ms":0}` + "\n"
 	second := strings.NewReplacer(`"seq":0`, `"seq":1`, `"mono_ms":0`, `"mono_ms":100`).Replace(first)
 	final := `{"client":"edge-1","final":true,"slots":2,"dropped":0,"completed":2}` + "\n"
@@ -22,7 +22,7 @@ func TestClientLogRequiresEverySlotAndACompleteDrain(t *testing.T) {
 	}
 }
 
-func TestMissedSlotIsDistinctFromAMissingLogRow(t *testing.T) {
+func TestMissedSlot(t *testing.T) {
 	sent := `{"client":"edge-1","seq":0,"mono_ms":0,"sent":"2026-12-14T12:00:00Z","outcome":"timeout","latency_ms":2000,"lag_ms":0}` + "\n"
 	missed := `{"client":"edge-1","seq":1,"mono_ms":100,"due":"2026-12-14T12:00:00.100Z","outcome":"dropped"}` + "\n"
 	final := `{"client":"edge-1","final":true,"slots":2,"dropped":0,"completed":1,"missed":1}` + "\n"

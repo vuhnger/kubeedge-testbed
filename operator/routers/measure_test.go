@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-func TestMeasurementImportReplaysWithoutDuplicatesAndUsesTheLastV1(t *testing.T) {
+func TestMeasurementImportReplay(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, "uid-1")
 	if err := os.MkdirAll(filepath.Join(root, "journal"), 0700); err != nil {
@@ -83,7 +83,7 @@ func TestMeasurementImportReplaysWithoutDuplicatesAndUsesTheLastV1(t *testing.T)
 	}
 }
 
-func TestAPIOnlyImportWithNoSnapshotsReusesOnlyTheSameInputs(t *testing.T) {
+func TestAPIOnlyImport(t *testing.T) {
 	folder := t.TempDir()
 	dir := filepath.Join(folder, "uid-1")
 	if err := os.Mkdir(dir, 0700); err != nil {

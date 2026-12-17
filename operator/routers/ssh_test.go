@@ -13,7 +13,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-func TestSSHRejectsAChangedOrUnknownRouter(t *testing.T) {
+func TestSSHUnknownRouter(t *testing.T) {
 	dir := t.TempDir()
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {

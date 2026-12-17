@@ -115,7 +115,7 @@ func readAfter(t *testing.T, folder string, attempt int) clockSet {
 	return set
 }
 
-func TestClockCheckKeepsARejectedReadingAndReusesPostRunEvidence(t *testing.T) {
+func TestClockCheckRejected(t *testing.T) {
 	node := &clockRouter{sample: strings.Replace(clockSample, "Normal", "Not synchronised", 1)}
 	lab, folder := newClockLab(t, node, trackingHeader)
 	a := engine.Attempt{Number: 1}
@@ -143,7 +143,7 @@ func TestClockCheckKeepsARejectedReadingAndReusesPostRunEvidence(t *testing.T) {
 	}
 }
 
-func TestAfterRecordsLargeBound(t *testing.T) {
+func TestAfterLargeBound(t *testing.T) {
 	node := &clockRouter{sample: strings.Replace(clockSample, ",0.004,", ",0.04,", 1), tracking: trackingHeader}
 	lab, folder := newClockLab(t, node, trackingHeader)
 	a := engine.Attempt{Number: 1}
@@ -257,14 +257,14 @@ func TestAfterMissingCloudLog(t *testing.T) {
 	}
 }
 
-func TestWindowBoundsWithoutBefore(t *testing.T) {
+func TestWindowBoundsMissingBefore(t *testing.T) {
 	set := clockSet{Hosts: map[string]clockReading{"cloud": {BoundMS: 1}, "edge-1": {BoundMS: 1}}}
 	if err := set.windowBounds(map[string]clockReading{"cloud": {}}, map[string]string{}); err == nil || !strings.Contains(err.Error(), "edge-1") {
 		t.Fatal(err)
 	}
 }
 
-func TestReadTheCurrentChronyInvocationWithoutOpeningTheControlSocket(t *testing.T) {
+func TestChronyInvocation(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "invocation:chrony.service")
 	if _, err := chronyInvocation(dir); err == nil {

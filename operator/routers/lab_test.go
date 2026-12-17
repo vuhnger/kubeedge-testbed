@@ -83,7 +83,7 @@ func (r *router) CopyRange(ctx context.Context, path string, offset, length int6
 	return err
 }
 
-func TestCampaignCopiesEachRangeAndLoadsEachRunOnce(t *testing.T) {
+func TestCampaignCopy(t *testing.T) {
 	folder := t.TempDir()
 	nodes := map[string]routers.Router{}
 	for _, name := range []string{"edge-1", "edge-2", "edge-3"} {
@@ -124,7 +124,7 @@ func (r rebooting) Command(ctx context.Context, script string) (string, error) {
 	}
 	return r.router.Command(ctx, script)
 }
-func TestRebootMakesTheRunInvalidButKeepsTheLog(t *testing.T) {
+func TestReboot(t *testing.T) {
 	folder := t.TempDir()
 	spec := engine.Spec{Record: []string{"resources"}, Run: []engine.StepSpec{{Wait: "1ms"}}}
 	nodes := map[string]routers.Router{"edge-1": rebooting{newRouter(t, "edge-1")}}
@@ -138,7 +138,7 @@ func TestRebootMakesTheRunInvalidButKeepsTheLog(t *testing.T) {
 	}
 }
 
-func TestTruncatedCollectorFileIsInvalidEvenWithMatchingChecksum(t *testing.T) {
+func TestTruncatedCollectorFile(t *testing.T) {
 	folder := t.TempDir()
 	spec := engine.Spec{Record: []string{"resources"}, Run: []engine.StepSpec{{Wait: "1ms"}}}
 	node := newRouter(t, "edge-1")
@@ -156,7 +156,7 @@ func TestTruncatedCollectorFileIsInvalidEvenWithMatchingChecksum(t *testing.T) {
 	}
 }
 
-func TestFailedStartDoesNotWaitForeverForAMissingCollectorLog(t *testing.T) {
+func TestFailedStartMissingLog(t *testing.T) {
 	node := newRouter(t, "edge-1")
 	if err := os.WriteFile(filepath.Join(node.root, "collector"), []byte("#!/bin/sh\nexit 1\n"), 0755); err != nil {
 		t.Fatal(err)
@@ -170,7 +170,7 @@ func TestFailedStartDoesNotWaitForeverForAMissingCollectorLog(t *testing.T) {
 	}
 }
 
-func TestIdleRequiresOnlyOneEdgeMeshContainer(t *testing.T) {
+func TestIdleMeshContainer(t *testing.T) {
 	node := newRouter(t, "edge-1")
 	for _, extra := range []string{"sidecar", "edgemesh-agent", "node-exporter"} {
 		script := "#!/bin/sh\necho mesh\ncase \"$*\" in *--name*) exit 0;; esac\necho " + extra + "\n"
@@ -224,7 +224,7 @@ func TestResetEdgeMeshRules(t *testing.T) {
 	}
 }
 
-func TestRetryAfterFailedRestartDoesNotAcceptAnOldConnection(t *testing.T) {
+func TestRetryOldConnection(t *testing.T) {
 	node := newRouter(t, "edge-1")
 	for name, data := range map[string]string{"edgecore": "#!/bin/sh\nexit 1\n", "edgecore.log": "Websocket connect to cloud access successful\n", "edgecore-logging": "uid\n"} {
 		if err := os.WriteFile(filepath.Join(node.root, name), []byte(data), 0755); err != nil {
@@ -237,7 +237,7 @@ func TestRetryAfterFailedRestartDoesNotAcceptAnOldConnection(t *testing.T) {
 	}
 }
 
-func TestValidDataFromOtherRoutersReachesDuckDBOnAPartialFailure(t *testing.T) {
+func TestPartialFailure(t *testing.T) {
 	folder := t.TempDir()
 	bad := newRouter(t, "edge-2")
 	nodes := map[string]routers.Router{"edge-1": newRouter(t, "edge-1"), "edge-2": bad}
@@ -259,7 +259,7 @@ func TestValidDataFromOtherRoutersReachesDuckDBOnAPartialFailure(t *testing.T) {
 	}
 }
 
-func TestLoggingStopsOfflineAndRetriesWithoutAnExtraRestart(t *testing.T) {
+func TestLoggingOffline(t *testing.T) {
 	node := newRouter(t, "edge-1")
 	if _, err := node.Command(t.Context(), "enable uid"); err != nil {
 		t.Fatal(err)
@@ -286,7 +286,7 @@ func TestLoggingStopsOfflineAndRetriesWithoutAnExtraRestart(t *testing.T) {
 	}
 }
 
-func TestColdCheckRejectsContentAndUnpackedSnapshots(t *testing.T) {
+func TestColdCheck(t *testing.T) {
 	r := newRouter(t, "edge-1")
 	script := `#!/bin/sh
 case "$3" in
