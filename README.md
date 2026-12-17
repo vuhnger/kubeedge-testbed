@@ -89,6 +89,18 @@ The switch is the first successful v2 send after the last v1 answer for the same
 
 Keep pilot data separate from [warm-up](experiments/rollout-warmup/kustomization.yaml) and [measurement](experiments/rollout-measured/kustomization.yaml). Those campaigns use the same procedure with two and thirty runs per variant respectively. Restore router monitoring with `cloud/dashboard routers` after the last campaign.
 
+### Cut pilot
+
+```sh
+cloud/dashboard up
+kubectl apply -k experiments/rollout-cut-pilot
+kubectl get campaign rollout-cut-pilot -w
+```
+
+[The cut pilot](experiments/rollout-cut-pilot/kustomization.yaml) adds a `cut` step right after the patch. Each variant sets the cut length, so the six variants pair both controllers with 60, 150 and 360 s. On each router the cut adds the nftables table `testbed-cut` for at most 600 s. It drops all traffic to and from the Pi except the Pi's SSH to the router and the router's NTP queries to the Pi. Traffic between routers is not touched. The router deletes the table by itself after the cut length, even if the operator stops. `ready` refuses to start a run while the table exists. The `cuts` view gives each router's cut and restore times from its own clock.
+
+To restore a router by hand, run `nft delete table inet testbed-cut` on it.
+
 ### Headlamp
 
 To view campaigns in Headlamp, forward the service through SSH and sign in with a short-lived viewer token. Run these commands on the Mac in separate terminals and open http://localhost:4466.
