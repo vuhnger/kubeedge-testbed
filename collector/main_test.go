@@ -86,22 +86,23 @@ func buildProcDir(t *testing.T) string {
 }
 
 func TestParseCPU(t *testing.T) {
-	cpu, err := parseCPU(procStat)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := cpuCounters{Cores: 4, User: 81234, System: 40211, Idle: 2203311, IOWait: 1840, SoftIRQ: 3120}
-	if cpu != want {
-		t.Errorf("parseCPU = %+v, want %+v", cpu, want)
-	}
-}
-
-func TestParseCPUMissingTotal(t *testing.T) {
-	for _, stat := range []string{"", "cpu0 1 2 3 4 5 6 7 8\n", "cpu 1 2 3\n", "cpu a 2 3 4 5 6 7 8\n"} {
-		if _, err := parseCPU(stat); err == nil {
-			t.Errorf("parseCPU(%q) gave no error", stat)
+	t.Run("total line", func(t *testing.T) {
+		cpu, err := parseCPU(procStat)
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
+		want := cpuCounters{Cores: 4, User: 81234, System: 40211, Idle: 2203311, IOWait: 1840, SoftIRQ: 3120}
+		if cpu != want {
+			t.Errorf("parseCPU = %+v, want %+v", cpu, want)
+		}
+	})
+	t.Run("missing total", func(t *testing.T) {
+		for _, stat := range []string{"", "cpu0 1 2 3 4 5 6 7 8\n", "cpu 1 2 3\n", "cpu a 2 3 4 5 6 7 8\n"} {
+			if _, err := parseCPU(stat); err == nil {
+				t.Errorf("parseCPU(%q) gave no error", stat)
+			}
+		}
+	})
 }
 
 func TestParseKeyedValue(t *testing.T) {
@@ -163,72 +164,72 @@ func TestParseClockTicks(t *testing.T) {
 	}
 }
 
-func TestReadRecordProcesses(t *testing.T) {
-	procDir := buildProcDir(t)
-	got, err := source{procDir: procDir, diskName: "sda", rootPath: procDir, logsPath: procDir}.readRecord()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.FS.Root.TotalB <= 0 || got.FS.Root.FreeB <= 0 || got.FS.Root.FreeB > got.FS.Root.TotalB || got.FS.Logs != got.FS.Root {
-		t.Errorf("file systems = %+v", got.FS)
-	}
-	got.FS = fileSystems{}
-	want := record{
-		CPU: cpuCounters{Cores: 4, ClkTck: 100, User: 81234, System: 40211, Idle: 2203311, IOWait: 1840, SoftIRQ: 3120},
-		Mem: memory{TotalKB: 3960000, AvailKB: 3402112},
-		Proc: []process{
-			{Name: "edgecore", PID: 812, Start: 1534, processCounters: processCounters{UTime: 9120, STime: 3011, RSSKB: 61240}},
-			{Name: "containerd-shim", PID: 1544, Start: 31022, processCounters: processCounters{UTime: 22, STime: 9, RSSKB: 9876}},
-		},
-		OOMKill: 3,
-		Disk:    diskCounters{Dev: "sda", SectR: 1811234, SectW: 902211},
-		Self:    processCounters{UTime: 4, STime: 2, RSSKB: 3100},
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("readRecord =\n%+v, want\n%+v", got, want)
-	}
-}
-
-func TestReadRecordMissingDisk(t *testing.T) {
-	procDir := buildProcDir(t)
-	if _, err := (source{procDir: procDir, diskName: "nvme0n1", rootPath: procDir, logsPath: procDir}).readRecord(); err == nil {
-		t.Error("a disk that is not in diskstats gave no error")
-	}
-}
-
-func TestReadRecordKernel(t *testing.T) {
-	diskstats, err := os.ReadFile("/proc/diskstats")
-	if err != nil {
-		t.Fatal(err)
-	}
-	diskName := strings.Fields(string(diskstats))[2]
-	got, err := source{procDir: "/proc", diskName: diskName, rootPath: "/", logsPath: t.TempDir()}.readRecord()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.CPU.Cores < 1 || got.CPU.ClkTck != 100 || got.CPU.Idle <= 0 {
-		t.Errorf("cpu = %+v", got.CPU)
-	}
-	if got.Mem.AvailKB <= 0 || got.Mem.AvailKB > got.Mem.TotalKB {
-		t.Errorf("mem = %+v", got.Mem)
-	}
-	if got.Self.RSSKB <= 0 || got.FS.Root.TotalB <= 0 {
-		t.Errorf("self = %+v, root = %+v", got.Self, got.FS.Root)
-	}
-	comm, err := os.ReadFile("/proc/self/comm")
-	if err != nil {
-		t.Fatal(err)
-	}
-	processes, err := readProcesses("/proc", map[string]bool{strings.TrimSuffix(string(comm), "\n"): true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, found := range processes {
-		if found.PID == os.Getpid() && found.Start > 0 && found.RSSKB > 0 {
-			return
+func TestSource_ReadRecord(t *testing.T) {
+	t.Run("processes", func(t *testing.T) {
+		procDir := buildProcDir(t)
+		got, err := source{procDir: procDir, diskName: "sda", rootPath: procDir, logsPath: procDir}.readRecord()
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	t.Errorf("the test process %d is not in %+v", os.Getpid(), processes)
+		if got.FS.Root.TotalB <= 0 || got.FS.Root.FreeB <= 0 || got.FS.Root.FreeB > got.FS.Root.TotalB || got.FS.Logs != got.FS.Root {
+			t.Errorf("file systems = %+v", got.FS)
+		}
+		got.FS = fileSystems{}
+		want := record{
+			CPU: cpuCounters{Cores: 4, ClkTck: 100, User: 81234, System: 40211, Idle: 2203311, IOWait: 1840, SoftIRQ: 3120},
+			Mem: memory{TotalKB: 3960000, AvailKB: 3402112},
+			Proc: []process{
+				{Name: "edgecore", PID: 812, Start: 1534, processCounters: processCounters{UTime: 9120, STime: 3011, RSSKB: 61240}},
+				{Name: "containerd-shim", PID: 1544, Start: 31022, processCounters: processCounters{UTime: 22, STime: 9, RSSKB: 9876}},
+			},
+			OOMKill: 3,
+			Disk:    diskCounters{Dev: "sda", SectR: 1811234, SectW: 902211},
+			Self:    processCounters{UTime: 4, STime: 2, RSSKB: 3100},
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("readRecord =\n%+v, want\n%+v", got, want)
+		}
+	})
+	t.Run("missing disk", func(t *testing.T) {
+		procDir := buildProcDir(t)
+		if _, err := (source{procDir: procDir, diskName: "nvme0n1", rootPath: procDir, logsPath: procDir}).readRecord(); err == nil {
+			t.Error("a disk that is not in diskstats gave no error")
+		}
+	})
+	t.Run("kernel", func(t *testing.T) {
+		diskstats, err := os.ReadFile("/proc/diskstats")
+		if err != nil {
+			t.Fatal(err)
+		}
+		diskName := strings.Fields(string(diskstats))[2]
+		got, err := source{procDir: "/proc", diskName: diskName, rootPath: "/", logsPath: t.TempDir()}.readRecord()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.CPU.Cores < 1 || got.CPU.ClkTck != 100 || got.CPU.Idle <= 0 {
+			t.Errorf("cpu = %+v", got.CPU)
+		}
+		if got.Mem.AvailKB <= 0 || got.Mem.AvailKB > got.Mem.TotalKB {
+			t.Errorf("mem = %+v", got.Mem)
+		}
+		if got.Self.RSSKB <= 0 || got.FS.Root.TotalB <= 0 {
+			t.Errorf("self = %+v, root = %+v", got.Self, got.FS.Root)
+		}
+		comm, err := os.ReadFile("/proc/self/comm")
+		if err != nil {
+			t.Fatal(err)
+		}
+		processes, err := readProcesses("/proc", map[string]bool{strings.TrimSuffix(string(comm), "\n"): true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, found := range processes {
+			if found.PID == os.Getpid() && found.Start > 0 && found.RSSKB > 0 {
+				return
+			}
+		}
+		t.Errorf("the test process %d is not in %+v", os.Getpid(), processes)
+	})
 }
 
 func TestRecordMarshal(t *testing.T) {
@@ -265,18 +266,20 @@ func TestRecordMarshal(t *testing.T) {
 	}
 }
 
-func TestReadProcessesNoMatch(t *testing.T) {
-	processes, err := readProcesses(buildProcDir(t), map[string]bool{"absent": true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	line, err := json.Marshal(processes)
-	if err != nil || string(line) != "[]" {
-		t.Errorf("no match marshals as %s, %v, want []", line, err)
-	}
+func TestReadProcesses(t *testing.T) {
+	t.Run("no match", func(t *testing.T) {
+		processes, err := readProcesses(buildProcDir(t), map[string]bool{"absent": true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		line, err := json.Marshal(processes)
+		if err != nil || string(line) != "[]" {
+			t.Errorf("no match marshals as %s, %v, want []", line, err)
+		}
+	})
 }
 
-func TestNextSlotPassed(t *testing.T) {
+func TestNextSlot(t *testing.T) {
 	interval := 5 * time.Second
 	cases := map[time.Duration]int64{0: 1, 4900 * time.Millisecond: 1, 5 * time.Second: 2, 12 * time.Second: 3}
 	for elapsed, want := range cases {
