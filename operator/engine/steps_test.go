@@ -83,6 +83,7 @@ func TestCut(t *testing.T) {
 		"missing length":    withCut("", 3),
 		"cut before patch":  withCut("150s", 2),
 		"length, no step":   func() engine.Spec { s := rollout(); s.Variants[0].Cut = "150s"; return s }(),
+		"invalid, no step":  func() engine.Spec { s := rollout(); s.Variants[0].Cut = "601s"; return s }(),
 		"cut after waiting": withCut("150s", 4),
 	} {
 		if spec.Validate() == nil {

@@ -116,6 +116,19 @@ func cutInvalid(t *testing.T) {
 	}
 }
 
+func cutRollback(t *testing.T) {
+	r := newCutRouter(t, "edge-1")
+	if err := os.WriteFile(filepath.Join(r.root, "ucode"), []byte("#!/bin/sh\nexit 1\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Command(t.Context(), "cut uid-1 2"); err == nil {
+		t.Error("cut succeeded without a clock")
+	}
+	if _, err := os.Stat(filepath.Join(r.root, "nft-ruleset")); !os.IsNotExist(err) {
+		t.Errorf("failed cut left the link cut: %v", err)
+	}
+}
+
 func cutManualRestore(t *testing.T) {
 	r := newCutRouter(t, "edge-1")
 	if _, err := r.Command(t.Context(), "cut uid-1 2"); err != nil {
@@ -124,12 +137,12 @@ func cutManualRestore(t *testing.T) {
 	if err := os.Remove(filepath.Join(r.root, "nft-ruleset")); err != nil {
 		t.Fatal(err)
 	}
+	release(t, r)
 	times, err := r.Command(t.Context(), "cutlog uid-1")
 	want := `{"run":"uid-1","node":"edge-1","cut":"1797547611.000000001","restored":null}`
 	if err != nil || times != want {
 		t.Fatalf("cut times %q, want %q: %v", times, want, err)
 	}
-	release(t, r)
 }
 
 func cutReady(t *testing.T) {
@@ -202,6 +215,7 @@ func cutImport(t *testing.T) {
 func TestCut(t *testing.T) {
 	t.Run("restore", cutRestore)
 	t.Run("invalid", cutInvalid)
+	t.Run("rollback", cutRollback)
 	t.Run("manual restore", cutManualRestore)
 	t.Run("ready", cutReady)
 	t.Run("import", cutImport)

@@ -114,8 +114,8 @@ cut_active() {
 	nft list table inet testbed-cut >/dev/null 2>&1
 }
 
-cut_inactive() {
-	! cut_active
+cut_settled() {
+	[ "$(wc -l < "$cut_log")" -ge 2 ]
 }
 
 wall_time() {
@@ -296,25 +296,31 @@ cut)
 		exit 1
 	fi
 	echo "$id" > cut-owner
+	trap 'nft delete table inet testbed-cut 2>/dev/null' EXIT
+	trap 'exit 1' HUP INT TERM PIPE
+	cut_rules | nft -f -
+	cut_time="$(wall_time)"
+	echo "cut $cut_time" > "$cut_log"
 	(
 		trap '' HUP INT TERM PIPE
 		set +e
 		sleep "$offset"
-		[ "$(cat cut-owner)" = "$id" ] && cut_active && nft delete table inet testbed-cut || exit 0
-		restored="$(wall_time)" && echo "restored $restored" >> "$cut_log"
+		if [ "$(cat cut-owner)" = "$id" ] && cut_active && nft delete table inet testbed-cut && restore_time="$(wall_time)"; then
+			echo "restored $restore_time" >> "$cut_log"
+		else
+			echo "unrestored" >> "$cut_log"
+		fi
 	) < /dev/null > /dev/null 2>&1 &
-	cut_rules | nft -f -
-	cut_time="$(wall_time)"
-	echo "cut $cut_time" > "$cut_log"
+	trap - EXIT HUP INT TERM PIPE
 	;;
 cutlog)
 	cut_log="cut-$id-$node"
 	[ -e "$cut_log" ] || exit 0
-	wait_limit=300
-	wait_for_state cut_inactive
-	restored="$(sed -n 's/^restored \(.*\)/"\1"/p' "$cut_log")"
+	wait_limit=600
+	wait_for_state cut_settled
+	restore_time="$(sed -n 's/^restored \(.*\)/"\1"/p' "$cut_log")"
 	printf '{"run":"%s","node":"%s","cut":"%s","restored":%s}\n' "$id" "$node" \
-		"$(sed -n 's/^cut //p' "$cut_log")" "${restored:-null}"
+		"$(sed -n 's/^cut //p' "$cut_log")" "${restore_time:-null}"
 	;;
 describe)
 	case "$id" in
