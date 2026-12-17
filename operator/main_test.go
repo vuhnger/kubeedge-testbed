@@ -52,7 +52,7 @@ func idle(name string) *unstructured.Unstructured {
 	return obj
 }
 
-func TestAdmissionRejectsInvalidCampaigns(t *testing.T) {
+func TestAdmission(t *testing.T) {
 	api, _ := cluster(t)
 	for name, fields := range map[string]map[string]any{
 		"two-steps":                      {"run": []any{map[string]any{"deploy": map[string]any{}, "wait": "1s"}}},
@@ -107,7 +107,7 @@ func TestAdmissionRejectsInvalidCampaigns(t *testing.T) {
 	if err := api.Create(t.Context(), pilot, client.FieldValidation("Strict")); err != nil {
 		t.Fatal(err)
 	}
-	spec, err := specOf(pilot)
+	spec, err := parseSpec(pilot)
 	if err != nil || !spec.CalibrationOnly {
 		t.Fatalf("lost calibration flag: %v", err)
 	}
@@ -128,7 +128,7 @@ func (standInLab) Start(context.Context, engine.Attempt) error   { return nil }
 func (standInLab) Collect(context.Context, engine.Attempt) error { return nil }
 func (standInLab) Close(context.Context) error                   { return nil }
 
-func phaseOf(t *testing.T, api client.Client, name, want string) *unstructured.Unstructured {
+func waitForPhase(t *testing.T, api client.Client, name, want string) *unstructured.Unstructured {
 	t.Helper()
 	obj := idle(name)
 	var phase string
@@ -145,7 +145,7 @@ func phaseOf(t *testing.T, api client.Client, name, want string) *unstructured.U
 	return obj
 }
 
-func TestCampaignWaitsForThePreviousOneToReleaseTheLab(t *testing.T) {
+func TestCampaignQueue(t *testing.T) {
 	api, config := cluster(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	finished := make(chan error, 1)
@@ -164,15 +164,15 @@ func TestCampaignWaitsForThePreviousOneToReleaseTheLab(t *testing.T) {
 	if err := api.Create(ctx, first); err != nil {
 		t.Fatal(err)
 	}
-	phaseOf(t, api, "first", "Measuring")
+	waitForPhase(t, api, "first", "Measuring")
 	second := idle("second")
 	if err := api.Create(ctx, second); err != nil {
 		t.Fatal(err)
 	}
-	queued := phaseOf(t, api, "second", "Queued")
+	queued := waitForPhase(t, api, "second", "Queued")
 	start, _, _ := unstructured.NestedString(queued.Object, "status", "start")
-	phaseOf(t, api, "first", "Done")
-	done := phaseOf(t, api, "second", "Done")
+	waitForPhase(t, api, "first", "Done")
+	done := waitForPhase(t, api, "second", "Done")
 	valid, _, _ := unstructured.NestedInt64(done.Object, "status", "valid")
 	seed, _, _ := unstructured.NestedInt64(done.Object, "status", "seed")
 	accepted, err := time.Parse(time.RFC3339Nano, start)
@@ -181,7 +181,7 @@ func TestCampaignWaitsForThePreviousOneToReleaseTheLab(t *testing.T) {
 	}
 }
 
-func TestResetRequiresAllFourNodesReady(t *testing.T) {
+func TestResetNodesReady(t *testing.T) {
 	var nodes []core.Node
 	for _, name := range []string{"cloud", "edge-1", "edge-2", "edge-3"} {
 		node := core.Node{}
@@ -202,7 +202,7 @@ func TestResetRequiresAllFourNodesReady(t *testing.T) {
 
 }
 
-func TestHeadlampCanObserveCampaignsButCannotChangeThemOrReadSecrets(t *testing.T) {
+func TestHeadlampPermissions(t *testing.T) {
 	api, config := cluster(t)
 	ctx := t.Context()
 	file, err := os.Open("../manifests/operator/access.yaml")
@@ -273,7 +273,7 @@ func TestHeadlampCanObserveCampaignsButCannotChangeThemOrReadSecrets(t *testing.
 	}
 }
 
-func TestHeadlampUsesTheViewerAndReservesResources(t *testing.T) {
+func TestHeadlampViewer(t *testing.T) {
 	file, err := os.Open("../manifests/operator/headlamp.yaml")
 	if err != nil {
 		t.Fatal(err)
@@ -299,7 +299,7 @@ func TestHeadlampUsesTheViewerAndReservesResources(t *testing.T) {
 	}
 }
 
-func TestInvalidQueuedCampaignCannotClaimTheLab(t *testing.T) {
+func TestInvalidQueuedCampaign(t *testing.T) {
 	obj := idle("bad")
 	obj.Object["spec"].(map[string]any)["rest"] = "99999999999999999999h"
 	obj.Object["status"] = map[string]any{"phase": "Queued", "start": time.Now().UTC().Format(time.RFC3339Nano)}
@@ -319,7 +319,7 @@ func TestInvalidQueuedCampaignCannotClaimTheLab(t *testing.T) {
 	}
 }
 
-func TestIdleWorkerPicksUpCampaignWithoutAWatchEvent(t *testing.T) {
+func TestIdleWorker(t *testing.T) {
 	obj := idle("missed")
 	api := fake.NewClientBuilder().WithStatusSubresource(obj).WithObjects(obj).Build()
 	worker := operator{api: api, root: t.TempDir(), wake: make(chan struct{}, 1), newLab: func(string, string, engine.Spec) engine.Lab { return standInLab{} }}
