@@ -10,8 +10,9 @@
           test -x /etc/init.d/collector
           test "$(grep -cF '{{ operator_public_key }}' /etc/dropbear/authorized_keys)" = 1
           test -x /usr/bin/testbed-record
-          flock -n 9 9> /tmp/flock-check
-          rm /tmp/flock-check
+          lock_dir="$(mktemp -d)"
+          trap 'rm -rf "$lock_dir"' EXIT
+          flock -n 9 9> "$lock_dir/lock"
           options='command="/usr/bin/testbed-record",no-port-forwarding,no-agent-forwarding,no-X11-forwarding,no-pty'
           grep -qxF "$options {{ operator_public_key }}" /etc/dropbear/authorized_keys
           if SSH_ORIGINAL_COMMAND=id /usr/bin/testbed-record; then exit 1; fi

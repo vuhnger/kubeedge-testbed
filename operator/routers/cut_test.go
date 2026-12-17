@@ -184,7 +184,9 @@ func cutManualRestore(t *testing.T) {
 			if err != nil || times != want {
 				t.Fatalf("cut times %q, want %q: %v", times, want, err)
 			}
-			release(t, r)
+			if !timerFirst {
+				release(t, r)
+			}
 		})
 	}
 }

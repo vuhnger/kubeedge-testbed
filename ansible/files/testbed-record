@@ -122,7 +122,7 @@ cut_owned() {
 	cut_active && [ "$(cat cut-owner)" = "$id" ]
 }
 
-finish_log_after_restore() {
+resolve_cut_log() {
 	(
 		flock 8
 		if cut_owned; then
@@ -349,7 +349,7 @@ cutlog)
 	cut_log="cut-$id-$node"
 	[ -e "$cut_log" ] || exit 0
 	wait_limit=600
-	wait_for_state finish_log_after_restore
+	wait_for_state resolve_cut_log
 	if [ "$(tail -n 1 "$cut_log")" = failed ]; then
 		echo "could not restore the link for $id" >&2
 		exit 1
