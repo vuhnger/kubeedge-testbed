@@ -27,6 +27,24 @@ var scripts embed.FS
 
 type edgecore struct{}
 type resources struct{}
+type cutTimes struct{}
+
+func (cutTimes) start(context.Context, recording) error { return nil }
+
+func (cutTimes) collect(ctx context.Context, r recording) error {
+	times, err := r.Command(ctx, "cuttimes "+r.run)
+	if err != nil {
+		return err
+	}
+	if times != "" {
+		times += "\n"
+	}
+	local := r.path("cut") + ".jsonl"
+	if err := engine.WriteFile(local, []byte(times)); err != nil {
+		return err
+	}
+	return engine.WriteFile(local+".verified", nil)
+}
 
 const edgeLog = "edgecore"
 
@@ -156,7 +174,7 @@ func verifiedFiles(dir string, markers []string) (collectors, observations []str
 			for _, stream := range []string{"nodes", "pods", "events"} {
 				observations = append(observations, quoteSQL(filepath.Join(dir, stream+".jsonl")))
 			}
-		case strings.HasPrefix(name, "client-"):
+		case strings.HasPrefix(name, "client-"), strings.HasPrefix(name, "cut-"):
 			observations = append(observations, quoteSQL(strings.TrimSuffix(path, ".verified")))
 		case strings.HasPrefix(name, "collector-"):
 			collectors = append(collectors, quoteSQL(strings.TrimSuffix(path, ".verified")))

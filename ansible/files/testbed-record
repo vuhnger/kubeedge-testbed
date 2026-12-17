@@ -48,9 +48,15 @@ enable|disable)
 	echo "$id" | grep -Eq '^[a-z0-9][a-z0-9-]{0,62}$' || exit 2
 	[ -z "$offset" ] || exit 2
 	;;
-start|stop|remove)
+start|stop|remove|cuttimes)
 	run_id
 	[ -z "$offset" ] || exit 2
+	;;
+cut)
+	run_id
+	number "$offset"
+	[ "$offset" -gt 0 ] || exit 2
+	[ -z "$length" ] || exit 2
 	;;
 describe|copy)
 	[ "$id" = edgecore ] || run_id
@@ -102,6 +108,42 @@ tracking_rows_since() {
 
 collector_stopped() {
 	! pidof collector >/dev/null
+}
+
+cut_active() {
+	nft list table inet testbed-cut >/dev/null 2>&1
+}
+
+cut_restored() {
+	grep -q '^restored ' "$cut_log"
+}
+
+wall_time() {
+	ucode -e 'let t = clock(); printf("%d.%09d\n", t[0], t[1]);'
+}
+
+cut_rules() {
+	cat <<'END'
+table inet testbed-cut {
+	chain input {
+		type filter hook input priority filter - 10; policy accept;
+		ip saddr 10.10.0.10 tcp dport 22 accept
+		ip saddr 10.10.0.10 udp sport 123 accept
+		ip saddr 10.10.0.10 drop
+	}
+	chain forward {
+		type filter hook forward priority filter - 10; policy accept;
+		ip saddr 10.10.0.10 drop
+		ip daddr 10.10.0.10 drop
+	}
+	chain output {
+		type filter hook output priority filter - 10; policy accept;
+		ip daddr 10.10.0.10 tcp sport 22 accept
+		ip daddr 10.10.0.10 udp dport 123 accept
+		ip daddr 10.10.0.10 drop
+	}
+}
+END
 }
 
 read_range() {
@@ -181,6 +223,10 @@ ready)
 		echo "stop node-exporter before recording" >&2
 		exit 1
 	fi
+	if cut_active; then
+		echo "link to the Pi is cut" >&2
+		exit 1
+	fi
 	connected || { echo "EdgeCore disconnected" >&2; exit 1; }
 	running="$(crictl ps -q)"
 	mesh="$(crictl ps -q --name '^edgemesh-agent$' --label io.kubernetes.pod.namespace=kubeedge)"
@@ -242,6 +288,28 @@ stop)
 remove)
 	if pidof collector >/dev/null; then exit 1; fi
 	rm -f "$file"
+	;;
+cut)
+	cut_log="cut-$id-$node"
+	if cut_active || [ -e "$cut_log" ]; then
+		echo "link already cut for $id" >&2
+		exit 1
+	fi
+	cut_rules | nft -f -
+	echo "cut $(wall_time)" > "$cut_log"
+	(
+		trap '' HUP
+		sleep "$offset"
+		nft delete table inet testbed-cut
+		echo "restored $(wall_time)" >> "$cut_log"
+	) < /dev/null > /dev/null 2>&1 &
+	;;
+cuttimes)
+	cut_log="cut-$id-$node"
+	[ -e "$cut_log" ] || exit 0
+	wait_for_state cut_restored
+	printf '{"run":"%s","node":"%s","cut":"%s","restored":"%s"}\n' "$id" "$node" \
+		"$(sed -n 's/^cut //p' "$cut_log")" "$(sed -n 's/^restored //p' "$cut_log")"
 	;;
 describe)
 	case "$id" in

@@ -61,3 +61,30 @@ func TestCalibrationIsNeverCountedAsAValidMeasurement(t *testing.T) {
 		t.Fatal(status, err)
 	}
 }
+
+func TestCutValidation(t *testing.T) {
+	withCut := func(cut string, position int) engine.Spec {
+		spec := rollout()
+		spec.Variants[0].Cut = cut
+		spec.Record = append(spec.Record, "cut")
+		spec.Run = append(spec.Run[:position], append([]engine.StepSpec{{Cut: &engine.Cut{}}}, spec.Run[position:]...)...)
+		return spec
+	}
+	if err := withCut("150s", 3).Validate(); err != nil {
+		t.Fatal(err)
+	}
+	unrecorded := withCut("150s", 3)
+	unrecorded.Record = []string{"api"}
+	for name, spec := range map[string]engine.Spec{
+		"no cut recorder":   unrecorded,
+		"zero length":       withCut("0s", 3),
+		"missing length":    withCut("", 3),
+		"cut before patch":  withCut("150s", 2),
+		"length, no step":   func() engine.Spec { s := rollout(); s.Variants[0].Cut = "150s"; return s }(),
+		"cut after waiting": withCut("150s", 4),
+	} {
+		if spec.Validate() == nil {
+			t.Errorf("accepted %s", name)
+		}
+	}
+}

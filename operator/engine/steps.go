@@ -30,11 +30,13 @@ type WaitUntil struct {
 	Then      string `json:"then"`
 	Limit     string `json:"limit"`
 }
+type Cut struct{}
 type StepSpec struct {
 	Deploy       *Deploy       `json:"deploy,omitempty"`
 	StartClients *StartClients `json:"startClients,omitempty"`
 	Wait         string        `json:"wait,omitempty"`
 	PatchImage   *PatchImage   `json:"patchImage,omitempty"`
+	Cut          *Cut          `json:"cut,omitempty"`
 	WaitUntil    *WaitUntil    `json:"waitUntil,omitempty"`
 }
 type StepRunner interface {
@@ -48,7 +50,7 @@ func positive(value string) bool {
 
 func (s StepSpec) validate() error {
 	count := 0
-	for _, set := range []bool{s.Wait != "", s.Deploy != nil, s.StartClients != nil, s.PatchImage != nil, s.WaitUntil != nil} {
+	for _, set := range []bool{s.Wait != "", s.Deploy != nil, s.StartClients != nil, s.PatchImage != nil, s.Cut != nil, s.WaitUntil != nil} {
 		if set {
 			count++
 		}
@@ -85,15 +87,21 @@ func (s Spec) validateDeploy() error {
 }
 
 func (s Spec) validateRun() error {
-	var deployed, clients, patched, finished bool
+	var deployed, clients, patched, cut, finished bool
 	for i, step := range s.Run {
 		if err := step.validate(); err != nil {
 			return fmt.Errorf("step %d: %w", i+1, err)
 		}
-		if finished || (patched && step.WaitUntil == nil) {
+		cutAfterPatch := step.Cut != nil && !cut && i > 0 && s.Run[i-1].PatchImage != nil
+		if step.Cut != nil && !cutAfterPatch {
+			return errors.New("cut once, directly after patchImage")
+		}
+		if finished || (patched && step.WaitUntil == nil && !cutAfterPatch) {
 			return errors.New("end the run with waitUntil after patchImage")
 		}
 		switch {
+		case step.Cut != nil:
+			cut = true
 		case step.Deploy != nil:
 			if deployed {
 				return errors.New("deploy only once")
@@ -121,6 +129,14 @@ func (s Spec) validateRun() error {
 	}
 	if clients != slices.Contains(s.Record, "clients") {
 		return errors.New("startClients and clients recorder must be used together")
+	}
+	if cut != slices.Contains(s.Record, "cut") {
+		return errors.New("cut step and cut recorder must be used together")
+	}
+	for _, v := range s.Variants {
+		if cut != positive(v.Cut) {
+			return fmt.Errorf("variant %s: give a positive cut length exactly when the run has a cut step", v.Name)
+		}
 	}
 	if deployed {
 		return s.validateDeploy()

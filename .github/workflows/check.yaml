@@ -25,6 +25,7 @@ jobs:
       - run: kubectl kustomize experiments/rollout-pilot-calibration
       - run: kubectl kustomize experiments/rollout-warmup
       - run: kubectl kustomize experiments/rollout-measured
+      - run: kubectl kustomize experiments/rollout-cut-pilot
       - run: router/tests/edgecore-log-switch
       - name: install duckdb
         run: |
