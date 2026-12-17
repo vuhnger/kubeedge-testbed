@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-func TestClientRangeUsesOnlyRegularFiles(t *testing.T) {
+func TestClientRangeRegularFiles(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "log")
 	if err := os.WriteFile(path, []byte("abc"), 0600); err != nil {

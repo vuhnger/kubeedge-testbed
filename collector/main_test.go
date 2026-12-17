@@ -85,7 +85,7 @@ func buildProcDir(t *testing.T) string {
 	return procDir
 }
 
-func TestParseCPUReadsTheTotalLineAndCountsCores(t *testing.T) {
+func TestParseCPU(t *testing.T) {
 	cpu, err := parseCPU(procStat)
 	if err != nil {
 		t.Fatal(err)
@@ -96,7 +96,7 @@ func TestParseCPUReadsTheTotalLineAndCountsCores(t *testing.T) {
 	}
 }
 
-func TestParseCPURejectsInputWithoutTotalLine(t *testing.T) {
+func TestParseCPUMissingTotal(t *testing.T) {
 	for _, stat := range []string{"", "cpu0 1 2 3 4 5 6 7 8\n", "cpu 1 2 3\n", "cpu a 2 3 4 5 6 7 8\n"} {
 		if _, err := parseCPU(stat); err == nil {
 			t.Errorf("parseCPU(%q) gave no error", stat)
@@ -125,7 +125,7 @@ func TestParseKeyedValue(t *testing.T) {
 	}
 }
 
-func TestParseProcessStatCutsAfterTheLastParenthesis(t *testing.T) {
+func TestParseProcessStat(t *testing.T) {
 	stat := "4242 (a b) c) R 1 4242 4242 0 -1 0 0 0 0 0 150 25 0 0 20 0 1 0 987654 1000 10 0\n"
 	start, utime, stime, err := parseProcessStat(stat)
 	if err != nil {
@@ -139,7 +139,7 @@ func TestParseProcessStatCutsAfterTheLastParenthesis(t *testing.T) {
 	}
 }
 
-func TestParseDiskReadsTheWholeDiskAndNotItsPartitions(t *testing.T) {
+func TestParseDisk(t *testing.T) {
 	disk, err := parseDisk(procDiskstats, "sda")
 	if err != nil {
 		t.Fatal(err)
@@ -163,7 +163,7 @@ func TestParseClockTicks(t *testing.T) {
 	}
 }
 
-func TestReadRecordReadsTheNodeAndTheNamedProcesses(t *testing.T) {
+func TestReadRecordProcesses(t *testing.T) {
 	procDir := buildProcDir(t)
 	got, err := source{procDir: procDir, diskName: "sda", rootPath: procDir, logsPath: procDir}.readRecord()
 	if err != nil {
@@ -189,14 +189,14 @@ func TestReadRecordReadsTheNodeAndTheNamedProcesses(t *testing.T) {
 	}
 }
 
-func TestReadRecordFailsWithoutTheDisk(t *testing.T) {
+func TestReadRecordMissingDisk(t *testing.T) {
 	procDir := buildProcDir(t)
 	if _, err := (source{procDir: procDir, diskName: "nvme0n1", rootPath: procDir, logsPath: procDir}).readRecord(); err == nil {
 		t.Error("a disk that is not in diskstats gave no error")
 	}
 }
 
-func TestReadRecordReadsTheRunningKernel(t *testing.T) {
+func TestReadRecordKernel(t *testing.T) {
 	diskstats, err := os.ReadFile("/proc/diskstats")
 	if err != nil {
 		t.Fatal(err)
@@ -231,7 +231,7 @@ func TestReadRecordReadsTheRunningKernel(t *testing.T) {
 	t.Errorf("the test process %d is not in %+v", os.Getpid(), processes)
 }
 
-func TestRecordMarshalsAsTheDocumentedLine(t *testing.T) {
+func TestRecordMarshal(t *testing.T) {
 	documented := `{"run":"r017","node":"edge-2","seq":12,"ts":"2026-12-03T10:15:42.003Z","mono_ms":60004,` +
 		`"cpu":{"cores":4,"clk_tck":100,"user":81234,"nice":0,"system":40211,"idle":2203311,"iowait":1840,"irq":0,"softirq":3120,"steal":0},` +
 		`"mem":{"total_kb":3960000,"avail_kb":3402112},` +
@@ -265,7 +265,7 @@ func TestRecordMarshalsAsTheDocumentedLine(t *testing.T) {
 	}
 }
 
-func TestReadProcessesGivesAnEmptyListWhenNoneMatch(t *testing.T) {
+func TestReadProcessesNoMatch(t *testing.T) {
 	processes, err := readProcesses(buildProcDir(t), map[string]bool{"absent": true})
 	if err != nil {
 		t.Fatal(err)
@@ -276,7 +276,7 @@ func TestReadProcessesGivesAnEmptyListWhenNoneMatch(t *testing.T) {
 	}
 }
 
-func TestNextSlotSkipsSlotsThatHavePassed(t *testing.T) {
+func TestNextSlotPassed(t *testing.T) {
 	interval := 5 * time.Second
 	cases := map[time.Duration]int64{0: 1, 4900 * time.Millisecond: 1, 5 * time.Second: 2, 12 * time.Second: 3}
 	for elapsed, want := range cases {
