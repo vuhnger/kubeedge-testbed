@@ -27,7 +27,7 @@ func serveBody(body string) *httptest.Server {
 	}))
 }
 
-func TestProbe_send(t *testing.T) {
+func TestProbeAnswers(t *testing.T) {
 	t.Run("answer fields", func(t *testing.T) {
 		server := serveBody(`{"version": "v2", "node": "edge-2"}`)
 		defer server.Close()
@@ -42,34 +42,7 @@ func TestProbe_send(t *testing.T) {
 			t.Fatalf("record names client %q slot %d, want client-1 slot 7", record.Client, record.Seq)
 		}
 	})
-	t.Run("closed port", func(t *testing.T) {
-		record := newTestProbe(closedPortURL(t), 2*time.Second).send(0, time.Now(), time.Now())
 
-		if record.Outcome != "refused" || record.Error == nil || !strings.Contains(*record.Error, "connection refused") {
-			t.Fatalf("record %+v, want refused with the dial error", record)
-		}
-		if strings.Contains(*record.Error, "http://") {
-			t.Fatalf("error %q names the request URL, want only the transport error", *record.Error)
-		}
-		if record.Version != nil || record.Node != nil {
-			t.Fatalf("record %+v carries a version or node without an answer", record)
-		}
-	})
-	t.Run("connection reset", func(t *testing.T) {
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			connection, _, err := w.(http.Hijacker).Hijack()
-			if err == nil {
-				_ = connection.Close()
-			}
-		}))
-		defer server.Close()
-
-		record := newTestProbe(server.URL, 2*time.Second).send(0, time.Now(), time.Now())
-
-		if record.Outcome != "reset" || record.Error == nil {
-			t.Fatalf("record %+v, want reset with an error", record)
-		}
-	})
 	t.Run("invalid answer", func(t *testing.T) {
 		cases := []struct {
 			name   string
@@ -103,21 +76,39 @@ func TestProbe_send(t *testing.T) {
 			})
 		}
 	})
-	t.Run("deadline timeout", func(t *testing.T) {
-		release := make(chan struct{})
-		server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
-		defer server.Close()
-		defer close(release)
+}
 
-		record := newTestProbe(server.URL, 100*time.Millisecond).send(0, time.Now(), time.Now())
+func TestProbeConnections(t *testing.T) {
+	t.Run("closed port", func(t *testing.T) {
+		record := newTestProbe(closedPortURL(t), 2*time.Second).send(0, time.Now(), time.Now())
 
-		if record.Outcome != "timeout" || record.Error == nil {
-			t.Fatalf("record %+v, want timeout with an error", record)
+		if record.Outcome != "refused" || record.Error == nil || !strings.Contains(*record.Error, "connection refused") {
+			t.Fatalf("record %+v, want refused with the dial error", record)
 		}
-		if record.LatencyMs < 100 || record.LatencyMs > 1000 {
-			t.Fatalf("latency %.1f ms, want the 100 ms deadline", record.LatencyMs)
+		if strings.Contains(*record.Error, "http://") {
+			t.Fatalf("error %q names the request URL, want only the transport error", *record.Error)
+		}
+		if record.Version != nil || record.Node != nil {
+			t.Fatalf("record %+v carries a version or node without an answer", record)
 		}
 	})
+
+	t.Run("connection reset", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			connection, _, err := w.(http.Hijacker).Hijack()
+			if err == nil {
+				_ = connection.Close()
+			}
+		}))
+		defer server.Close()
+
+		record := newTestProbe(server.URL, 2*time.Second).send(0, time.Now(), time.Now())
+
+		if record.Outcome != "reset" || record.Error == nil {
+			t.Fatalf("record %+v, want reset with an error", record)
+		}
+	})
+
 	t.Run("new connection", func(t *testing.T) {
 		var connections atomic.Int64
 		server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -142,6 +133,25 @@ func TestProbe_send(t *testing.T) {
 			t.Fatalf("%d connections for 3 requests, want 3", got)
 		}
 	})
+}
+
+func TestProbeTiming(t *testing.T) {
+	t.Run("deadline timeout", func(t *testing.T) {
+		release := make(chan struct{})
+		server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
+		defer server.Close()
+		defer close(release)
+
+		record := newTestProbe(server.URL, 100*time.Millisecond).send(0, time.Now(), time.Now())
+
+		if record.Outcome != "timeout" || record.Error == nil {
+			t.Fatalf("record %+v, want timeout with an error", record)
+		}
+		if record.LatencyMs < 100 || record.LatencyMs > 1000 {
+			t.Fatalf("latency %.1f ms, want the 100 ms deadline", record.LatencyMs)
+		}
+	})
+
 	t.Run("lag", func(t *testing.T) {
 		server := serveBody(`{"version": "v1", "node": "edge-1"}`)
 		defer server.Close()
@@ -181,7 +191,7 @@ func readLogLines(t *testing.T, log *bytes.Buffer) []map[string]any {
 	return lines
 }
 
-func TestProbe_run(t *testing.T) {
+func TestProbeSchedule(t *testing.T) {
 	t.Run("fixed slots", func(t *testing.T) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			time.Sleep(600 * time.Millisecond)
@@ -207,22 +217,7 @@ func TestProbe_run(t *testing.T) {
 			}
 		}
 	})
-	t.Run("log error", func(t *testing.T) {
-		server := serveBody(`{"version": "v1", "node": "edge-1"}`)
-		defer server.Close()
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		started := time.Now()
 
-		err := newProbe("client-1", server.URL, 2*time.Second, failingWriter{}).run(ctx, 100*time.Millisecond)
-
-		if err == nil || !strings.Contains(err.Error(), "no space left on device") {
-			t.Fatalf("run returned %v, want the write error", err)
-		}
-		if elapsed := time.Since(started); elapsed > 3*time.Second {
-			t.Fatalf("run kept sending for %v after the log failed, want it to stop at the next flush", elapsed)
-		}
-	})
 	t.Run("drain", func(t *testing.T) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			time.Sleep(300 * time.Millisecond)
@@ -257,6 +252,26 @@ func TestProbe_run(t *testing.T) {
 			t.Fatalf("last line %v, want the final counts of client-1 with 2 slots and 2 completed", counts)
 		}
 	})
+}
+
+func TestProbeLogging(t *testing.T) {
+	t.Run("log error", func(t *testing.T) {
+		server := serveBody(`{"version": "v1", "node": "edge-1"}`)
+		defer server.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		started := time.Now()
+
+		err := newProbe("client-1", server.URL, 2*time.Second, failingWriter{}).run(ctx, 100*time.Millisecond)
+
+		if err == nil || !strings.Contains(err.Error(), "no space left on device") {
+			t.Fatalf("run returned %v, want the write error", err)
+		}
+		if elapsed := time.Since(started); elapsed > 3*time.Second {
+			t.Fatalf("run kept sending for %v after the log failed, want it to stop at the next flush", elapsed)
+		}
+	})
+
 	t.Run("flush interval", func(t *testing.T) {
 		server := serveBody(`{"version": "v1", "node": "edge-1"}`)
 		defer server.Close()
@@ -276,6 +291,7 @@ func TestProbe_run(t *testing.T) {
 			t.Fatalf("log after 1.3 s holds %q, want slot 0 flushed and no final line yet", written)
 		}
 	})
+
 	t.Run("dropped records", func(t *testing.T) {
 		var requests atomic.Int64
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -312,6 +328,7 @@ func TestProbe_run(t *testing.T) {
 			t.Fatalf("counts %+v with %d request lines, want every completed request either written or counted as dropped", counts, len(lines)-1)
 		}
 	})
+
 	t.Run("log timeout", func(t *testing.T) {
 		server := serveBody(`{"version": "v1", "node": "edge-1"}`)
 		defer server.Close()
