@@ -61,14 +61,27 @@ SELECT run, variant, client, node, valid, t_apply, t_end, t_conv, t_v2, delay_ms
        END AS overlapping_reply
 FROM bounded;
 
+CREATE OR REPLACE VIEW mesh AS
+SELECT run, substr(source, 10) AS node, line, regexp_extract(text, '^(\S+) ', 1)::TIMESTAMP_NS AS logged,
+       CASE WHEN text LIKE '%] Dial legacy network between %' THEN 'local'
+            WHEN text LIKE '%] Dial libp2p network between %' THEN 'tunnel'
+            WHEN text LIKE '%"Dial failed"%' THEN 'failed'
+            WHEN text LIKE '%"Couldn''t find an endpoint for service"%' THEN 'missing'
+            WHEN text LIKE '%Setting endpoints%' THEN 'endpoints' END AS event,
+       coalesce(nullif(regexp_extract(text, 'between (\S+) - \{', 1), ''), nullif(regexp_extract(text, 'endpoint:="[^:"]*:([^:"]+):', 1), '')) AS pod,
+       coalesce(nullif(regexp_extract(text, ' - \{\w+ (\S+) ', 1), ''), nullif(regexp_extract(text, 'endpoint:="([^:"]+):', 1), '')) AS target,
+       nullif(regexp_extract(text, ' (?:servicePortName|service)="([^"]*)"', 1), '') AS service,
+       nullif(regexp_extract(text, ' endpoints=(\[[^\]]*\])', 1), '') AS endpoints,
+       nullif(regexp_extract(text, ' err="([^"]*)"', 1), '') AS error,
+       text
+FROM (SELECT run, source, line, payload->>'$' AS text FROM records WHERE starts_with(source, 'edgemesh-'));
+
 CREATE OR REPLACE VIEW outages AS
 WITH marked AS (
     SELECT run, client, seq, sent, outcome,
-           seq - row_number() OVER (PARTITION BY run, client, outcome = 'answer' ORDER BY seq) AS island
+           count(*) FILTER (outcome = 'answer') OVER (PARTITION BY run, client ORDER BY seq) AS island
     FROM requests JOIN timing USING (run) JOIN attempts USING (run)
     WHERE sent BETWEEN steady_start AND t_end
-), restored AS (
-    SELECT run, max(t_restored) AS t_restored FROM cuts GROUP BY run
 )
 SELECT run, variant, client, min(sent) AS t_first, max(sent) AS t_last,
        (epoch_ns(max(sent)) - epoch_ns(min(sent))) / 1e9 AS seconds, count(*) AS requests,
@@ -76,29 +89,26 @@ SELECT run, variant, client, min(sent) AS t_first, max(sent) AS t_last,
        count(*) FILTER (outcome = 'refused') AS refused,
        (epoch_ns(min(sent)) - epoch_ns(t_apply)) / 1e9 AS after_apply_s,
        (epoch_ns(min(sent)) - epoch_ns(t_restored)) / 1e9 AS after_restore_s
-FROM marked JOIN attempts USING (run) JOIN timing USING (run) LEFT JOIN restored USING (run)
+FROM marked JOIN attempts USING (run) JOIN timing USING (run)
+LEFT JOIN (SELECT run, node AS client, t_restored FROM cuts) USING (run, client)
 WHERE outcome <> 'answer'
 GROUP BY run, variant, client, island, t_apply, t_restored;
 
 CREATE OR REPLACE VIEW stalls AS
-WITH ends AS (
-    SELECT run, node, max(logged) AS log_end FROM mesh GROUP BY ALL
-), dials AS (
-    SELECT run, node, logged,
+WITH dials AS (
+    SELECT run, node, logged, t_end,
            lead(logged) OVER (PARTITION BY run, node ORDER BY logged, line) AS next
-    FROM mesh WHERE event IN ('local', 'tunnel', 'failed')
+    FROM mesh JOIN timing USING (run) JOIN attempts USING (run)
+    WHERE event IN ('local', 'tunnel') AND logged BETWEEN steady_start AND t_end
 ), gaps AS (
-    SELECT run, node, logged AS t_from, coalesce(next, log_end) AS t_to, next IS NULL AS open
-    FROM dials JOIN ends USING (run, node)
-), restored AS (
-    SELECT run, max(t_restored) AS t_restored FROM cuts GROUP BY run
+    SELECT run, node, logged AS t_from, coalesce(next, t_end) AS t_to, next IS NULL AS open
+    FROM dials WHERE coalesce(next, t_end) - logged > INTERVAL 5 SECOND
 )
 SELECT g.run, a.variant, g.node, g.t_from, g.t_to, g.open,
        (epoch_ns(g.t_to) - epoch_ns(g.t_from)) / 1e9 AS seconds,
-       (SELECT string_agg(f.target || '/' || f.pod, ' ' ORDER BY f.logged) FROM mesh f
-        WHERE f.run = g.run AND f.node = g.node AND f.event = 'failed'
-          AND f.logged BETWEEN g.t_from - INTERVAL 1 SECOND AND g.t_to) AS failed_dials,
-       (epoch_ns(g.t_from) - epoch_ns(r.t_restored)) / 1e9 AS after_restore_s
-FROM gaps g JOIN attempts a USING (run) JOIN timing t USING (run) LEFT JOIN restored r USING (run)
-WHERE g.t_from BETWEEN t.steady_start AND a.t_end AND g.t_to - g.t_from > INTERVAL 5 SECOND;
+       string_agg(f.target || '/' || f.pod, ' ' ORDER BY f.logged) AS failed_dials,
+       (epoch_ns(g.t_from) - epoch_ns(c.t_restored)) / 1e9 AS after_restore_s
+FROM gaps g JOIN attempts a USING (run) LEFT JOIN cuts c USING (run, node)
+LEFT JOIN mesh f ON f.run = g.run AND f.node = g.node AND f.event = 'failed' AND f.logged > g.t_from AND f.logged <= g.t_to
+GROUP BY g.run, a.variant, g.node, g.t_from, g.t_to, g.open, c.t_restored;
 COMMIT;

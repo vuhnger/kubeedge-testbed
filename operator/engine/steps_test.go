@@ -41,9 +41,6 @@ func TestSpec_Validate(t *testing.T) {
 			t.Error(settings)
 		}
 	}
-}
-
-func TestMeshRecorder(t *testing.T) {
 	spec := rollout()
 	spec.Record = append(spec.Record, "edgemesh")
 	if err := spec.Validate(); err != nil {

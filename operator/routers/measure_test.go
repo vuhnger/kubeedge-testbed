@@ -42,7 +42,6 @@ func TestLab_Close(t *testing.T) {
 			`2026-12-14T12:00:01.4Z stderr F I1214 12:00:01.400000       1 loadbalancer.go:954] Dial legacy network between web-b - {tcp edge-1 10.244.1.5:8080}`,
 			`2026-12-14T12:00:01.5Z stderr F E1214 12:00:01.500000       1 loadbalancer.go:920] "Dial failed" err="get proxy stream from edge-1 error: Proxy.type is FAILED" endpoint:="edge-1:web-69684cc769-x258p:10.244.1.243:8080"`,
 			`2026-12-14T12:00:01.6Z stderr F E1214 12:00:01.600000       1 loadbalancer.go:910] "Couldn't find an endpoint for service" err="missing endpoints" service="default/web:http-web"`,
-			`2026-12-14T12:00:09Z stderr F I1214 12:00:09.000000       1 tunnel.go:592] [Heartbeat] Connection between relay is not established, try connect`,
 		}, "\n"),
 		"edgemesh-a.log.verified": "",
 	} {
@@ -76,12 +75,14 @@ func TestLab_Close(t *testing.T) {
 	if err != nil || strings.TrimSpace(string(data)) != want {
 		t.Fatalf("mesh view:\n%s\nwant:\n%s\n%v", data, want, err)
 	}
-	stalls := `SELECT node, seconds, open, failed_dials, after_restore_s IS NULL FROM stalls;
+	stalls := `UPDATE attempts SET t_end = '2026-12-14 12:00:09';
+ SELECT node, seconds, open, failed_dials, after_restore_s IS NULL FROM stalls;
+ UPDATE attempts SET t_end = '2026-12-14 12:00:03.5';
  UPDATE records SET payload=json_merge_patch(payload,'{"outcome":"timeout"}') WHERE source='client-a' AND (payload->>'seq') IN ('2','3');
  SELECT client, requests, timeouts, seconds, after_apply_s FROM outages;
  UPDATE records SET payload=json_merge_patch(payload,'{"outcome":"answer"}') WHERE source='client-a' AND (payload->>'seq') IN ('2','3');`
 	data, err = exec.Command("duckdb", "-no-agent", "-noheader", "-csv", filepath.Join(root, "campaign.duckdb"), stalls).CombinedOutput()
-	if err != nil || strings.TrimSpace(string(data)) != "a,7.5,true,edge-1/web-69684cc769-x258p,true\na,2,2,1.0,1.0" {
+	if err != nil || strings.TrimSpace(string(data)) != "a,7.6,true,edge-1/web-69684cc769-x258p,true\na,2,2,1.0,1.0" {
 		t.Fatal(string(data), err)
 	}
 	lab.CalibrationOnly = true

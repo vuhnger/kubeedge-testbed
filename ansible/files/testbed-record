@@ -210,6 +210,27 @@ layer_absent() {
 	! echo "$snapshots" | grep -Fq "sha256:$offset"
 }
 
+mesh_logs() {
+	echo /root/log/pods/kubeedge_edgemesh-agent-*/edgemesh-agent/*
+}
+
+read_mesh_logs() {
+	: > "$file.lines" || return 1
+	for log in $1; do
+		[ -f "$log" ] || return 1
+		rotated="$(echo "$log" | sed -n 's/.*\.log\.\([0-9]\{8\}\)-\([0-9]\{6\}\).*/\1\2/p')"
+		[ -z "$rotated" ] || [ "$rotated" -ge "$offset" ] || continue
+		case "$log" in
+		*.gz)
+			gzip -dc "$log" > "$file.raw" || return 1
+			source="$file.raw"
+			;;
+		*) source="$log" ;;
+		esac
+		awk -v since="$offset" '{ t = substr($1, 1, 19); gsub(/[^0-9]/, "", t) } t >= since' "$source" >> "$file.lines" || return 1
+	done
+}
+
 client_stopped() {
 	clients="$(crictl ps -q --name '^client$' --label io.kubernetes.pod.namespace=default)" || exit 1
 	[ -z "$clients" ]
@@ -322,14 +343,10 @@ remove)
 	;;
 meshlog)
 	if [ ! -e "$file" ]; then
-		: > "$file.lines"
-		for log in /root/log/pods/kubeedge_edgemesh-agent-*/edgemesh-agent/*; do
-			[ -f "$log" ] || continue
-			case "$log" in
-			*.gz) gzip -dc "$log" > "$file.raw" ;;
-			*) cat "$log" > "$file.raw" ;;
-			esac
-			awk -v since="$offset" '{ t = substr($1, 1, 19); gsub(/[^0-9]/, "", t) } t >= since' "$file.raw" >> "$file.lines"
+		attempts=0
+		until logs="$(mesh_logs)" && read_mesh_logs "$logs" && [ "$(mesh_logs)" = "$logs" ]; do
+			attempts="$((attempts + 1))"
+			[ "$attempts" -lt 3 ] || exit 1
 		done
 		sort "$file.lines" > "$file.partial"
 		rm -f "$file.raw" "$file.lines"
