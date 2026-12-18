@@ -61,11 +61,11 @@ esac`
 		command := "absent " + digest + " " + digest + " " + digest
 		for _, dirty := range []string{"", "snapshots", "content"} {
 			for _, name := range []string{"snapshots", "content"} {
-				value := ""
+				listing := ""
 				if dirty == name {
-					value = "sha256:" + digest + "\n"
+					listing = "sha256:" + digest + "\n"
 				}
-				if err := os.WriteFile(filepath.Join(r.root, name), []byte(value), 0600); err != nil {
+				if err := os.WriteFile(filepath.Join(r.root, name), []byte(listing), 0600); err != nil {
 					t.Fatal(err)
 				}
 			}
