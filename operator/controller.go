@@ -88,7 +88,7 @@ func (o *operator) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result
 		}
 		return ctrl.Result{}, o.queue(ctx, obj)
 	case "Queued":
-		if delay := time.Until(startOf(obj)); delay > 0 {
+		if delay := time.Until(startTime(obj)); delay > 0 {
 			return ctrl.Result{RequeueAfter: delay}, nil
 		}
 	}
@@ -104,7 +104,7 @@ func (o *operator) signal() {
 }
 
 func (o *operator) queue(ctx context.Context, obj *unstructured.Unstructured) error {
-	spec, err := specOf(obj)
+	spec, err := parseSpec(obj)
 	if err != nil {
 		return err
 	}
@@ -119,7 +119,7 @@ func (o *operator) queue(ctx context.Context, obj *unstructured.Unstructured) er
 	return nil
 }
 
-func specOf(obj *unstructured.Unstructured) (engine.Spec, error) {
+func parseSpec(obj *unstructured.Unstructured) (engine.Spec, error) {
 	var spec engine.Spec
 	data, err := json.Marshal(obj.Object["spec"])
 	if err != nil {
@@ -129,7 +129,7 @@ func specOf(obj *unstructured.Unstructured) (engine.Spec, error) {
 	return spec, err
 }
 
-func startOf(obj *unstructured.Unstructured) time.Time {
+func startTime(obj *unstructured.Unstructured) time.Time {
 	value, _, _ := unstructured.NestedString(obj.Object, "status", "start")
 	start, _ := time.Parse(time.RFC3339Nano, value)
 	return start
@@ -186,22 +186,22 @@ func (o *operator) next(ctx context.Context) (*unstructured.Unstructured, error)
 			}
 			continue
 		}
-		if phase(obj) != "Queued" || !obj.GetDeletionTimestamp().IsZero() || startOf(obj).After(time.Now()) {
+		if phase(obj) != "Queued" || !obj.GetDeletionTimestamp().IsZero() || startTime(obj).After(time.Now()) {
 			continue
 		}
-		spec, err := specOf(obj)
+		spec, err := parseSpec(obj)
 		if err == nil {
 			err = spec.Validate()
 		}
 		if err != nil {
-			start := startOf(obj)
+			start := startTime(obj)
 			blocked := engine.Status{Phase: "Blocked", Start: start, Seed: start.Unix(), Cause: err.Error()}
 			if err := o.writeStatus(ctx, obj, blocked); err != nil {
 				return nil, err
 			}
 			continue
 		}
-		if next == nil || startOf(obj).Before(startOf(next)) {
+		if next == nil || startTime(obj).Before(startTime(next)) {
 			next = obj
 		}
 	}
@@ -215,11 +215,11 @@ func (o *operator) next(ctx context.Context) (*unstructured.Unstructured, error)
 }
 
 func (o *operator) run(ctx context.Context, obj *unstructured.Unstructured) error {
-	spec, err := specOf(obj)
+	spec, err := parseSpec(obj)
 	if err != nil {
 		return err
 	}
-	spec.Start = startOf(obj)
+	spec.Start = startTime(obj)
 	folder := o.folder(obj)
 	updates := make(chan engine.Status, 1)
 	reported := make(chan struct{})
