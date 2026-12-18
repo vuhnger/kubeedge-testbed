@@ -51,8 +51,8 @@ func TestTestbedRecord(t *testing.T) {
 		if _, err := r.Command(t.Context(), "meshlog uid-1 20261218091256"); err == nil {
 			t.Fatal("collected without EdgeMesh logs")
 		}
-		if left, _ := filepath.Glob(filepath.Join(r.root, "mesh-*")); len(left) > 0 {
-			t.Fatal(left)
+		if paths, _ := filepath.Glob(filepath.Join(r.root, "mesh-*")); len(paths) > 0 {
+			t.Fatal(paths)
 		}
 	})
 	t.Run("mesh log", func(t *testing.T) {

@@ -102,16 +102,20 @@ WITH dials AS (
     FROM mesh JOIN timing USING (run) JOIN attempts USING (run)
     WHERE event IN ('local', 'tunnel') AND logged BETWEEN steady_start AND t_end
 ), gaps AS (
-    SELECT run, node, logged AS t_from, coalesce(next, t_end) AS t_to, next IS NULL AS open,
-           greatest(logged - INTERVAL 1 SECOND, steady_start,
-                    CASE WHEN logged - previous > INTERVAL 5 SECOND THEN logged END) AS t_failed
+    SELECT run, node, logged AS t_from, coalesce(next, t_end) AS t_to, next IS NULL AS open, steady_start,
+           CASE WHEN logged - previous > INTERVAL 5 SECOND THEN logged ELSE logged - INTERVAL 1 SECOND END AS t_failed
     FROM dials WHERE coalesce(next, t_end) - logged > INTERVAL 5 SECOND
+), failures AS (
+    SELECT run, node, logged, target || '/' || pod AS dial FROM mesh WHERE event = 'failed'
 )
-SELECT g.run, a.variant, g.node, g.t_from, g.t_to, g.open,
-       (epoch_ns(g.t_to) - epoch_ns(g.t_from)) / 1e9 AS seconds,
-       string_agg(f.target || '/' || f.pod, ' ' ORDER BY f.logged) AS failed_dials,
-       (epoch_ns(g.t_from) - epoch_ns(c.t_restored)) / 1e9 AS after_restore_s
-FROM gaps g JOIN attempts a USING (run) LEFT JOIN cuts c USING (run, node)
-LEFT JOIN mesh f ON f.run = g.run AND f.node = g.node AND f.event = 'failed' AND f.logged > g.t_failed AND f.logged <= g.t_to
-GROUP BY g.run, a.variant, g.node, g.t_from, g.t_to, g.open, c.t_restored;
+SELECT gaps.run, attempts.variant, gaps.node, gaps.t_from, gaps.t_to, gaps.open,
+       (epoch_ns(gaps.t_to) - epoch_ns(gaps.t_from)) / 1e9 AS seconds,
+       string_agg(failures.dial, ' ' ORDER BY failures.logged) AS failed_dials,
+       (epoch_ns(gaps.t_from) - epoch_ns(cuts.t_restored)) / 1e9 AS after_restore_s
+FROM gaps JOIN attempts USING (run) LEFT JOIN cuts USING (run, node)
+LEFT JOIN failures
+    ON failures.run = gaps.run AND failures.node = gaps.node
+    AND failures.logged > gaps.t_failed AND failures.logged <= gaps.t_to
+    AND failures.logged >= gaps.steady_start
+GROUP BY gaps.run, attempts.variant, gaps.node, gaps.t_from, gaps.t_to, gaps.open, cuts.t_restored;
 COMMIT;
