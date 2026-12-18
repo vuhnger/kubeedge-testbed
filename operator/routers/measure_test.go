@@ -39,8 +39,8 @@ func TestLab_Close(t *testing.T) {
 			`2026-12-14T12:00:01.100000001Z stderr F I1214 12:00:01.100000       1 loadbalancer.go:663] "LoadBalancerEX: Setting endpoints for service" servicePortName="default/web:http-web" endpoints=[edge-1:web-b:10.244.1.5:8080 edge-2:web-c:10.244.2.5:8080]`,
 			`2026-12-14T12:00:01.2Z stderr F I1214 12:00:01.200000       1 tunnel.go:333] Proxy service got a new stream from {12D3: [/ip4/10.10.0.12/tcp/20006]}`,
 			`2026-12-14T12:00:01.3Z stderr F I1214 12:00:01.300000       1 loadbalancer.go:966] Dial libp2p network between web-c - {tcp edge-2 10.244.2.5:8080}`,
+			`2026-12-14T12:00:01.35Z stderr F E1214 12:00:01.350000       1 loadbalancer.go:920] "Dial failed" err="get proxy stream from edge-1 error: Proxy.type is FAILED" endpoint:="edge-1:web-69684cc769-x258p:10.244.1.243:8080"`,
 			`2026-12-14T12:00:01.4Z stderr F I1214 12:00:01.400000       1 loadbalancer.go:954] Dial legacy network between web-b - {tcp edge-1 10.244.1.5:8080}`,
-			`2026-12-14T12:00:01.5Z stderr F E1214 12:00:01.500000       1 loadbalancer.go:920] "Dial failed" err="get proxy stream from edge-1 error: Proxy.type is FAILED" endpoint:="edge-1:web-69684cc769-x258p:10.244.1.243:8080"`,
 			`2026-12-14T12:00:01.6Z stderr F E1214 12:00:01.600000       1 loadbalancer.go:910] "Couldn't find an endpoint for service" err="missing endpoints" service="default/web:http-web"`,
 		}, "\n"),
 		"edgemesh-a.log.verified": "",
@@ -68,8 +68,8 @@ func TestLab_Close(t *testing.T) {
 	want := strings.Join([]string{
 		"01.100000|endpoints|default/web:http-web|[edge-1:web-b:10.244.1.5:8080 edge-2:web-c:10.244.2.5:8080]",
 		"01.300000|tunnel|web-c|edge-2",
+		"01.350000|failed|web-69684cc769-x258p|edge-1|get proxy stream from edge-1 error: Proxy.type is FAILED",
 		"01.400000|local|web-b|edge-1",
-		"01.500000|failed|web-69684cc769-x258p|edge-1|get proxy stream from edge-1 error: Proxy.type is FAILED",
 		"01.600000|missing|default/web:http-web|missing endpoints",
 	}, "\n")
 	if err != nil || strings.TrimSpace(string(data)) != want {

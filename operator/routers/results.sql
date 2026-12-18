@@ -109,6 +109,6 @@ SELECT g.run, a.variant, g.node, g.t_from, g.t_to, g.open,
        string_agg(f.target || '/' || f.pod, ' ' ORDER BY f.logged) AS failed_dials,
        (epoch_ns(g.t_from) - epoch_ns(c.t_restored)) / 1e9 AS after_restore_s
 FROM gaps g JOIN attempts a USING (run) LEFT JOIN cuts c USING (run, node)
-LEFT JOIN mesh f ON f.run = g.run AND f.node = g.node AND f.event = 'failed' AND f.logged > g.t_from AND f.logged <= g.t_to
+LEFT JOIN mesh f ON f.run = g.run AND f.node = g.node AND f.event = 'failed' AND f.logged > g.t_from - INTERVAL 1 SECOND AND f.logged <= g.t_to
 GROUP BY g.run, a.variant, g.node, g.t_from, g.t_to, g.open, c.t_restored;
 COMMIT;
