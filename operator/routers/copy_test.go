@@ -137,7 +137,7 @@ func (f importFixture) checkRows(t *testing.T, want string) {
 	}
 }
 
-func loadRetry(t *testing.T) {
+func testLoadRetry(t *testing.T) {
 	const loaded = "2,2,2\n"
 	t.Run("late router", func(t *testing.T) {
 		f := newImportFixture(t, "edge-1")
@@ -194,7 +194,7 @@ func loadRetry(t *testing.T) {
 	})
 }
 
-func rejectInvalid(t *testing.T) {
+func testLoadInvalid(t *testing.T) {
 	for _, fields := range []string{
 		`"run":"uid-1","node":"edge-1","Seq":0`,
 		`"run":"uid-1","node":null,"seq":0`,
@@ -213,7 +213,7 @@ func rejectInvalid(t *testing.T) {
 	}
 }
 
-func loadAPI(t *testing.T) {
+func testLoadAPI(t *testing.T) {
 	folder := t.TempDir()
 	dir := filepath.Join(folder, "uid-1")
 	if err := os.Mkdir(dir, 0700); err != nil {
@@ -246,9 +246,9 @@ func loadAPI(t *testing.T) {
 }
 
 func TestLoad(t *testing.T) {
-	t.Run("import retry", loadRetry)
-	t.Run("invalid samples", rejectInvalid)
-	t.Run("api only", loadAPI)
+	t.Run("import retry", testLoadRetry)
+	t.Run("invalid samples", testLoadInvalid)
+	t.Run("api only", testLoadAPI)
 }
 
 func TestRecording_checkSamples(t *testing.T) {
