@@ -23,6 +23,7 @@ type Lab struct {
 	Folder, UID, ManifestDir string
 	Resolve                  func(context.Context, string) (registry.Image, error)
 	Prepare                  func(context.Context, engine.Attempt, map[string]registry.Image) error
+	Cut                      func(context.Context, engine.Attempt, time.Duration) error
 	*inputs
 	recorder      *apiRecorder
 	resource, url string
@@ -63,6 +64,8 @@ func (l *Lab) RunStep(ctx context.Context, a engine.Attempt, s engine.StepSpec) 
 		return "", l.startClients(ctx, a, s.StartClients)
 	case s.PatchImage != nil:
 		return "", l.patch(ctx, a, s.PatchImage)
+	case s.Cut != nil:
+		return "", l.cut(ctx, a)
 	case s.WaitUntil != nil:
 		then, _ := time.ParseDuration(s.WaitUntil.Then)
 		limit, _ := time.ParseDuration(s.WaitUntil.Limit)
@@ -88,6 +91,20 @@ func (l *Lab) patch(ctx context.Context, a engine.Attempt, s *engine.PatchImage)
 	var err error
 	l.applied, err = sendPatch(ctx, l.API, l.dir(a), l.resource, l.workload, next)
 	return err
+}
+
+func (l *Lab) cut(ctx context.Context, a engine.Attempt) error {
+	for _, v := range l.Spec.Variants {
+		if v.Name != a.Variant {
+			continue
+		}
+		length, err := time.ParseDuration(v.Cut)
+		if err != nil || length <= 0 {
+			return fmt.Errorf("variant %s has no cut length", v.Name)
+		}
+		return l.Cut(ctx, a, length)
+	}
+	return fmt.Errorf("unknown variant %s", a.Variant)
 }
 
 func sendPatch(ctx context.Context, api kubernetes.Interface, dir, resource string, uid types.UID, image string) (time.Time, error) {

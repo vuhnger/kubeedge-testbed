@@ -44,7 +44,7 @@ type Lab struct {
 }
 
 func NewLab(folder, uid string, record []string, nodes map[string]Router) *Lab {
-	lab := &Lab{folder: folder, uid: uid, nodes: nodes, measurements: slices.Contains(record, "api") || slices.Contains(record, "clients")}
+	lab := &Lab{folder: folder, uid: uid, nodes: nodes, measurements: slices.Contains(record, "api") || slices.Contains(record, "clients") || slices.Contains(record, "cut")}
 	if slices.Contains(record, "edgecore") {
 		lab.logging = true
 		lab.recorders = append(lab.recorders, edgecore{})
@@ -54,6 +54,9 @@ func NewLab(folder, uid string, record []string, nodes map[string]Router) *Lab {
 	}
 	if slices.Contains(record, "resources") {
 		lab.recorders = append(lab.recorders, resources{})
+	}
+	if slices.Contains(record, "cut") {
+		lab.recorders = slices.Insert(lab.recorders, 0, recorder(cutTimes{}))
 	}
 	return lab
 }
@@ -116,6 +119,14 @@ func (l *Lab) Start(ctx context.Context, a engine.Attempt) error {
 			}
 		}
 		return nil
+	})
+}
+
+func (l *Lab) Cut(ctx context.Context, a engine.Attempt, length time.Duration) error {
+	seconds := int(length / time.Second)
+	return l.each(a, func(r recording) error {
+		_, err := r.Command(ctx, fmt.Sprintf("cut %s %d", r.run, seconds))
+		return err
 	})
 }
 
