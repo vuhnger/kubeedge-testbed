@@ -213,7 +213,7 @@ func rejectInvalid(t *testing.T) {
 	}
 }
 
-func loadAPIOnly(t *testing.T) {
+func loadAPI(t *testing.T) {
 	folder := t.TempDir()
 	dir := filepath.Join(folder, "uid-1")
 	if err := os.Mkdir(dir, 0700); err != nil {
@@ -248,7 +248,7 @@ func loadAPIOnly(t *testing.T) {
 func TestLoad(t *testing.T) {
 	t.Run("import retry", loadRetry)
 	t.Run("invalid samples", rejectInvalid)
-	t.Run("api only", loadAPIOnly)
+	t.Run("api only", loadAPI)
 }
 
 func TestRecording_checkSamples(t *testing.T) {
