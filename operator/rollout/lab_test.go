@@ -16,20 +16,7 @@ import (
 	"k8s.io/client-go/rest"
 )
 
-func TestResetRefusesForeignPodsBeforeDeletingAnything(t *testing.T) {
-	api := fake.NewSimpleClientset(&v1.Service{ObjectMeta: meta.ObjectMeta{Name: "web", Namespace: "default", Labels: map[string]string{owner: "ours"}}}, &v1.Pod{ObjectMeta: meta.ObjectMeta{Name: "other", Namespace: "default", Labels: map[string]string{"app": "web"}}})
-	lab := Lab{API: api, UID: "ours"}
-	if err := lab.clear(t.Context()); err == nil {
-		t.Fatal("accepted unrelated pod")
-	}
-	for _, a := range api.Actions() {
-		if a.GetVerb() == "delete" {
-			t.Fatal("partial deletion")
-		}
-	}
-}
-
-func TestPatchIsNeverRepeatedOnRetryAfterOrResume(t *testing.T) {
+func TestSendPatch(t *testing.T) {
 	var calls int
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
@@ -63,10 +50,28 @@ func TestPatchIsNeverRepeatedOnRetryAfterOrResume(t *testing.T) {
 	}
 }
 
-func TestUntrustedWorkloadCannotMountHostFiles(t *testing.T) {
-	api := fake.NewSimpleClientset(&v1.ConfigMap{ObjectMeta: meta.ObjectMeta{Name: "web-deployment", Namespace: "default"}, Data: map[string]string{"manifest.yaml": "kind: Pod"}})
-	lab := Lab{API: api, ManifestDir: "../../manifests"}
-	if _, err := lab.manifest(t.Context(), "web-deployment"); err == nil {
-		t.Fatal("accepted changed manifest")
-	}
+func TestLabClear(t *testing.T) {
+	t.Run("foreign pods", func(t *testing.T) {
+		api := fake.NewSimpleClientset(&v1.Service{ObjectMeta: meta.ObjectMeta{Name: "web", Namespace: "default", Labels: map[string]string{owner: "ours"}}}, &v1.Pod{ObjectMeta: meta.ObjectMeta{Name: "other", Namespace: "default", Labels: map[string]string{"app": "web"}}})
+		lab := Lab{API: api, UID: "ours"}
+		if err := lab.clear(t.Context()); err == nil {
+			t.Fatal("accepted unrelated pod")
+		}
+		for _, a := range api.Actions() {
+			if a.GetVerb() == "delete" {
+				t.Fatal("partial deletion")
+			}
+		}
+	})
+
+}
+
+func TestLabManifest(t *testing.T) {
+	t.Run("untrusted manifest", func(t *testing.T) {
+		api := fake.NewSimpleClientset(&v1.ConfigMap{ObjectMeta: meta.ObjectMeta{Name: "web-deployment", Namespace: "default"}, Data: map[string]string{"manifest.yaml": "kind: Pod"}})
+		lab := Lab{API: api, ManifestDir: "../../manifests"}
+		if _, err := lab.manifest(t.Context(), "web-deployment"); err == nil {
+			t.Fatal("accepted changed manifest")
+		}
+	})
 }
