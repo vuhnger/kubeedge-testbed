@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-func TestMeasurementImportReplaysWithoutDuplicatesAndUsesTheLastV1(t *testing.T) {
+func TestLab_Close(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, "uid-1")
 	if err := os.MkdirAll(filepath.Join(root, "journal"), 0700); err != nil {
@@ -81,36 +81,4 @@ func TestMeasurementImportReplaysWithoutDuplicatesAndUsesTheLastV1(t *testing.T)
 	if err != nil || strings.TrimSpace(string(data)) != "before\nundecided\n500.0,after\nundecided\ntrue,true" {
 		t.Fatal(string(data), err)
 	}
-}
-
-func TestAPIOnlyImportWithNoSnapshotsReusesOnlyTheSameInputs(t *testing.T) {
-	folder := t.TempDir()
-	dir := filepath.Join(folder, "uid-1")
-	if err := os.Mkdir(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	for _, file := range []string{"api.verified", "nodes.jsonl", "events.jsonl", "pods.jsonl"} {
-		if err := os.WriteFile(filepath.Join(dir, file), nil, 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := os.WriteFile(filepath.Join(dir, "nodes.jsonl"), []byte(`{"at":"2026-12-14T12:00:01Z","type":"LIST","resourceVersion":"1","object":{"items":[]}}`), 0600); err != nil {
-		t.Fatal(err)
-	}
-	lab := NewLab(folder, "uid", []string{"api"}, nil)
-	if err := load(t.Context(), lab.folder, "uid-1"); err != nil {
-		t.Fatal(err)
-	}
-	path := os.Getenv("PATH")
-	t.Setenv("PATH", t.TempDir())
-	if err := load(t.Context(), lab.folder, "uid-1"); err != nil {
-		t.Fatal("repeated unchanged import", err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "client-a.jsonl.verified"), nil, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := load(t.Context(), lab.folder, "uid-1"); err == nil {
-		t.Fatal("skipped new input")
-	}
-	t.Setenv("PATH", path)
 }
