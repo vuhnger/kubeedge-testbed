@@ -103,56 +103,59 @@ func newImportFixture(t *testing.T, nodes ...string) importFixture {
 		t.Fatal(err)
 	}
 	for _, node := range nodes {
-		f.add(t, node)
+		f.writeSample(t, node)
 	}
-	if err := load(t.Context(), folder, "uid-1"); err != nil {
-		t.Fatal(err)
-	}
+	f.load(t)
 	return f
 }
 
-func (f importFixture) add(t *testing.T, node string) {
+func (f importFixture) writeSample(t *testing.T, node string) {
 	t.Helper()
 	writeCollectorFile(t, f.dir, node, fmt.Sprintf(`"run":"uid-1","node":%q,"seq":0`, node))
 }
 
-func (f importFixture) firstRow(t *testing.T) string {
+func (f importFixture) load(t *testing.T) {
 	t.Helper()
-	row, err := exec.Command("duckdb", "-no-agent", "-csv", "-noheader", f.database, "select rowid from collector where node='edge-1'").CombinedOutput()
-	if err != nil {
-		t.Fatalf("%s %v", row, err)
+	if err := load(t.Context(), f.folder, "uid-1"); err != nil {
+		t.Fatal(err)
 	}
-	return string(row)
 }
 
-func (f importFixture) checkRows(t *testing.T) {
+func (f importFixture) query(t *testing.T, sql string) string {
 	t.Helper()
-	rows, err := exec.Command("duckdb", "-no-agent", "-csv", "-noheader", f.database, "select count(*), count(distinct node), countif(seq=0) from collector").CombinedOutput()
-	if err != nil || string(rows) != "2,2,2\n" {
-		t.Fatalf("%s %v", rows, err)
+	out, err := exec.Command("duckdb", "-no-agent", "-csv", "-noheader", f.database, sql).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%s %v", out, err)
+	}
+	return string(out)
+}
+
+func (f importFixture) checkRows(t *testing.T, want string) {
+	t.Helper()
+	if rows := f.query(t, "select count(*), count(distinct node), countif(seq=0) from collector"); rows != want {
+		t.Fatalf("%s", rows)
 	}
 }
 
 func TestLoad(t *testing.T) {
 	t.Run("import retry", func(t *testing.T) {
+		const bothRows = "2,2,2\n"
 		t.Run("late router", func(t *testing.T) {
 			f := newImportFixture(t, "edge-1")
-			original := f.firstRow(t)
+			original := f.query(t, "select rowid from collector where node='edge-1'")
 			path := os.Getenv("PATH")
 			t.Setenv("PATH", t.TempDir())
 			if err := load(t.Context(), f.folder, "uid-1"); err != nil {
 				t.Fatalf("unchanged retry called DuckDB: %v", err)
 			}
-			f.add(t, "edge-2")
+			f.writeSample(t, "edge-2")
 			if err := load(t.Context(), f.folder, "uid-1"); err == nil {
 				t.Fatal("skipped import after another router recovered")
 			}
 			t.Setenv("PATH", path)
-			if err := load(t.Context(), f.folder, "uid-1"); err != nil {
-				t.Fatal(err)
-			}
-			f.checkRows(t)
-			if f.firstRow(t) != original {
+			f.load(t)
+			f.checkRows(t, bothRows)
+			if f.query(t, "select rowid from collector where node='edge-1'") != original {
 				t.Fatal("late router rewrote a previously imported sample")
 			}
 		})
@@ -162,39 +165,30 @@ func TestLoad(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			f.add(t, "edge-2")
-			if err := load(t.Context(), f.folder, "uid-1"); err != nil {
-				t.Fatal(err)
-			}
+			f.writeSample(t, "edge-2")
+			f.load(t)
+			f.checkRows(t, bothRows)
 			if err := engine.WriteFile(f.database, earlier); err != nil {
 				t.Fatal(err)
 			}
-			if err := load(t.Context(), f.folder, "uid-1"); err != nil {
-				t.Fatal(err)
+			if rows := f.query(t, "select count(*) from collector"); rows != "1\n" {
+				t.Fatalf("restore kept %s rows", rows)
 			}
-			f.checkRows(t)
+			f.load(t)
+			f.checkRows(t, bothRows)
 		})
 		t.Run("duplicate repair", func(t *testing.T) {
 			f := newImportFixture(t, "edge-1", "edge-2")
-			if output, err := exec.Command("duckdb", "-no-agent", f.database, "update collector set seq=1 where node='edge-1'; insert into collector from collector where node='edge-2'").CombinedOutput(); err != nil {
-				t.Fatalf("%s %v", output, err)
-			}
-			if err := load(t.Context(), f.folder, "uid-1"); err != nil {
-				t.Fatal(err)
-			}
-			f.checkRows(t)
+			f.query(t, "update collector set seq=1 where node='edge-1'; insert into collector from collector where node='edge-2'")
+			f.load(t)
+			f.checkRows(t, bothRows)
 		})
 		t.Run("prior run", func(t *testing.T) {
 			f := newImportFixture(t, "edge-1", "edge-2")
-			if output, err := exec.Command("duckdb", "-no-agent", f.database, "insert into collector (run,node,seq,mono_ms) values ('older','edge-1',0,800); update collector set mono_ms=900 where run='uid-1'").CombinedOutput(); err != nil {
-				t.Fatalf("%s %v", output, err)
-			}
-			if err := load(t.Context(), f.folder, "uid-1"); err != nil {
-				t.Fatal(err)
-			}
-			rows, err := exec.Command("duckdb", "-no-agent", "-csv", "-noheader", f.database, "select run,count(*),sum(mono_ms) from collector group by run order by run").CombinedOutput()
-			if err != nil || string(rows) != "older,1,800\nuid-1,2,0\n" {
-				t.Fatalf("%s %v", rows, err)
+			f.query(t, "insert into collector (run,node,seq,mono_ms) values ('older','edge-1',0,800); update collector set mono_ms=900 where run='uid-1'")
+			f.load(t)
+			if rows := f.query(t, "select run,count(*),sum(mono_ms) from collector group by run order by run"); rows != "older,1,800\nuid-1,2,0\n" {
+				t.Fatalf("%s", rows)
 			}
 		})
 	})
