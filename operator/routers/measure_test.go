@@ -42,6 +42,8 @@ func TestLab_Close(t *testing.T) {
 			`2026-12-14T12:00:01.35Z stderr F E1214 12:00:01.350000       1 loadbalancer.go:920] "Dial failed" err="get proxy stream from edge-1 error: Proxy.type is FAILED" endpoint:="edge-1:web-69684cc769-x258p:10.244.1.243:8080"`,
 			`2026-12-14T12:00:01.4Z stderr F I1214 12:00:01.400000       1 loadbalancer.go:954] Dial legacy network between web-b - {tcp edge-1 10.244.1.5:8080}`,
 			`2026-12-14T12:00:01.6Z stderr F E1214 12:00:01.600000       1 loadbalancer.go:910] "Couldn't find an endpoint for service" err="missing endpoints" service="default/web:http-web"`,
+			`2026-12-14T12:00:06.5Z stderr F E1214 12:00:06.500000       1 loadbalancer.go:920] "Dial failed" err="get proxy stream from edge-3 error: libp2p dial failed" endpoint:="edge-3:web-d:10.244.3.5:8080"`,
+			`2026-12-14T12:00:07Z stderr F I1214 12:00:07.000000       1 loadbalancer.go:954] Dial legacy network between web-b - {tcp edge-1 10.244.1.5:8080}`,
 		}, "\n"),
 		"edgemesh-a.log.verified": "",
 	} {
@@ -71,18 +73,20 @@ func TestLab_Close(t *testing.T) {
 		"01.350000|failed|web-69684cc769-x258p|edge-1|get proxy stream from edge-1 error: Proxy.type is FAILED",
 		"01.400000|local|web-b|edge-1",
 		"01.600000|missing|default/web:http-web|missing endpoints",
+		"06.500000|failed|web-d|edge-3|get proxy stream from edge-3 error: libp2p dial failed",
+		"07.000000|local|web-b|edge-1",
 	}, "\n")
 	if err != nil || strings.TrimSpace(string(data)) != want {
 		t.Fatalf("mesh view:\n%s\nwant:\n%s\n%v", data, want, err)
 	}
-	stalls := `UPDATE attempts SET t_end = '2026-12-14 12:00:09';
- SELECT node, seconds, open, failed_dials, after_restore_s IS NULL FROM stalls;
+	stalls := `UPDATE attempts SET t_end = '2026-12-14 12:00:13';
+ SELECT node, seconds, open, failed_dials, after_restore_s IS NULL FROM stalls ORDER BY t_from;
  UPDATE attempts SET t_end = '2026-12-14 12:00:03.5';
  UPDATE records SET payload=json_merge_patch(payload,'{"outcome":"timeout"}') WHERE source='client-a' AND (payload->>'seq') IN ('2','3');
  SELECT client, requests, timeouts, seconds, after_apply_s FROM outages;
  UPDATE records SET payload=json_merge_patch(payload,'{"outcome":"answer"}') WHERE source='client-a' AND (payload->>'seq') IN ('2','3');`
 	data, err = exec.Command("duckdb", "-no-agent", "-noheader", "-csv", filepath.Join(root, "campaign.duckdb"), stalls).CombinedOutput()
-	if err != nil || strings.TrimSpace(string(data)) != "a,7.6,true,edge-1/web-69684cc769-x258p,true\na,2,2,1.0,1.0" {
+	if err != nil || strings.TrimSpace(string(data)) != "a,5.6,false,edge-1/web-69684cc769-x258p edge-3/web-d,true\na,6.0,true,NULL,true\na,2,2,1.0,1.0" {
 		t.Fatal(string(data), err)
 	}
 	lab.CalibrationOnly = true

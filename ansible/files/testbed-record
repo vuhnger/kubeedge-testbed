@@ -214,7 +214,7 @@ mesh_logs() {
 	echo /root/log/pods/kubeedge_edgemesh-agent-*/edgemesh-agent/*
 }
 
-read_mesh_logs() {
+filter_mesh_logs() {
 	: > "$file.lines" || return 1
 	for log in $1; do
 		[ -f "$log" ] || return 1
@@ -344,9 +344,12 @@ remove)
 meshlog)
 	if [ ! -e "$file" ]; then
 		attempts=0
-		until logs="$(mesh_logs)" && read_mesh_logs "$logs" && [ "$(mesh_logs)" = "$logs" ]; do
+		until logs="$(mesh_logs)" && filter_mesh_logs "$logs" && [ "$(mesh_logs)" = "$logs" ]; do
 			attempts="$((attempts + 1))"
-			[ "$attempts" -lt 3 ] || exit 1
+			if [ "$attempts" -ge 3 ]; then
+				rm -f "$file.raw" "$file.lines"
+				exit 1
+			fi
 		done
 		sort "$file.lines" > "$file.partial"
 		rm -f "$file.raw" "$file.lines"

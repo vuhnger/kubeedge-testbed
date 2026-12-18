@@ -96,12 +96,15 @@ GROUP BY run, variant, client, island, t_apply, t_restored;
 
 CREATE OR REPLACE VIEW stalls AS
 WITH dials AS (
-    SELECT run, node, logged, t_end,
+    SELECT run, node, logged, steady_start, t_end,
+           lag(logged) OVER (PARTITION BY run, node ORDER BY logged, line) AS previous,
            lead(logged) OVER (PARTITION BY run, node ORDER BY logged, line) AS next
     FROM mesh JOIN timing USING (run) JOIN attempts USING (run)
     WHERE event IN ('local', 'tunnel') AND logged BETWEEN steady_start AND t_end
 ), gaps AS (
-    SELECT run, node, logged AS t_from, coalesce(next, t_end) AS t_to, next IS NULL AS open
+    SELECT run, node, logged AS t_from, coalesce(next, t_end) AS t_to, next IS NULL AS open,
+           greatest(logged - INTERVAL 1 SECOND, steady_start,
+                    CASE WHEN logged - previous > INTERVAL 5 SECOND THEN logged END) AS t_failed
     FROM dials WHERE coalesce(next, t_end) - logged > INTERVAL 5 SECOND
 )
 SELECT g.run, a.variant, g.node, g.t_from, g.t_to, g.open,
@@ -109,6 +112,6 @@ SELECT g.run, a.variant, g.node, g.t_from, g.t_to, g.open,
        string_agg(f.target || '/' || f.pod, ' ' ORDER BY f.logged) AS failed_dials,
        (epoch_ns(g.t_from) - epoch_ns(c.t_restored)) / 1e9 AS after_restore_s
 FROM gaps g JOIN attempts a USING (run) LEFT JOIN cuts c USING (run, node)
-LEFT JOIN mesh f ON f.run = g.run AND f.node = g.node AND f.event = 'failed' AND f.logged > g.t_from - INTERVAL 1 SECOND AND f.logged <= g.t_to
+LEFT JOIN mesh f ON f.run = g.run AND f.node = g.node AND f.event = 'failed' AND f.logged > g.t_failed AND f.logged <= g.t_to
 GROUP BY g.run, a.variant, g.node, g.t_from, g.t_to, g.open, c.t_restored;
 COMMIT;

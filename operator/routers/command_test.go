@@ -46,6 +46,15 @@ func TestTestbedRecord(t *testing.T) {
 			t.Fatal("left a stopping marker")
 		}
 	})
+	t.Run("mesh log missing", func(t *testing.T) {
+		r := newRouter(t, "edge-1")
+		if _, err := r.Command(t.Context(), "meshlog uid-1 20261218091256"); err == nil {
+			t.Fatal("collected without EdgeMesh logs")
+		}
+		if left, _ := filepath.Glob(filepath.Join(r.root, "mesh-*")); len(left) > 0 {
+			t.Fatal(left)
+		}
+	})
 	t.Run("mesh log", func(t *testing.T) {
 		r := newRouter(t, "edge-1")
 		dir := filepath.Join(r.root, "pods", "kubeedge_edgemesh-agent-a_1", "edgemesh-agent")
