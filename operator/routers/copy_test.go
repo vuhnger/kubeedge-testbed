@@ -138,7 +138,7 @@ func (f importFixture) checkRows(t *testing.T, want string) {
 }
 
 func loadRetry(t *testing.T) {
-	const bothRows = "2,2,2\n"
+	const loaded = "2,2,2\n"
 	t.Run("late router", func(t *testing.T) {
 		f := newImportFixture(t, "edge-1")
 		original := f.query(t, "select rowid from collector where node='edge-1'")
@@ -153,7 +153,7 @@ func loadRetry(t *testing.T) {
 		}
 		t.Setenv("PATH", path)
 		f.load(t)
-		f.checkRows(t, bothRows)
+		f.checkRows(t, loaded)
 		if f.query(t, "select rowid from collector where node='edge-1'") != original {
 			t.Fatal("late router rewrote a previously imported sample")
 		}
@@ -166,7 +166,7 @@ func loadRetry(t *testing.T) {
 		}
 		f.writeSample(t, "edge-2")
 		f.load(t)
-		f.checkRows(t, bothRows)
+		f.checkRows(t, loaded)
 		if err := engine.WriteFile(f.database, earlier); err != nil {
 			t.Fatal(err)
 		}
@@ -174,17 +174,19 @@ func loadRetry(t *testing.T) {
 			t.Fatalf("restore kept %s rows", rows)
 		}
 		f.load(t)
-		f.checkRows(t, bothRows)
+		f.checkRows(t, loaded)
 	})
 	t.Run("duplicate repair", func(t *testing.T) {
 		f := newImportFixture(t, "edge-1", "edge-2")
-		f.query(t, "update collector set seq=1 where node='edge-1'; insert into collector from collector where node='edge-2'")
+		f.query(t, "update collector set seq=1 where node='edge-1'")
+		f.query(t, "insert into collector from collector where node='edge-2'")
 		f.load(t)
-		f.checkRows(t, bothRows)
+		f.checkRows(t, loaded)
 	})
 	t.Run("prior run", func(t *testing.T) {
 		f := newImportFixture(t, "edge-1", "edge-2")
-		f.query(t, "insert into collector (run,node,seq,mono_ms) values ('older','edge-1',0,800); update collector set mono_ms=900 where run='uid-1'")
+		f.query(t, "insert into collector (run,node,seq,mono_ms) values ('older','edge-1',0,800)")
+		f.query(t, "update collector set mono_ms=900 where run='uid-1'")
 		f.load(t)
 		if rows := f.query(t, "select run,count(*),sum(mono_ms) from collector group by run order by run"); rows != "older,1,800\nuid-1,2,0\n" {
 			t.Fatalf("%s", rows)
@@ -192,7 +194,7 @@ func loadRetry(t *testing.T) {
 	})
 }
 
-func loadUnknown(t *testing.T) {
+func rejectInvalid(t *testing.T) {
 	for _, fields := range []string{
 		`"run":"uid-1","node":"edge-1","Seq":0`,
 		`"run":"uid-1","node":null,"seq":0`,
@@ -245,7 +247,7 @@ func loadAPIOnly(t *testing.T) {
 
 func TestLoad(t *testing.T) {
 	t.Run("import retry", loadRetry)
-	t.Run("unknown samples", loadUnknown)
+	t.Run("invalid samples", rejectInvalid)
 	t.Run("api only", loadAPIOnly)
 }
 
