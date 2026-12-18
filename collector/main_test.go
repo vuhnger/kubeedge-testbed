@@ -215,20 +215,6 @@ func TestSource_ReadRecord(t *testing.T) {
 		if got.Self.RSSKB <= 0 || got.FS.Root.TotalB <= 0 {
 			t.Errorf("self = %+v, root = %+v", got.Self, got.FS.Root)
 		}
-		comm, err := os.ReadFile("/proc/self/comm")
-		if err != nil {
-			t.Fatal(err)
-		}
-		processes, err := readProcesses("/proc", map[string]bool{strings.TrimSuffix(string(comm), "\n"): true})
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, found := range processes {
-			if found.PID == os.Getpid() && found.Start > 0 && found.RSSKB > 0 {
-				return
-			}
-		}
-		t.Errorf("the test process %d is not in %+v", os.Getpid(), processes)
 	})
 }
 
@@ -276,6 +262,22 @@ func TestReadProcesses(t *testing.T) {
 		if err != nil || string(line) != "[]" {
 			t.Errorf("no match marshals as %s, %v, want []", line, err)
 		}
+	})
+	t.Run("kernel", func(t *testing.T) {
+		comm, err := os.ReadFile("/proc/self/comm")
+		if err != nil {
+			t.Fatal(err)
+		}
+		processes, err := readProcesses("/proc", map[string]bool{strings.TrimSuffix(string(comm), "\n"): true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, found := range processes {
+			if found.PID == os.Getpid() && found.Start > 0 && found.RSSKB > 0 {
+				return
+			}
+		}
+		t.Errorf("the test process %d is not in %+v", os.Getpid(), processes)
 	})
 }
 
