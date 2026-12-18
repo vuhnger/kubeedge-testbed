@@ -50,7 +50,7 @@ func TestSendPatch(t *testing.T) {
 	}
 }
 
-func TestLab(t *testing.T) {
+func TestLabClear(t *testing.T) {
 	t.Run("foreign pods", func(t *testing.T) {
 		api := fake.NewSimpleClientset(&v1.Service{ObjectMeta: meta.ObjectMeta{Name: "web", Namespace: "default", Labels: map[string]string{owner: "ours"}}}, &v1.Pod{ObjectMeta: meta.ObjectMeta{Name: "other", Namespace: "default", Labels: map[string]string{"app": "web"}}})
 		lab := Lab{API: api, UID: "ours"}
@@ -64,6 +64,9 @@ func TestLab(t *testing.T) {
 		}
 	})
 
+}
+
+func TestLabManifest(t *testing.T) {
 	t.Run("untrusted manifest", func(t *testing.T) {
 		api := fake.NewSimpleClientset(&v1.ConfigMap{ObjectMeta: meta.ObjectMeta{Name: "web-deployment", Namespace: "default"}, Data: map[string]string{"manifest.yaml": "kind: Pod"}})
 		lab := Lab{API: api, ManifestDir: "../../manifests"}

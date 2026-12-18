@@ -75,7 +75,7 @@ func (*disconnected) Collect(context.Context, engine.Attempt) error {
 	return engine.Unaccounted{Err: context.DeadlineExceeded}
 }
 
-func TestCampaignScheduling(t *testing.T) {
+func TestCampaignOrder(t *testing.T) {
 	t.Run("campaign order", func(t *testing.T) {
 		var first []string
 		for range 2 {
@@ -106,6 +106,9 @@ func TestCampaignScheduling(t *testing.T) {
 		}
 	})
 
+}
+
+func TestCampaignValidation(t *testing.T) {
 	t.Run("invalid campaign", func(t *testing.T) {
 		routers := &lab{}
 		runner := engine.Runner{Folder: t.TempDir(), Lab: routers}
