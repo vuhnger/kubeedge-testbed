@@ -55,6 +55,9 @@ func NewLab(folder, uid string, record []string, nodes map[string]Router) *Lab {
 	if slices.Contains(record, "resources") {
 		lab.recorders = append(lab.recorders, resources{})
 	}
+	if slices.Contains(record, "edgemesh") {
+		lab.recorders = slices.Insert(lab.recorders, 0, recorder(meshLog{}))
+	}
 	if slices.Contains(record, "cut") {
 		lab.recorders = slices.Insert(lab.recorders, 0, recorder(cutTimes{}))
 	}

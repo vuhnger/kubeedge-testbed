@@ -35,6 +35,17 @@ func TestLab_Close(t *testing.T) {
 		"clock-before.json":        `{"Hosts":{"cloud":{"BoundMS":2.5,"Boot":"abc"}}}`,
 		"clock-after.json":         `{"Hosts":{"cloud":{"BoundMS":2.5,"Boot":"abc"}},"WindowBoundMS":{"cloud":2,"a":3},"MaxWindowCombinedMS":5}`,
 		"../journal/00000001.json": `{"attempt":1,"variant":"d","phase":"Resting","Position":1,"end":"2026-12-14T12:00:03.500Z","stopReason":"converged"}`,
+		"edgemesh-a.log": strings.Join([]string{
+			`2026-12-14T12:00:01.100000001Z stderr F I1214 12:00:01.100000       1 loadbalancer.go:663] "LoadBalancerEX: Setting endpoints for service" servicePortName="default/web:http-web" endpoints=[edge-1:web-b:10.244.1.5:8080 edge-2:web-c:10.244.2.5:8080]`,
+			`2026-12-14T12:00:01.2Z stderr F I1214 12:00:01.200000       1 tunnel.go:333] Proxy service got a new stream from {12D3: [/ip4/10.10.0.12/tcp/20006]}`,
+			`2026-12-14T12:00:01.3Z stderr F I1214 12:00:01.300000       1 loadbalancer.go:966] Dial libp2p network between web-c - {tcp edge-2 10.244.2.5:8080}`,
+			`2026-12-14T12:00:01.35Z stderr F E1214 12:00:01.350000       1 loadbalancer.go:920] "Dial failed" err="get proxy stream from edge-1 error: Proxy.type is FAILED" endpoint:="edge-1:web-69684cc769-x258p:10.244.1.243:8080"`,
+			`2026-12-14T12:00:01.4Z stderr F I1214 12:00:01.400000       1 loadbalancer.go:954] Dial legacy network between web-b - {tcp edge-1 10.244.1.5:8080}`,
+			`2026-12-14T12:00:01.6Z stderr F E1214 12:00:01.600000       1 loadbalancer.go:910] "Couldn't find an endpoint for service" err="missing endpoints" service="default/web:http-web"`,
+			`2026-12-14T12:00:06.5Z stderr F E1214 12:00:06.500000       1 loadbalancer.go:920] "Dial failed" err="get proxy stream from edge-3 error: libp2p dial failed" endpoint:="edge-3:web-d:10.244.3.5:8080"`,
+			`2026-12-14T12:00:07Z stderr F I1214 12:00:07.000000       1 loadbalancer.go:954] Dial legacy network between web-b - {tcp edge-1 10.244.1.5:8080}`,
+		}, "\n"),
+		"edgemesh-a.log.verified": "",
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(data+"\n"), 0600); err != nil {
 			t.Fatal(err)
@@ -52,6 +63,30 @@ func TestLab_Close(t *testing.T) {
 	query := `SELECT (FROM requests SELECT count(*)), (FROM api SELECT count(*)),(FROM clocks SELECT count(*)),(FROM counts SELECT sum(completed)),delay_ms,overlapping_reply, t_v2_after_reply IS NULL, clock_bound_ms, switch_order FROM switches;`
 	data, err := exec.Command("duckdb", "-no-agent", "-noheader", "-csv", filepath.Join(root, "campaign.duckdb"), query).CombinedOutput()
 	if err != nil || strings.TrimSpace(string(data)) != "5,1,2,5,-250.0,true,true,5.0,before" {
+		t.Fatal(string(data), err)
+	}
+	mesh := `SELECT string_agg(concat_ws('|', strftime(logged, '%S.%f'), event, pod, target, service, endpoints, error), chr(10) ORDER BY line) FROM mesh WHERE node = 'a' AND event IS NOT NULL;`
+	data, err = exec.Command("duckdb", "-no-agent", "-noheader", "-list", filepath.Join(root, "campaign.duckdb"), mesh).CombinedOutput()
+	want := strings.Join([]string{
+		"01.100000|endpoints|default/web:http-web|[edge-1:web-b:10.244.1.5:8080 edge-2:web-c:10.244.2.5:8080]",
+		"01.300000|tunnel|web-c|edge-2",
+		"01.350000|failed|web-69684cc769-x258p|edge-1|get proxy stream from edge-1 error: Proxy.type is FAILED",
+		"01.400000|local|web-b|edge-1",
+		"01.600000|missing|default/web:http-web|missing endpoints",
+		"06.500000|failed|web-d|edge-3|get proxy stream from edge-3 error: libp2p dial failed",
+		"07.000000|local|web-b|edge-1",
+	}, "\n")
+	if err != nil || strings.TrimSpace(string(data)) != want {
+		t.Fatalf("mesh view:\n%s\nwant:\n%s\n%v", data, want, err)
+	}
+	stalls := `UPDATE attempts SET t_end = '2026-12-14 12:00:13';
+ SELECT node, seconds, open, failed_dials, after_restore_s IS NULL FROM stalls ORDER BY t_from;
+ UPDATE attempts SET t_end = '2026-12-14 12:00:03.5';
+ UPDATE records SET payload=json_merge_patch(payload,'{"outcome":"timeout"}') WHERE source='client-a' AND (payload->>'seq') IN ('2','3');
+ SELECT client, requests, timeouts, seconds, after_apply_s FROM outages;
+ UPDATE records SET payload=json_merge_patch(payload,'{"outcome":"answer"}') WHERE source='client-a' AND (payload->>'seq') IN ('2','3');`
+	data, err = exec.Command("duckdb", "-no-agent", "-noheader", "-csv", filepath.Join(root, "campaign.duckdb"), stalls).CombinedOutput()
+	if err != nil || strings.TrimSpace(string(data)) != "a,5.6,false,edge-1/web-69684cc769-x258p edge-3/web-d,true\na,6.0,true,NULL,true\na,2,2,1.0,1.0" {
 		t.Fatal(string(data), err)
 	}
 	lab.CalibrationOnly = true

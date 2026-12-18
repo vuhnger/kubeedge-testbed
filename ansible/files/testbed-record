@@ -58,6 +58,12 @@ cut)
 	[ "$offset" -gt 0 ] && [ "$offset" -le 600 ] || exit 2
 	[ -z "$length" ] || exit 2
 	;;
+meshlog)
+	run_id
+	number "$offset"
+	[ "${#offset}" -eq 14 ] || exit 2
+	[ -z "$length" ] || exit 2
+	;;
 describe|copy)
 	[ "$id" = edgecore ] || run_id
 	number "$offset"
@@ -178,7 +184,12 @@ client-*)
 	case "$action" in describe|copy|remove) ;; *) exit 2 ;; esac
 	file="client/$id-$node.jsonl"
 	;;
+mesh-*)
+	case "$action" in describe|copy|remove) ;; *) exit 2 ;; esac
+	file="$id-$node.log"
+	;;
 esac
+[ "$action" != meshlog ] || file="mesh-$id-$node.log"
 
 # Sets web_ref to a stored tag or digest of the web image that evict removes.
 find_stored_web_ref() {
@@ -197,6 +208,27 @@ layer_absent() {
 	snapshots="$(ctr -n k8s.io snapshots ls)" || exit 1
 	if echo "$content" | grep -Fxq -e "sha256:$id" -e "sha256:$length"; then return 1; fi
 	! echo "$snapshots" | grep -Fq "sha256:$offset"
+}
+
+mesh_logs() {
+	echo /root/log/pods/kubeedge_edgemesh-agent-*/edgemesh-agent/*
+}
+
+filter_mesh_logs() {
+	: > "$file.lines" || return 1
+	for log in $1; do
+		[ -f "$log" ] || return 1
+		rotated="$(echo "$log" | sed -n 's/.*\.log\.\([0-9]\{8\}\)-\([0-9]\{6\}\).*/\1\2/p')"
+		[ -z "$rotated" ] || [ "$rotated" -ge "$offset" ] || continue
+		case "$log" in
+		*.gz)
+			gzip -dc "$log" > "$file.raw" || return 1
+			source="$file.raw"
+			;;
+		*) source="$log" ;;
+		esac
+		awk -v since="$offset" '{ t = substr($1, 1, 19); gsub(/[^0-9]/, "", t) } t >= since' "$source" >> "$file.lines" || return 1
+	done
 }
 
 client_stopped() {
@@ -303,8 +335,26 @@ stop)
 	fi
 	;;
 remove)
-	if pidof collector >/dev/null; then exit 1; fi
+	case "$id" in
+	mesh-*) ;;
+	*) if pidof collector >/dev/null; then exit 1; fi ;;
+	esac
 	rm -f "$file"
+	;;
+meshlog)
+	if [ ! -e "$file" ]; then
+		attempts=0
+		until logs="$(mesh_logs)" && filter_mesh_logs "$logs" && [ "$(mesh_logs)" = "$logs" ]; do
+			attempts="$((attempts + 1))"
+			if [ "$attempts" -ge 3 ]; then
+				rm -f "$file.raw" "$file.lines"
+				exit 1
+			fi
+		done
+		sort "$file.lines" > "$file.partial"
+		rm -f "$file.raw" "$file.lines"
+		mv "$file.partial" "$file"
+	fi
 	;;
 cut)
 	cut_log="cut-$id-$node"

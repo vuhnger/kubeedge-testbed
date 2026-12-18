@@ -4,6 +4,9 @@ DELETE FROM records WHERE run = getvariable('run');
 INSERT INTO records
 SELECT getvariable('run'), parse_filename(filename, true), ordinality, json
 FROM read_ndjson_objects(getvariable('files'), filename = true) WITH ORDINALITY;
+INSERT INTO records
+SELECT getvariable('run'), parse_filename(filename, true), generate_subscripts(lines, 1), to_json(unnest(lines))
+FROM (SELECT filename, string_split(rtrim(content, chr(10)), chr(10)) AS lines FROM read_text(getvariable('meshes')) WHERE content <> '');
 
 CREATE TABLE IF NOT EXISTS run_files(run VARCHAR, name VARCHAR, payload JSON);
 DELETE FROM run_files WHERE run = getvariable('run');

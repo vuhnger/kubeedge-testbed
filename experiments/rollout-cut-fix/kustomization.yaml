@@ -1,0 +1,23 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../rollout-cut-diagnostic
+patches:
+  - target:
+      kind: Campaign
+      name: rollout-cut-diagnostic
+    patch: |-
+      - op: replace
+        path: /metadata/name
+        value: rollout-cut-fix
+      - op: replace
+        path: /spec/variants
+        value:
+          - name: deployment-150s
+            cut: 150s
+            workload:
+              configMap: web-deployment
+          - name: daemonset-150s
+            cut: 150s
+            workload:
+              configMap: web-daemonset
