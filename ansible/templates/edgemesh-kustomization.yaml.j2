@@ -11,8 +11,16 @@ resources:
 images:
   - name: kubeedge/edgemesh-agent
     newName: registry.cloud:5000/edgemesh-agent
-    newTag: {{ images['edgemesh-agent'] }}
+    newTag: {{ edgemesh_tag | default(images['edgemesh-agent']) }}
 patches:
+  - target:
+      kind: DaemonSet
+      name: edgemesh-agent
+    patch: |
+      - op: add
+        path: /spec/template/spec/containers/0/args
+        value:
+          - --v=1
   - patch: |
       apiVersion: v1
       kind: ConfigMap

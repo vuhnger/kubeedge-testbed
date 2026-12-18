@@ -65,6 +65,7 @@ func TestCampaignAdmission(t *testing.T) {
 		"unknown-recorder":               {"record": []any{"other"}},
 		"negative-wait":                  {"run": []any{map[string]any{"wait": "-1s"}}},
 		"zero-wait":                      {"run": []any{map[string]any{"wait": "0s"}}},
+		"negative-cut":                   {"variants": []any{map[string]any{"name": "cut", "cut": "-1s"}}},
 		"empty":                          {"run": []any{}},
 		"negative":                       {"repetitions": int64(-1)},
 	} {
@@ -100,6 +101,12 @@ func TestCampaignAdmission(t *testing.T) {
 		if err := api.Create(t.Context(), incomplete, client.FieldValidation("Strict")); err == nil {
 			t.Errorf("accepted invalid calibration input %s", field)
 		}
+	}
+	control := rolloutCampaign(t)
+	control.SetName("rollout-control")
+	control.Object["spec"].(map[string]any)["variants"].([]any)[0].(map[string]any)["cut"] = "0s"
+	if err := api.Create(t.Context(), control, client.FieldValidation("Strict")); err != nil {
+		t.Fatal(err)
 	}
 	pilot := rolloutCampaign(t)
 	pilot.SetName("rollout-pilot-calibration")

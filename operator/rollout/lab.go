@@ -99,8 +99,11 @@ func (l *Lab) cut(ctx context.Context, a engine.Attempt) error {
 			continue
 		}
 		length, err := time.ParseDuration(v.Cut)
-		if err != nil || length <= 0 {
+		if err != nil || length < 0 {
 			return fmt.Errorf("variant %s has no cut length", v.Name)
+		}
+		if length == 0 {
+			return nil
 		}
 		return l.Cut(ctx, a, length)
 	}

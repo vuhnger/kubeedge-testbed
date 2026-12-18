@@ -1,0 +1,37 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../rollout-cut-pilot
+patches:
+  - target:
+      kind: Campaign
+      name: rollout-cut-pilot
+    patch: |-
+      - op: replace
+        path: /metadata/name
+        value: rollout-cut-diagnostic
+      - op: replace
+        path: /spec/repetitions
+        value: 10
+      - op: replace
+        path: /spec/variants
+        value:
+          - name: deployment-150s
+            cut: 150s
+            workload:
+              configMap: web-deployment
+          - name: deployment-control
+            cut: 0s
+            workload:
+              configMap: web-deployment
+          - name: daemonset-150s
+            cut: 150s
+            workload:
+              configMap: web-daemonset
+          - name: daemonset-control
+            cut: 0s
+            workload:
+              configMap: web-daemonset
+      - op: add
+        path: /spec/record/-
+        value: edgemesh
