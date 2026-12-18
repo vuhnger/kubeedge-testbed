@@ -111,6 +111,8 @@ kubectl get campaign rollout-cut-diagnostic -w
 
 [The diagnostic campaign](experiments/rollout-cut-diagnostic/kustomization.yaml) runs ten 150 s cuts and ten controls per controller. A control sets `cut: 0s`, so the cut step does nothing. The `edgemesh` recorder copies each router's EdgeMesh log from the start of the run and loads it into the `mesh` view. Each request EdgeMesh forwards logs one dial with the target pod and node. A failed dial logs the endpoint and the error. EdgeMesh runs with `--v=1`, so it also logs each endpoint list it applies.
 
+The `outages` view groups each client's consecutive failed requests and gives their start relative to the patch and to the restore. The `stalls` view lists every gap of more than 5 s between EdgeMesh dials on a router during a run, with the failed dials in it. A stall that lasts past the end of the log is `open`.
+
 [The fix campaign](experiments/rollout-cut-fix/kustomization.yaml) repeats the cut variants with the EdgeMesh build in [`edgemesh/`](edgemesh/Dockerfile). [The patch](edgemesh/dial.patch) dials each connection in its own goroutine and bounds every dial, so a dial to a deleted pod no longer stops the proxy from accepting other connections. Build the image on the Mac, load it into the registry and install it before the campaign:
 
 ```sh

@@ -133,6 +133,9 @@ func (s Spec) validateRun() error {
 	if cut != slices.Contains(s.Record, "cut") {
 		return errors.New("cut step and cut recorder must be used together")
 	}
+	if slices.Contains(s.Record, "edgemesh") && !slices.Contains(s.Record, "api") {
+		return errors.New("the edgemesh recorder needs the api recorder")
+	}
 	for _, v := range s.Variants {
 		length, err := time.ParseDuration(v.Cut)
 		invalidLength := cut && (err != nil || length < 0 || length > 10*time.Minute || length%time.Second != 0)

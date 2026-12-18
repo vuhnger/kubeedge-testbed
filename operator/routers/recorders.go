@@ -235,10 +235,7 @@ func load(ctx context.Context, folder, run string) error {
 		failures = append(failures, importSQL(ctx, folder, "load.sql", vars+"SET VARIABLE collector_files=["+strings.Join(collectors, ",")+"];"))
 	}
 	if len(observations) > 0 {
-		failures = append(failures, loadMeasurements(ctx, folder, vars, observations, snapshots))
-	}
-	if len(meshes) > 0 {
-		failures = append(failures, importSQL(ctx, folder, "mesh.sql", vars+"SET VARIABLE mesh_files=["+strings.Join(meshes, ",")+"];"))
+		failures = append(failures, loadMeasurements(ctx, folder, vars, observations, meshes, snapshots))
 	}
 	if err := errors.Join(failures...); err != nil {
 		return err
@@ -306,12 +303,12 @@ func importSQL(ctx context.Context, folder, script, variables string) error {
 	return nil
 }
 
-func loadMeasurements(ctx context.Context, folder, vars string, files, snapshots []string) error {
+func loadMeasurements(ctx context.Context, folder, vars string, files, meshes, snapshots []string) error {
 	var paths []string
 	for _, path := range snapshots {
 		paths = append(paths, quoteSQL(path))
 	}
-	vars += fmt.Sprintf("SET VARIABLE files=[%s]; SET VARIABLE snapshots=[%s]::VARCHAR[];", strings.Join(files, ","), strings.Join(paths, ","))
+	vars += fmt.Sprintf("SET VARIABLE files=[%s]; SET VARIABLE meshes=[%s]::VARCHAR[]; SET VARIABLE snapshots=[%s]::VARCHAR[];", strings.Join(files, ","), strings.Join(meshes, ","), strings.Join(paths, ","))
 	if err := importSQL(ctx, folder, "measure.sql", vars); err != nil {
 		return err
 	}

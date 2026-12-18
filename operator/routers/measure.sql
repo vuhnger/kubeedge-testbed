@@ -4,6 +4,9 @@ DELETE FROM records WHERE run = getvariable('run');
 INSERT INTO records
 SELECT getvariable('run'), parse_filename(filename, true), ordinality, json
 FROM read_ndjson_objects(getvariable('files'), filename = true) WITH ORDINALITY;
+INSERT INTO records
+SELECT getvariable('run'), parse_filename(filename, true), generate_subscripts(lines, 1), to_json(unnest(lines))
+FROM (SELECT filename, string_split(rtrim(content, chr(10)), chr(10)) AS lines FROM read_text(getvariable('meshes')) WHERE content <> '');
 
 CREATE TABLE IF NOT EXISTS run_files(run VARCHAR, name VARCHAR, payload JSON);
 DELETE FROM run_files WHERE run = getvariable('run');
@@ -24,6 +27,21 @@ SELECT run, payload->>'client' AS client, (payload->>'seq')::BIGINT AS seq,
        (payload->>'lag_ms')::DOUBLE AS lag_ms, (payload->>'latency_ms')::DOUBLE AS latency_ms,
        payload->>'version' AS version, payload->>'node' AS node, payload->>'error' AS error
 FROM records WHERE starts_with(source, 'client-') AND (payload->>'final') IS NULL;
+
+CREATE OR REPLACE VIEW mesh AS
+SELECT run, substr(source, 10) AS node, line, regexp_extract(text, '^(\S+) ', 1)::TIMESTAMP_NS AS logged,
+       CASE WHEN text LIKE '%] Dial legacy network between %' THEN 'local'
+            WHEN text LIKE '%] Dial libp2p network between %' THEN 'tunnel'
+            WHEN text LIKE '%"Dial failed"%' THEN 'failed'
+            WHEN text LIKE '%"Couldn''t find an endpoint for service"%' THEN 'missing'
+            WHEN text LIKE '%Setting endpoints%' THEN 'endpoints' END AS event,
+       coalesce(nullif(regexp_extract(text, 'between (\S+) - \{', 1), ''), nullif(regexp_extract(text, 'endpoint:="[^:"]*:([^:"]+):', 1), '')) AS pod,
+       coalesce(nullif(regexp_extract(text, ' - \{\w+ (\S+) ', 1), ''), nullif(regexp_extract(text, 'endpoint:="([^:"]+):', 1), '')) AS target,
+       nullif(regexp_extract(text, ' (?:servicePortName|service)="([^"]*)"', 1), '') AS service,
+       nullif(regexp_extract(text, ' endpoints=(\[[^\]]*\])', 1), '') AS endpoints,
+       nullif(regexp_extract(text, ' err="([^"]*)"', 1), '') AS error,
+       text
+FROM (SELECT run, source, line, payload->>'$' AS text FROM records WHERE starts_with(source, 'edgemesh-'));
 
 CREATE OR REPLACE VIEW counts AS
 SELECT run, payload->>'client' AS client, (payload->>'slots')::BIGINT AS slots,

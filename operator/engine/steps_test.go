@@ -43,6 +43,18 @@ func TestSpec_Validate(t *testing.T) {
 	}
 }
 
+func TestMeshRecorder(t *testing.T) {
+	spec := rollout()
+	spec.Record = append(spec.Record, "edgemesh")
+	if err := spec.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	idle := engine.Spec{Record: []string{"edgemesh"}, Run: []engine.StepSpec{{Wait: "1s"}}}
+	if idle.Validate() == nil {
+		t.Fatal("accepted edgemesh without api")
+	}
+}
+
 func TestCut(t *testing.T) {
 	withCut := func(cut string, position int) engine.Spec {
 		spec := rollout()
