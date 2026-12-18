@@ -75,7 +75,7 @@ func (*disconnected) Collect(context.Context, engine.Attempt) error {
 	return engine.Unaccounted{Err: context.DeadlineExceeded}
 }
 
-func TestRunner_Run(t *testing.T) {
+func TestCampaignScheduling(t *testing.T) {
 	t.Run("campaign order", func(t *testing.T) {
 		var first []string
 		for range 2 {
@@ -106,6 +106,22 @@ func TestRunner_Run(t *testing.T) {
 		}
 	})
 
+	t.Run("invalid campaign", func(t *testing.T) {
+		routers := &lab{}
+		runner := engine.Runner{Folder: t.TempDir(), Lab: routers}
+		bad := campaign()
+		bad.Run = nil
+		if _, err := runner.Run(t.Context(), bad); err == nil {
+			t.Fatal("accepted no steps")
+		}
+		status, err := runner.Run(t.Context(), campaign())
+		if err != nil || status.Valid != 4 || len(routers.attempts) != 4 {
+			t.Fatalf("%+v %v", status, err)
+		}
+	})
+}
+
+func TestCampaignRecovery(t *testing.T) {
 	t.Run("restart during collection", func(t *testing.T) {
 		routers := &lab{}
 		ctx, stop := context.WithCancel(t.Context())
@@ -160,49 +176,6 @@ func TestRunner_Run(t *testing.T) {
 		}
 	})
 
-	t.Run("recorder failure limit", func(t *testing.T) {
-		routers := &failingLab{}
-		spec := campaign()
-		spec.ReplaceInvalid = true
-		runner := engine.Runner{Folder: t.TempDir(), Lab: routers}
-		for range 2 {
-			status, err := runner.Run(t.Context(), spec)
-			if err != nil || status.Phase != "Blocked" || status.Valid != 0 || status.Invalid != 3 || len(routers.attempts) != 3 || routers.closed != 1 || status.Cause == "" {
-				t.Fatalf("%+v %+v %v", status, routers, err)
-			}
-		}
-	})
-
-	t.Run("lost router", func(t *testing.T) {
-		routers := &unavailableRouter{}
-		spec := campaign()
-		spec.Repetitions = 1
-		spec.ReplaceInvalid = true
-		runner := engine.Runner{Folder: t.TempDir(), Lab: routers}
-		status, err := runner.Run(t.Context(), spec)
-		if err == nil || status.Phase != "Collecting" || len(routers.attempts) != 1 {
-			t.Fatalf("%+v %+v %v", status, routers, err)
-		}
-		status, err = runner.Run(t.Context(), spec)
-		if err != nil || status.Phase != "Done" || status.Valid != 2 || status.Invalid != 1 || len(routers.attempts) != 3 || routers.collections != 4 {
-			t.Fatalf("%+v %+v %v", status, routers, err)
-		}
-	})
-
-	t.Run("invalid campaign", func(t *testing.T) {
-		routers := &lab{}
-		runner := engine.Runner{Folder: t.TempDir(), Lab: routers}
-		bad := campaign()
-		bad.Run = nil
-		if _, err := runner.Run(t.Context(), bad); err == nil {
-			t.Fatal("accepted no steps")
-		}
-		status, err := runner.Run(t.Context(), campaign())
-		if err != nil || status.Valid != 4 || len(routers.attempts) != 4 {
-			t.Fatalf("%+v %v", status, err)
-		}
-	})
-
 	t.Run("interrupted window", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		spec := campaign()
@@ -225,6 +198,37 @@ func TestRunner_Run(t *testing.T) {
 		}
 	})
 
+	t.Run("lost router", func(t *testing.T) {
+		routers := &unavailableRouter{}
+		spec := campaign()
+		spec.Repetitions = 1
+		spec.ReplaceInvalid = true
+		runner := engine.Runner{Folder: t.TempDir(), Lab: routers}
+		status, err := runner.Run(t.Context(), spec)
+		if err == nil || status.Phase != "Collecting" || len(routers.attempts) != 1 {
+			t.Fatalf("%+v %+v %v", status, routers, err)
+		}
+		status, err = runner.Run(t.Context(), spec)
+		if err != nil || status.Phase != "Done" || status.Valid != 2 || status.Invalid != 1 || len(routers.attempts) != 3 || routers.collections != 4 {
+			t.Fatalf("%+v %+v %v", status, routers, err)
+		}
+	})
+}
+
+func TestCampaignOutage(t *testing.T) {
+	t.Run("recorder failure limit", func(t *testing.T) {
+		routers := &failingLab{}
+		spec := campaign()
+		spec.ReplaceInvalid = true
+		runner := engine.Runner{Folder: t.TempDir(), Lab: routers}
+		for range 2 {
+			status, err := runner.Run(t.Context(), spec)
+			if err != nil || status.Phase != "Blocked" || status.Valid != 0 || status.Invalid != 3 || len(routers.attempts) != 3 || routers.closed != 1 || status.Cause == "" {
+				t.Fatalf("%+v %+v %v", status, routers, err)
+			}
+		}
+	})
+
 	t.Run("unchanged outage", func(t *testing.T) {
 		runner := engine.Runner{Folder: t.TempDir(), Lab: &disconnected{}}
 		entries := 0
@@ -243,7 +247,9 @@ func TestRunner_Run(t *testing.T) {
 			entries = len(files)
 		}
 	})
+}
 
+func TestRolloutAccounting(t *testing.T) {
 	t.Run("non convergence", func(t *testing.T) {
 		l := &rolloutLab{}
 		runner := engine.Runner{Folder: t.TempDir(), Lab: l}

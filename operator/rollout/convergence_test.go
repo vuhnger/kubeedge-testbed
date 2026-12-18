@@ -16,7 +16,7 @@ func webPod(node, image string, ready bool) *v1.Pod {
 	return p
 }
 
-func TestConvergence_observe(t *testing.T) {
+func TestConvergence(t *testing.T) {
 	t.Run("first convergence", func(t *testing.T) {
 		t0 := time.Now()
 		c := newConvergence([]string{"a", "b"}, "old", "new", "campaign")
