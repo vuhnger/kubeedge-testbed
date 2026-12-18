@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vuhnger/kubeedge-testbed/operator/engine"
 	"github.com/vuhnger/kubeedge-testbed/operator/routers"
@@ -62,7 +63,7 @@ func (r *router) execute(ctx context.Context, script string) ([]byte, error) {
 		return nil, err
 	}
 	action := script
-	script = strings.NewReplacer("/root/measure", ".", "/etc/init.d/", "./", "/proc/sys/kernel/random/", "./", "/proc/sys/kernel/", "./", "/proc/net/tcp", "./tcp", "/usr/bin/collector", "./collector", "/usr/bin/edgecore", "./edgecore").Replace(string(wrapper))
+	script = strings.NewReplacer("/root/measure", ".", "/etc/init.d/", "./", "/proc/sys/kernel/random/", "./", "/proc/sys/kernel/", "./", "/proc/net/tcp", "./tcp", "/usr/bin/collector", "./collector", "/usr/bin/edgecore", "./edgecore", "/root/log/pods", "./pods").Replace(string(wrapper))
 	cmd := exec.CommandContext(ctx, "sh", "-c", script)
 	cmd.Dir = r.root
 	cmd.Env = append(os.Environ(), "SSH_ORIGINAL_COMMAND="+action, "PATH="+r.root+":"+os.Getenv("PATH"))
@@ -86,10 +87,19 @@ func TestLab_Collect(t *testing.T) {
 	t.Run("campaign copy", func(t *testing.T) {
 		folder := t.TempDir()
 		nodes := map[string]routers.Router{}
+		future := time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano) + " stderr F I1218 1 loadbalancer.go:954] Dial legacy network between web-a - {tcp edge-1 10.244.1.6:8080}\n"
 		for _, name := range []string{"edge-1", "edge-2", "edge-3"} {
-			nodes[name] = newRouter(t, name)
+			node := newRouter(t, name)
+			dir := filepath.Join(node.root, "pods", "kubeedge_edgemesh-agent-a_1", "edgemesh-agent")
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "0.log"), []byte("2026-12-01T00:00:00Z stderr F old\n"+future), 0600); err != nil {
+				t.Fatal(err)
+			}
+			nodes[name] = node
 		}
-		spec := engine.Spec{Repetitions: 2, Record: []string{"edgecore", "resources"}, Run: []engine.StepSpec{{Wait: "1ms"}}}
+		spec := engine.Spec{Repetitions: 2, Record: []string{"edgecore", "resources", "edgemesh"}, Run: []engine.StepSpec{{Wait: "1ms"}}}
 		lab := routers.NewLab(folder, "uid", spec.Record, nodes)
 		runner := engine.Runner{Folder: folder, Lab: lab}
 		status, err := runner.Run(t.Context(), spec)
@@ -106,10 +116,17 @@ func TestLab_Collect(t *testing.T) {
 				if err != nil || string(log) != "recording "+run+"\n" {
 					t.Fatalf("%s %s: %q %v", name, run, log, err)
 				}
+				mesh, err := os.ReadFile(filepath.Join(folder, run, "edgemesh-"+name+".log"))
+				if err != nil || string(mesh) != future {
+					t.Fatalf("%s %s mesh: %q %v", name, run, mesh, err)
+				}
+				if _, err := os.Stat(filepath.Join(node.(*router).root, "mesh-"+run+"-"+name+".log")); !os.IsNotExist(err) {
+					t.Fatalf("%s %s: mesh log left on router", name, run)
+				}
 			}
 		}
-		rows, err := exec.Command("duckdb", "-no-agent", "-csv", "-noheader", filepath.Join(folder, "campaign.duckdb"), "select count(*), count(distinct run), count(distinct node) from collector").CombinedOutput()
-		if err != nil || strings.TrimSpace(string(rows)) != "6,2,3" {
+		rows, err := exec.Command("duckdb", "-no-agent", "-csv", "-noheader", filepath.Join(folder, "campaign.duckdb"), "select count(*), count(distinct run), count(distinct node) from collector union all select count(*), count(distinct run), count(distinct node) from mesh").CombinedOutput()
+		if err != nil || strings.TrimSpace(string(rows)) != "6,2,3\n6,2,3" {
 			t.Fatalf("%s %v", rows, err)
 		}
 	})

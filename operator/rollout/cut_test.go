@@ -42,6 +42,7 @@ func TestCut(t *testing.T) {
 	lab := Lab{Cut: routerLab.Cut, Spec: engine.Spec{Variants: []engine.Variant{
 		{Name: "deployment-150s", Cut: "150s"},
 		{Name: "deployment"},
+		{Name: "deployment-control", Cut: "0s"},
 	}}}
 	cut := engine.StepSpec{Cut: &engine.Cut{}}
 	if _, err := lab.RunStep(t.Context(), engine.Attempt{Number: 4, Variant: "deployment-150s"}, cut); err != nil {
@@ -55,5 +56,8 @@ func TestCut(t *testing.T) {
 	log.commands = nil
 	if _, err := lab.RunStep(t.Context(), engine.Attempt{Number: 5, Variant: "deployment"}, cut); err == nil || len(log.commands) > 0 {
 		t.Fatalf("cut a variant without length: %v %q", err, log.commands)
+	}
+	if _, err := lab.RunStep(t.Context(), engine.Attempt{Number: 6, Variant: "deployment-control"}, cut); err != nil || len(log.commands) > 0 {
+		t.Fatalf("cut a control: %v %q", err, log.commands)
 	}
 }

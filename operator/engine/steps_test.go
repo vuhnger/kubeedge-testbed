@@ -51,14 +51,16 @@ func TestCut(t *testing.T) {
 		spec.Run = append(spec.Run[:position], append([]engine.StepSpec{{Cut: &engine.Cut{}}}, spec.Run[position:]...)...)
 		return spec
 	}
-	if err := withCut("150s", 3).Validate(); err != nil {
-		t.Fatal(err)
+	for _, length := range []string{"150s", "0s"} {
+		if err := withCut(length, 3).Validate(); err != nil {
+			t.Fatal(length, err)
+		}
 	}
 	unrecorded := withCut("150s", 3)
 	unrecorded.Record = []string{"api"}
 	for name, spec := range map[string]engine.Spec{
 		"no cut recorder":   unrecorded,
-		"zero length":       withCut("0s", 3),
+		"negative length":   withCut("-1s", 3),
 		"partial second":    withCut("1500ms", 3),
 		"over ten minutes":  withCut("601s", 3),
 		"missing length":    withCut("", 3),

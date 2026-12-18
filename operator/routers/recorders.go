@@ -28,6 +28,34 @@ var scripts embed.FS
 type edgecore struct{}
 type resources struct{}
 type cutTimes struct{}
+type meshLog struct{}
+
+const meshSince = "20060102150405"
+
+func (meshLog) start(_ context.Context, r recording) error {
+	return engine.WriteFile(r.path("mesh-since"), []byte(time.Now().UTC().Format(meshSince)))
+}
+
+func (meshLog) collect(ctx context.Context, r recording) error {
+	since, err := os.ReadFile(r.path("mesh-since"))
+	if err != nil {
+		return err
+	}
+	if _, err := time.Parse(meshSince, string(since)); err != nil {
+		return fmt.Errorf("invalid mesh log start %q", since)
+	}
+	if _, err := r.Command(ctx, "meshlog "+r.run+" "+string(since)); err != nil {
+		return err
+	}
+	local := r.path("edgemesh") + ".log"
+	if err := r.fetch(ctx, "mesh-"+r.run, 0, local); err != nil {
+		return err
+	}
+	if _, err := r.Command(ctx, "remove mesh-"+r.run); err != nil {
+		return engine.Unaccounted{Err: err}
+	}
+	return engine.WriteFile(local+".verified", nil)
+}
 
 func (cutTimes) start(context.Context, recording) error { return nil }
 
@@ -166,10 +194,12 @@ func alreadyLoaded(database string, files []string) bool {
 	return err == nil && os.SameFile(info, last.database) && info.Size() == last.database.Size() && info.ModTime().Equal(last.database.ModTime())
 }
 
-func verifiedFiles(dir string, markers []string) (collectors, observations []string) {
+func verifiedFiles(dir string, markers []string) (collectors, observations, meshes []string) {
 	for _, path := range markers {
 		name := filepath.Base(path)
 		switch {
+		case strings.HasPrefix(name, "edgemesh-"):
+			meshes = append(meshes, quoteSQL(strings.TrimSuffix(path, ".verified")))
 		case name == "api.verified":
 			for _, stream := range []string{"nodes", "pods", "events"} {
 				observations = append(observations, quoteSQL(filepath.Join(dir, stream+".jsonl")))
@@ -180,7 +210,7 @@ func verifiedFiles(dir string, markers []string) (collectors, observations []str
 			collectors = append(collectors, quoteSQL(strings.TrimSuffix(path, ".verified")))
 		}
 	}
-	return collectors, observations
+	return collectors, observations, meshes
 }
 
 func load(ctx context.Context, folder, run string) error {
@@ -198,7 +228,7 @@ func load(ctx context.Context, folder, run string) error {
 	if alreadyLoaded(database, files) {
 		return nil
 	}
-	collectors, observations := verifiedFiles(dir, markers)
+	collectors, observations, meshes := verifiedFiles(dir, markers)
 	vars := "SET VARIABLE run=" + quoteSQL(run) + ";\n"
 	var failures []error
 	if len(collectors) > 0 {
@@ -206,6 +236,9 @@ func load(ctx context.Context, folder, run string) error {
 	}
 	if len(observations) > 0 {
 		failures = append(failures, loadMeasurements(ctx, folder, vars, observations, snapshots))
+	}
+	if len(meshes) > 0 {
+		failures = append(failures, importSQL(ctx, folder, "mesh.sql", vars+"SET VARIABLE mesh_files=["+strings.Join(meshes, ",")+"];"))
 	}
 	if err := errors.Join(failures...); err != nil {
 		return err

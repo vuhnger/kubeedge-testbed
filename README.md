@@ -101,6 +101,28 @@ kubectl get campaign rollout-cut-pilot -w
 
 To restore a router by hand, run `nft delete table inet testbed-cut` on it.
 
+### Cut diagnostic and fix
+
+```sh
+cloud/dashboard up
+kubectl apply -k experiments/rollout-cut-diagnostic
+kubectl get campaign rollout-cut-diagnostic -w
+```
+
+[The diagnostic campaign](experiments/rollout-cut-diagnostic/kustomization.yaml) runs ten 150 s cuts and ten controls per controller. A control sets `cut: 0s`, so the cut step does nothing. The `edgemesh` recorder copies each router's EdgeMesh log from the start of the run and loads it into the `mesh` view. Each request EdgeMesh forwards logs one dial with the target pod and node. A failed dial logs the endpoint and the error. EdgeMesh runs with `--v=1`, so it also logs each endpoint list it applies.
+
+[The fix campaign](experiments/rollout-cut-fix/kustomization.yaml) repeats the cut variants with the EdgeMesh build in [`edgemesh/`](edgemesh/Dockerfile). [The patch](edgemesh/dial.patch) dials each connection in its own goroutine and bounds every dial, so a dial to a deleted pod no longer stops the proxy from accepting other connections. Build the image on the Mac, load it into the registry and install it before the campaign:
+
+```sh
+docker buildx create --name testbed-oci --driver docker-container
+docker buildx build --builder testbed-oci --platform linux/amd64,linux/arm64 --output type=oci,dest=edgemesh-dial.tar edgemesh
+scp edgemesh-dial.tar root@100.75.126.113:
+ssh root@100.75.126.113 skopeo copy --all --dest-tls-verify=false oci-archive:edgemesh-dial.tar docker://localhost:5000/edgemesh-agent:v1.17.0-dial
+cd ansible && uv run ansible-playbook cloud.yaml -e edgemesh_tag=v1.17.0-dial
+```
+
+Run `cloud.yaml` without `-e` to return to the release.
+
 ### Headlamp
 
 To view campaigns in Headlamp, forward the service through SSH and sign in with a short-lived viewer token. Run these commands on the Mac in separate terminals and open http://localhost:4466.

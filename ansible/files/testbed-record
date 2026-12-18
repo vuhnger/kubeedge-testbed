@@ -58,6 +58,12 @@ cut)
 	[ "$offset" -gt 0 ] && [ "$offset" -le 600 ] || exit 2
 	[ -z "$length" ] || exit 2
 	;;
+meshlog)
+	run_id
+	number "$offset"
+	[ "${#offset}" -eq 14 ] || exit 2
+	[ -z "$length" ] || exit 2
+	;;
 describe|copy)
 	[ "$id" = edgecore ] || run_id
 	number "$offset"
@@ -178,7 +184,12 @@ client-*)
 	case "$action" in describe|copy|remove) ;; *) exit 2 ;; esac
 	file="client/$id-$node.jsonl"
 	;;
+mesh-*)
+	case "$action" in describe|copy|remove) ;; *) exit 2 ;; esac
+	file="$id-$node.log"
+	;;
 esac
+[ "$action" != meshlog ] || file="mesh-$id-$node.log"
 
 # Sets web_ref to a stored tag or digest of the web image that evict removes.
 find_stored_web_ref() {
@@ -303,8 +314,27 @@ stop)
 	fi
 	;;
 remove)
-	if pidof collector >/dev/null; then exit 1; fi
+	case "$id" in
+	mesh-*) ;;
+	*) if pidof collector >/dev/null; then exit 1; fi ;;
+	esac
 	rm -f "$file"
+	;;
+meshlog)
+	if [ ! -e "$file" ]; then
+		: > "$file.lines"
+		for log in /root/log/pods/kubeedge_edgemesh-agent-*/edgemesh-agent/*; do
+			[ -f "$log" ] || continue
+			case "$log" in
+			*.gz) gzip -dc "$log" > "$file.raw" ;;
+			*) cat "$log" > "$file.raw" ;;
+			esac
+			awk -v since="$offset" '{ t = substr($1, 1, 19); gsub(/[^0-9]/, "", t) } t >= since' "$file.raw" >> "$file.lines"
+		done
+		sort "$file.lines" > "$file.partial"
+		rm -f "$file.raw" "$file.lines"
+		mv "$file.partial" "$file"
+	fi
 	;;
 cut)
 	cut_log="cut-$id-$node"

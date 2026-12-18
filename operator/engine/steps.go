@@ -135,10 +135,10 @@ func (s Spec) validateRun() error {
 	}
 	for _, v := range s.Variants {
 		length, err := time.ParseDuration(v.Cut)
-		invalidLength := cut && (err != nil || length <= 0 || length > 10*time.Minute || length%time.Second != 0)
+		invalidLength := cut && (err != nil || length < 0 || length > 10*time.Minute || length%time.Second != 0)
 		unexpectedLength := !cut && v.Cut != ""
 		if invalidLength || unexpectedLength {
-			return fmt.Errorf("variant %s: give a cut length of whole seconds up to 10m exactly when the run has a cut step", v.Name)
+			return fmt.Errorf("variant %s: give a cut length of whole seconds up to 10m, or 0s for no cut, exactly when the run has a cut step", v.Name)
 		}
 	}
 	if deployed {

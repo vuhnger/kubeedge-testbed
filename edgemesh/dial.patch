@@ -1,0 +1,95 @@
+diff --git a/pkg/loadbalancer/loadbalancer.go b/pkg/loadbalancer/loadbalancer.go
+index a1d78bf..2f68148 100644
+--- a/pkg/loadbalancer/loadbalancer.go
++++ b/pkg/loadbalancer/loadbalancer.go
+@@ -912,7 +912,7 @@ func (lb *LoadBalancer) TryConnectEndpoints(service proxy.ServicePortName, srcAd
+ 		}
+ 		klog.V(3).InfoS("Mapped service to endpoint", "service", service, "endpoint", endpoint)
+ 		// NOTE: outConn can be a net.Conn(golang) or network.Stream(libp2p)
+-		outConn, err := lb.dialEndpoint(protocol, endpoint)
++		outConn, err := lb.dialEndpoint(protocol, endpoint, dialTimeout)
+ 		if err != nil {
+ 			if netutil.IsTooManyFDsError(err) {
+ 				panic("Dial failed: " + err.Error())
+@@ -937,7 +937,7 @@ func (lb *LoadBalancer) TryConnectEndpoints(service proxy.ServicePortName, srcAd
+ }
+ 
+ // dialEndpoint If the endpoint contains node name then try to dial stream conn or try to dial net conn.
+-func (lb *LoadBalancer) dialEndpoint(protocol, endpoint string) (net.Conn, error) {
++func (lb *LoadBalancer) dialEndpoint(protocol, endpoint string, timeout time.Duration) (net.Conn, error) {
+ 	targetNode, targetPod, targetIP, targetPort, ok := parseEndpoint(endpoint)
+ 	if !ok {
+ 		return nil, fmt.Errorf("invalid endpoint %s", endpoint)
+@@ -947,7 +947,7 @@ func (lb *LoadBalancer) dialEndpoint(protocol, endpoint string) (net.Conn, error
+ 	case defaults.EmptyNodeName, lb.Config.NodeName:
+ 		// TODO: This could spin up a new goroutine to make the outbound connection,
+ 		// and keep accepting inbound traffic.
+-		outConn, err := net.Dial(protocol, net.JoinHostPort(targetIP, targetPort))
++		outConn, err := net.DialTimeout(protocol, net.JoinHostPort(targetIP, targetPort), timeout)
+ 		if err != nil {
+ 			return nil, err
+ 		}
+diff --git a/pkg/proxy/proxysocket.go b/pkg/proxy/proxysocket.go
+index 3477689..c77db34 100644
+--- a/pkg/proxy/proxysocket.go
++++ b/pkg/proxy/proxysocket.go
+@@ -93,17 +93,18 @@ func (tcp *tcpProxySocket) ProxyLoop(service proxy.ServicePortName, myInfo *user
+ 			continue
+ 		}
+ 		klog.V(3).InfoS("Accepted TCP connection from remote", "remoteAddress", inConn.RemoteAddr(), "localAddress", inConn.LocalAddr())
+-		outConn, err := internalLoadBalancer.TryConnectEndpoints(service, inConn.RemoteAddr(), "tcp", inConn, nil)
+-		if err != nil {
+-			klog.ErrorS(err, "Failed to connect to balancer")
+-			err = inConn.Close()
++		go func(inConn net.Conn) {
++			outConn, err := internalLoadBalancer.TryConnectEndpoints(service, inConn.RemoteAddr(), "tcp", inConn, nil)
+ 			if err != nil {
+-				klog.ErrorS(err, "close error")
++				klog.ErrorS(err, "Failed to connect to balancer")
++				err = inConn.Close()
++				if err != nil {
++					klog.ErrorS(err, "close error")
++				}
++				return
+ 			}
+-			continue
+-		}
+-		// Spin up an async copy loop.
+-		go netutil.ProxyConn(inConn, outConn)
++			netutil.ProxyConn(inConn, outConn)
++		}(inConn)
+ 	}
+ }
+ 
+diff --git a/pkg/tunnel/tunnel.go b/pkg/tunnel/tunnel.go
+index fcabf70..79ae63a 100644
+--- a/pkg/tunnel/tunnel.go
++++ b/pkg/tunnel/tunnel.go
+@@ -6,6 +6,7 @@ import (
+ 	"io/ioutil"
+ 	"net"
+ 	"net/http"
++	"strconv"
+ 	"sync"
+ 	"time"
+ 
+@@ -45,6 +46,7 @@ const (
+ 
+ 	DailRetryTime = 3
+ 	DailSleepTime = 500 * time.Microsecond
++	DialTimeout   = time.Second
+ 
+ 	RetryTime     = 3
+ 	RetryInterval = 2 * time.Second
+@@ -391,10 +393,7 @@ func tryDialEndpoint(protocol, ip string, port int) (conn net.Conn, err error) {
+ 	switch protocol {
+ 	case TCP:
+ 		for i := 0; i < DailRetryTime; i++ {
+-			conn, err = net.DialTCP(TCP, nil, &net.TCPAddr{
+-				IP:   net.ParseIP(ip),
+-				Port: port,
+-			})
++			conn, err = net.DialTimeout(TCP, net.JoinHostPort(ip, strconv.Itoa(port)), DialTimeout)
+ 			if err == nil {
+ 				return conn, nil
+ 			}
