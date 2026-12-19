@@ -1,0 +1,54 @@
+#!/bin/sh
+set -eu
+
+repo="$(cd "$(dirname "$0")/../.." && pwd)"
+work="$(mktemp -d "${TMPDIR:-/tmp}/reach.XXXXXX")"
+trap 'rm -rf "${work}"' EXIT
+
+fail() {
+	echo "reach: $1" >&2
+	exit 1
+}
+
+mkdir "${work}/bin"
+echo edge-1 > "${work}/hostname"
+sed -e "s|/root/measure|${work}|g" -e "s|/proc/sys/kernel/hostname|${work}/hostname|g" \
+	"${repo}/ansible/files/testbed-record" > "${work}/testbed-record"
+cat > "${work}/bin/iptables-save" <<END
+#!/bin/sh
+cat "${work}/nat"
+END
+cat > "${work}/bin/curl" <<END
+#!/bin/sh
+echo "\$@" > "${work}/curl-args"
+exit "\$(cat "${work}/curl-exit")"
+END
+chmod 755 "${work}/bin/iptables-save" "${work}/bin/curl"
+
+dns='-A KUBE-PORTALS-HOST -d 10.43.0.10/32 -p tcp -m comment --comment "kube-system/kube-dns:dns-tcp" -m tcp --dport 53 -j DNAT --to-destination 169.254.96.16:43107'
+web='-A KUBE-PORTALS-HOST -d 10.43.245.161/32 -p tcp -m comment --comment "default/web:http-web" -m tcp --dport 80 -j DNAT --to-destination 169.254.96.16:39777'
+pod='-A KUBE-PORTALS-CONTAINER -d 10.43.245.161/32 -p tcp -m comment --comment "default/web:http-web" -m tcp --dport 80 -j DNAT --to-destination 169.254.96.16:39777'
+
+reach() {
+	PATH="${work}/bin:${PATH}" SSH_ORIGINAL_COMMAND="$1" sh "${work}/testbed-record" 2> "${work}/stderr"
+}
+
+printf '%s\n%s\n%s\n' "${dns}" "${pod}" "${web}" > "${work}/nat"
+echo 0 > "${work}/curl-exit"
+reach "reach 10-43-245-161" || fail "failed with a rule that answers: $(cat "${work}/stderr")"
+grep -q 'http://10.43.245.161:80/' "${work}/curl-args" || fail "requested $(cat "${work}/curl-args")"
+
+echo 22 > "${work}/curl-exit"
+if reach "reach 10-43-245-161"; then fail "passed when the request failed"; fi
+
+printf '%s\n%s\n' "${dns}" "${pod}" > "${work}/nat"
+rm -f "${work}/curl-args"
+echo 0 > "${work}/curl-exit"
+if reach "reach 10-43-245-161"; then fail "passed without a host rule for default/web"; fi
+[ ! -e "${work}/curl-args" ] || fail "sent a request without a rule"
+
+for command in reach "reach web" "reach 10.43.245.161" "reach 10-43-245-161 80"; do
+	status=0
+	reach "${command}" || status=$?
+	[ "${status}" -eq 2 ] || fail "accepted '${command}', exit ${status}"
+done

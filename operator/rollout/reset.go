@@ -143,6 +143,9 @@ func (l *Lab) Reset(ctx context.Context, a engine.Attempt) error {
 	if err := l.clear(ctx); err != nil {
 		return err
 	}
+	if err := l.switchMesh(ctx, a); err != nil {
+		return err
+	}
 	if err := l.Lab.Reset(ctx, a); err != nil {
 		return err
 	}

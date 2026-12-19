@@ -105,6 +105,42 @@ subjects:
     namespace: testbed
 ---
 apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: edgemesh
+  namespace: kubeedge
+rules:
+  - apiGroups:
+      - apps
+    resources:
+      - daemonsets
+    resourceNames:
+      - edgemesh-agent
+    verbs:
+      - get
+      - patch
+  - apiGroups:
+      - ""
+    resources:
+      - pods
+    verbs:
+      - list
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: edgemesh
+  namespace: kubeedge
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: edgemesh
+subjects:
+  - kind: ServiceAccount
+    name: operator
+    namespace: testbed
+---
+apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   name: testbed-readiness
