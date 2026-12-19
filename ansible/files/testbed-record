@@ -299,15 +299,18 @@ ready)
 	;;
 reach)
 	address="$(echo "$id" | tr - .)"
-	listener="$(iptables-save -t nat | awk -v address="$address/32" '$1 == "-A" && $2 == "KUBE-PORTALS-CONTAINER" && / --comment "default\/web(:[^"]*)?" / {
+	listener="$(iptables-save -t nat | awk -v address="$address/32" '
+	$1 != "-A" || $2 != "KUBE-PORTALS-CONTAINER" { next }
+	!/ --comment "default\/web(:[^"]*)?" / { next }
+	{
 		destination = ""
-		target = ""
+		endpoint = ""
 		for (i = 3; i < NF; i++) {
 			if ($i == "-d") destination = $(i + 1)
-			if ($i == "--to-destination") target = $(i + 1)
+			if ($i == "--to-destination") endpoint = $(i + 1)
 		}
-		if (destination == address && target != "") {
-			print target
+		if (destination == address && endpoint != "") {
+			print endpoint
 			exit
 		}
 	}')"
