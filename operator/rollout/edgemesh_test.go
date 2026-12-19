@@ -39,6 +39,7 @@ func meshSet() *apps.DaemonSet {
 				Spec:       v1.PodSpec{Containers: []v1.Container{{Name: "edgemesh-agent", Image: stockMesh}}},
 			},
 		},
+		Status: apps.DaemonSetStatus{DesiredNumberScheduled: agentsPerSet},
 	}
 }
 
@@ -62,8 +63,6 @@ func runAgents(ctx context.Context, api kubernetes.Interface) {
 						Status:     v1.PodStatus{Conditions: []v1.PodCondition{{Type: v1.PodReady, Status: v1.ConditionTrue}}},
 					}, meta.CreateOptions{})
 				}
-				ds.Status.DesiredNumberScheduled = agentsPerSet
-				_, _ = api.AppsV1().DaemonSets("kubeedge").UpdateStatus(ctx, ds, meta.UpdateOptions{})
 				served = state
 			}
 		}
