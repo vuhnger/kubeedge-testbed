@@ -1,4 +1,4 @@
-run,number,variant,requests,timeouts,resets,failed_dials,missing,longest_s,timeout_outages,edgemesh,timeout_pct,reset_pct,longest_open
+run,number,variant,requests,timeouts,resets,failed_dials,missing,longest_s,timeout_outages,edgemesh,timeout_pct,reset_pct,censored
 367c5fbb-614e-4530-b60c-6b015f9661c7-7,7,daemonset-150s,4363,0,689,0,688,22.9,0,patched,0.0,15.791886316754526,False
 367c5fbb-614e-4530-b60c-6b015f9661c7-8,8,daemonset-150s,4431,77,810,117,839,31.9,0,patched,1.7377567140600316,18.28029790115098,False
 367c5fbb-614e-4530-b60c-6b015f9661c7-10,10,daemonset-150s,4316,0,591,0,591,32.401,0,patched,0.0,13.693234476367007,False
