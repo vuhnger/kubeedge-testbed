@@ -14,7 +14,7 @@ func TestReach(t *testing.T) {
 	const (
 		host  = `-A KUBE-PORTALS-HOST -d 10.43.245.161/32 -p tcp -m comment --comment "default/web:http-web" -m tcp --dport 80 -j DNAT --to-destination 169.254.96.16:39777`
 		pod   = `-A KUBE-PORTALS-CONTAINER -d 10.43.245.161/32 -p tcp -m comment --comment "default/web:http-web" -m tcp --dport 80 -j DNAT --to-destination 169.254.96.16:39777`
-		stale = `-A KUBE-PORTALS-HOST -d 10.43.7.9/32 -p tcp -m comment --comment "default/web:http-web" -m tcp --dport 80 -j DNAT --to-destination 169.254.96.16:41000`
+		stale = `-A KUBE-PORTALS-CONTAINER -d 10.43.7.9/32 -p tcp -m comment --comment "default/web:http-web" -m tcp --dport 80 -j DNAT --to-destination 169.254.96.16:41000`
 		web   = host + "\n" + pod
 	)
 	newReachRouter := func(name, rules, curl string) *router {
@@ -51,7 +51,7 @@ func TestReach(t *testing.T) {
 			if tc.failing != "" && (err == nil || !strings.Contains(err.Error(), tc.failing) || strings.Contains(err.Error(), "edge-1")) {
 				t.Fatalf("Reach = %v, want an error from edge-2 alone", err)
 			}
-			if data, err := os.ReadFile(filepath.Join(first.root, "requested")); err != nil || !strings.Contains(string(data), "http://10.43.245.161:80/") {
+			if data, err := os.ReadFile(filepath.Join(first.root, "requested")); err != nil || !strings.Contains(string(data), "http://169.254.96.16:39777/") {
 				t.Fatalf("edge-1 requested %q, %v", data, err)
 			}
 		})
