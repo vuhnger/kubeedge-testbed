@@ -15,10 +15,10 @@ The Pi has a cable to the access point and the address 192.168.1.10 on its netwo
 
 ## Log in
 
-The Pi's Tailscale address is in Keychain. Export it in each shell that runs the commands below.
+The Pi's Tailscale address is in Keychain. Export it in each shell that runs the commands below. If Keychain has no such item, the lookup fails and nothing is exported.
 
 ```sh
-export TESTBED_CLOUD="$(security find-generic-password -s testbed-cloud -a address -w)"
+TESTBED_CLOUD="$(security find-generic-password -s testbed-cloud -a address -w)" && export TESTBED_CLOUD
 ssh root@$TESTBED_CLOUD
 ssh -J root@$TESTBED_CLOUD root@10.10.0.11
 ssh -J root@$TESTBED_CLOUD root@10.10.0.12
