@@ -1,0 +1,13 @@
+controller,comparison,measure,stock,patched,censored,test,p
+deployment,stock campaign against fix campaign,runs with a timeout outage,2 of 10,0 of 10,,Fisher,0.4736842105263158
+deployment,stock campaign against fix campaign,timeouts,0.0 (0.0 to 1231.0),0.0 (0.0 to 23.0),,U = 56,0.5036312588983317
+deployment,stock campaign against fix campaign,resets,45.5 (23.0 to 160.0),69.0 (31.0 to 137.0),,U = 32,0.17329374316974477
+deployment,stock campaign against fix campaign,timeout_pct,0.0 (0.0 to 24.9),0.0 (0.0 to 0.5),,U = 56,0.5036312588983317
+deployment,stock campaign against fix campaign,reset_pct,1.1 (0.6 to 3.8),1.6 (0.7 to 3.1),,U = 34,0.24132159301718004
+deployment,stock campaign against fix campaign,longest_s,4.0 (2.2 to 123.0),4.2 (2.2 to 7.7),"stock 1 of 10, patched 0 of 10",U = 52,0.8797393918291729
+daemonset,stock campaign against fix campaign,runs with a timeout outage,10 of 10,2 of 10,,Fisher,0.0007144558228149558
+daemonset,stock campaign against fix campaign,timeouts,956.0 (626.0 to 1503.0),34.5 (0.0 to 440.0),,U = 100,0.00017265399688226737
+daemonset,stock campaign against fix campaign,resets,441.5 (152.0 to 806.0),564.5 (272.0 to 950.0),,U = 32,0.18587673236587599
+daemonset,stock campaign against fix campaign,timeout_pct,23.0 (14.5 to 39.0),0.8 (0.0 to 10.2),,U = 100,0.00017265399688226737
+daemonset,stock campaign against fix campaign,reset_pct,11.2 (3.9 to 17.9),13.7 (6.3 to 21.4),,U = 32,0.18587673236587599
+daemonset,stock campaign against fix campaign,longest_s,90.4 (62.5 to 115.5),30.8 (13.8 to 42.3),"stock 7 of 10, patched 0 of 10",U = 100,0.00018267179110955002
