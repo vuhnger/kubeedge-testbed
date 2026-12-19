@@ -47,7 +47,7 @@ The routers reach the access point over Wi-Fi and need only power once they have
    networksetup -setmanual "USB 10/100/1000 LAN" 192.168.1.50 255.255.255.0
    ```
 
-   Open the access point's admin page. Its address and password are on its label. Under the WiFi settings, untick the shared settings for 2.4 GHz and 5 GHz and select the 5 GHz band. Set the SSID and key that these commands print, with WPA2-PSK and channel 48 at 20 MHz. `edges.yaml` reads both from Keychain. A Mac without them needs them stored first, the SSID as the access point broadcasts it. The second command prompts for the key without echoing it, and fails without a change if Keychain already has one.
+   Open the access point's admin page. Its address and password are on its label. Under the WiFi settings, untick the shared settings for 2.4 GHz and 5 GHz and select the 5 GHz band. Set the SSID and key that these commands print, with WPA2-PSK and channel 48 at 20 MHz. `edges.yaml` reads both from Keychain. A Mac without them needs them stored first, the SSID as the access point broadcasts it. The second command prompts for the key without echoing it, and fails without a change if Keychain already has one. WPA2-PSK takes 8 to 63 printable ASCII characters. A random one of 32 characters, as `openssl rand -base64 24` prints, works.
 
    ```sh
    security add-generic-password -U -s testbed-wifi -a ssid -w '<SSID>'
