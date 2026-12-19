@@ -1,0 +1,8 @@
+role,measure,block,early,late,test,p
+primary,position against timeout_pct,Block 1,,,rho = 0.13,0.5744747349945649
+primary,position against timeout_pct,Block 2,,,rho = 0.27,0.2509463037490286
+secondary,position against longest_s,Block 1,,,rho = 0.06,0.7912965827099089
+secondary,position against longest_s,Block 2,,,rho = 0.12,0.6268789936728246
+secondary,position against failed_dials,Block 1,,,rho = 0.26,0.2628609661315731
+secondary,position against failed_dials,Block 2,,,rho = 0.18,0.43514955882112605
+secondary,runs with a timeout outage,both,16 of 20,18 of 20,Fisher,0.6614196614196614
