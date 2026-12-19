@@ -127,15 +127,16 @@ Run `cloud.yaml` without `-e` to return to the release.
 
 [The mixed campaign](experiments/rollout-cut-mix/kustomization.yaml) runs both images in one campaign in seeded order. A variant's `edgemesh` field names the image. Before every run the operator sets the `edgemesh-agent` DaemonSet to that image by index digest, restarts all four agents and waits until each runs it. Clients start only after every router gets an answer from EdgeMesh's local listener for the run's service. At the end the operator restores the image the DaemonSet had before.
 
-[The aging campaigns](experiments/rollout-cut-age/kustomization.yaml) run twenty 150 s DaemonSet cuts each with the release image. Their variant names no image, so the operator never restarts EdgeMesh. Restart the agents once before each campaign, so that agent age grows with run order:
+[The aging campaigns](experiments/rollout-cut-age/kustomization.yaml) run twenty 150 s DaemonSet cuts each with the release image. Their variant names no image, so the operator never restarts EdgeMesh. Restart the agents once before each campaign, so that agent age grows with run order. First check that the DaemonSet runs the release, `registry.cloud:5000/edgemesh-agent:v1.17.0`, and run `cloud.yaml` if it does not:
 
 ```sh
+kubectl -n kubeedge get daemonset edgemesh-agent -o jsonpath='{.spec.template.spec.containers[0].image}'
 kubectl -n kubeedge rollout restart daemonset/edgemesh-agent
 kubectl -n kubeedge rollout status daemonset/edgemesh-agent
 kubectl apply -k experiments/rollout-cut-age
 ```
 
-[The second block](experiments/rollout-cut-age-2/kustomization.yaml) is the same campaign under another name. Restart the agents again before it.
+[The second block](experiments/rollout-cut-age-2/kustomization.yaml) is the same campaign under another name. Wait until `rollout-cut-age` is `Done`, then check the image, restart the agents and wait for the rollout again before applying it.
 
 ### Headlamp
 
