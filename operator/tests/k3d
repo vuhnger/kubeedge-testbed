@@ -17,6 +17,7 @@ k3d cluster create "$cluster" --agents 3 --image rancher/k3s:v1.32.13-k3s1 \
   --kubeconfig-update-default=false --kubeconfig-switch-context=false --timeout 3m \
   --k3s-arg '--disable=traefik,servicelb,metrics-server@server:*'
 k3d kubeconfig get "$cluster" > "$KUBECONFIG"
+kubectl create namespace kubeedge
 kubectl apply -f operator/crd/campaign.yaml -f manifests/operator/access.yaml
 kubectl apply -k manifests
 kubectl wait --for=condition=Established crd/campaigns.testbed.vuhnger.github.io --timeout=60s

@@ -24,9 +24,12 @@ type Lab struct {
 	Resolve                  func(context.Context, string) (registry.Image, error)
 	Prepare                  func(context.Context, engine.Attempt, map[string]registry.Image) error
 	Cut                      func(context.Context, engine.Attempt, time.Duration) error
+	Pin                      func(context.Context, string) (string, error)
+	Reach                    func(context.Context, engine.Attempt, string) error
 	*inputs
 	recorder      *apiRecorder
 	resource, url string
+	address       string
 	workload      types.UID
 	applied       time.Time
 }
@@ -94,20 +97,22 @@ func (l *Lab) patch(ctx context.Context, a engine.Attempt, s *engine.PatchImage)
 }
 
 func (l *Lab) cut(ctx context.Context, a engine.Attempt) error {
-	for _, v := range l.Spec.Variants {
-		if v.Name != a.Variant {
-			continue
-		}
-		length, err := time.ParseDuration(v.Cut)
-		if err != nil || length < 0 {
-			return fmt.Errorf("variant %s has no cut length", v.Name)
-		}
-		if length == 0 {
-			return nil
-		}
-		return l.Cut(ctx, a, length)
+	v, err := l.variant(a)
+	if err != nil {
+		return err
 	}
-	return fmt.Errorf("unknown variant %s", a.Variant)
+	length, err := time.ParseDuration(v.Cut)
+	if err != nil || length < 0 {
+		return fmt.Errorf("variant %s has no cut length", v.Name)
+	}
+	if length == 0 {
+		return nil
+	}
+	return l.Cut(ctx, a, length)
+}
+
+func (l *Lab) Close(ctx context.Context) error {
+	return errors.Join(l.Lab.Close(ctx), l.restoreMesh(ctx))
 }
 
 func sendPatch(ctx context.Context, api kubernetes.Interface, dir, resource string, uid types.UID, image string) (time.Time, error) {

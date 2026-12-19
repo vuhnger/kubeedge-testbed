@@ -9,9 +9,10 @@ import (
 )
 
 const (
-	Old    = "registry.cloud:5000/web:v1"
-	Next   = "registry.cloud:5000/web:v2"
-	Client = "registry.cloud:5000/client:2"
+	Old      = "registry.cloud:5000/web:v1"
+	Next     = "registry.cloud:5000/web:v2"
+	Client   = "registry.cloud:5000/client:2"
+	EdgeMesh = "registry.cloud:5000/edgemesh-agent"
 )
 
 type Image struct {
@@ -21,6 +22,18 @@ type Image struct {
 	Layer     string
 	Bytes     int64
 	Snapshot  string
+}
+
+func Pin(ctx context.Context, tag string) (string, error) {
+	ref, err := name.NewTag(strings.Replace(tag, "registry.cloud:", "127.0.0.1:", 1), name.Insecure)
+	if err != nil {
+		return "", err
+	}
+	descriptor, err := remote.Head(ref, remote.WithContext(ctx))
+	if err != nil {
+		return "", err
+	}
+	return tag[:strings.LastIndex(tag, ":")] + "@" + descriptor.Digest.String(), nil
 }
 
 func Resolve(ctx context.Context, tag string) (Image, error) {

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/vuhnger/kubeedge-testbed/operator/engine"
 	"github.com/vuhnger/kubeedge-testbed/operator/registry"
@@ -23,6 +24,7 @@ type manifest struct {
 type inputs struct {
 	Manifests map[string]manifest
 	Images    map[string]registry.Image
+	Mesh      map[string]string
 }
 
 func (l *Lab) manifest(ctx context.Context, name string) (manifest, error) {
@@ -53,6 +55,9 @@ func checkReferences(s engine.Spec) error {
 	for _, v := range s.Variants {
 		if name := v.Workload.ConfigMap; name != "web-deployment" && name != "web-daemonset" {
 			return fmt.Errorf("unsupported workload %s", name)
+		}
+		if v.EdgeMesh != "" && !strings.HasPrefix(v.EdgeMesh, registry.EdgeMesh+":") {
+			return fmt.Errorf("unexpected EdgeMesh image %s", v.EdgeMesh)
 		}
 	}
 	for _, step := range s.Run {
@@ -94,6 +99,15 @@ func (l *Lab) freeze(ctx context.Context) error {
 				return err
 			}
 			in.Manifests[name] = m
+		}
+		in.Mesh = map[string]string{}
+		for _, v := range l.Spec.Variants {
+			if v.EdgeMesh == "" || in.Mesh[v.EdgeMesh] != "" {
+				continue
+			}
+			if in.Mesh[v.EdgeMesh], err = l.Pin(ctx, v.EdgeMesh); err != nil {
+				return err
+			}
 		}
 		for _, tag := range slices.Concat(l.Spec.Images.Present, l.Spec.Images.Absent) {
 			image, err := l.Resolve(ctx, tag)

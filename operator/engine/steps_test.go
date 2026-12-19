@@ -2,6 +2,7 @@ package engine_test
 
 import (
 	"context"
+	"fmt"
 	"github.com/vuhnger/kubeedge-testbed/operator/engine"
 	"testing"
 )
@@ -78,6 +79,32 @@ func TestCut(t *testing.T) {
 		"invalid, no step":  func() engine.Spec { s := rollout(); s.Variants[0].Cut = "601s"; return s }(),
 		"cut after waiting": withCut("150s", 4),
 	} {
+		if spec.Validate() == nil {
+			t.Errorf("accepted %s", name)
+		}
+	}
+}
+
+func TestEdgeMesh(t *testing.T) {
+	const stock, patched = "registry.cloud:5000/edgemesh-agent:v1.17.0", "registry.cloud:5000/edgemesh-agent:v1.17.0-dial"
+	withImages := func(images ...string) engine.Spec {
+		spec := rollout()
+		spec.Variants = nil
+		for i, image := range images {
+			spec.Variants = append(spec.Variants, engine.Variant{Name: fmt.Sprint("v", i), Workload: engine.Reference{ConfigMap: "web-daemonset"}, EdgeMesh: image})
+		}
+		return spec
+	}
+	for name, spec := range map[string]engine.Spec{"all": withImages(stock, patched), "none": withImages("", "")} {
+		if err := spec.Validate(); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for name, spec := range map[string]engine.Spec{"some": withImages(stock, ""), "first only": withImages("", patched), "no deploy": func() engine.Spec {
+		s := withImages(stock, patched)
+		s.Run = []engine.StepSpec{{Wait: "1s"}}
+		return s
+	}()} {
 		if spec.Validate() == nil {
 			t.Errorf("accepted %s", name)
 		}

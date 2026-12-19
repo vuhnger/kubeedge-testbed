@@ -26,6 +26,7 @@ type Variant struct {
 	Workload Reference `json:"workload,omitzero"`
 	Name     string    `json:"name"`
 	Cut      string    `json:"cut,omitempty"`
+	EdgeMesh string    `json:"edgemesh,omitempty"`
 }
 type Wait time.Duration
 
