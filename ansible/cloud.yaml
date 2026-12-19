@@ -475,8 +475,8 @@
       ansible.builtin.shell: |
         set -eu
         CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o client .
-        buildah build --arch amd64 --timestamp 0 --tag localhost:5000/client:1 .
-        buildah push --tls-verify=false localhost:5000/client:1
+        buildah build --arch amd64 --timestamp 0 --tag localhost:5000/client:2 .
+        buildah push --tls-verify=false localhost:5000/client:2
         rm client
       args:
         chdir: "{{ cache_dir }}/client"
