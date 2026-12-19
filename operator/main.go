@@ -89,7 +89,7 @@ func main() {
 			lab.ReadClock = routers.CloudClock
 			lab.ReadCloudTrackingLog = routers.CloudTrackingLog
 		}
-		return &rollout.Lab{Lab: testbed{Lab: lab, api: api}, API: kube, Nodes: slices.Sorted(maps.Keys(nodes)), Spec: spec, Folder: folder, UID: uid, ManifestDir: "/manifests", Resolve: registry.Resolve, Prepare: lab.Prepare, Cut: lab.Cut}
+		return &rollout.Lab{Lab: testbed{Lab: lab, api: api}, API: kube, Nodes: slices.Sorted(maps.Keys(nodes)), Spec: spec, Folder: folder, UID: uid, ManifestDir: "/manifests", Resolve: registry.Resolve, Prepare: lab.Prepare, Cut: lab.Cut, Reach: lab.Reach}
 	})
 	if err != nil {
 		log.Fatal(err)

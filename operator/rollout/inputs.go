@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/vuhnger/kubeedge-testbed/operator/engine"
 	"github.com/vuhnger/kubeedge-testbed/operator/registry"
@@ -54,6 +55,9 @@ func checkReferences(s engine.Spec) error {
 		if name := v.Workload.ConfigMap; name != "web-deployment" && name != "web-daemonset" {
 			return fmt.Errorf("unsupported workload %s", name)
 		}
+		if v.EdgeMesh != "" && !strings.HasPrefix(v.EdgeMesh, registry.EdgeMesh+":") {
+			return fmt.Errorf("unexpected EdgeMesh image %s", v.EdgeMesh)
+		}
 	}
 	for _, step := range s.Run {
 		if step.StartClients != nil && step.StartClients.Image != registry.Client {
@@ -95,7 +99,13 @@ func (l *Lab) freeze(ctx context.Context) error {
 			}
 			in.Manifests[name] = m
 		}
-		for _, tag := range slices.Concat(l.Spec.Images.Present, l.Spec.Images.Absent) {
+		tags := slices.Concat(l.Spec.Images.Present, l.Spec.Images.Absent)
+		for _, v := range l.Spec.Variants {
+			if v.EdgeMesh != "" && !slices.Contains(tags, v.EdgeMesh) {
+				tags = append(tags, v.EdgeMesh)
+			}
+		}
+		for _, tag := range tags {
 			image, err := l.Resolve(ctx, tag)
 			if err != nil {
 				return err

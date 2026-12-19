@@ -39,7 +39,7 @@ absent)
 	digest "$offset"
 	digest "$length"
 	;;
-inventory|ready|boot|clock) [ -z "$id" ] || exit 2 ;;
+inventory|ready|boot|clock|reach) [ -z "$id" ] || exit 2 ;;
 clocklog)
 	number "$id"
 	[ -z "$offset" ] || exit 2
@@ -292,6 +292,19 @@ ready)
 		echo "finish the earlier collection first" >&2
 		exit 1
 	fi
+	;;
+reach)
+	portal="$(iptables-save -t nat | awk '$1 == "-A" && $2 == "KUBE-PORTALS-HOST" && / --comment "default\/web(:[^"]*)?" / {
+		for (i = 3; i < NF; i++) {
+			if ($i == "-d") address = $(i + 1)
+			if ($i == "--dport") port = $(i + 1)
+		}
+		sub(/\/32$/, "", address)
+		print address ":" port
+		exit
+	}')"
+	[ -n "$portal" ] || { echo "EdgeMesh has no rule for default/web" >&2; exit 1; }
+	curl -fsS -m 2 -o /dev/null "http://$portal/"
 	;;
 inventory)
 	echo "$node"

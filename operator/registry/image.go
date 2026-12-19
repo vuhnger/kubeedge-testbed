@@ -9,9 +9,10 @@ import (
 )
 
 const (
-	Old    = "registry.cloud:5000/web:v1"
-	Next   = "registry.cloud:5000/web:v2"
-	Client = "registry.cloud:5000/client:2"
+	Old      = "registry.cloud:5000/web:v1"
+	Next     = "registry.cloud:5000/web:v2"
+	Client   = "registry.cloud:5000/client:2"
+	EdgeMesh = "registry.cloud:5000/edgemesh-agent"
 )
 
 type Image struct {

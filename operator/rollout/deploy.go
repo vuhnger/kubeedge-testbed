@@ -38,15 +38,14 @@ func (l *Lab) deploy(ctx context.Context, a engine.Attempt) error {
 		return err
 	}
 	l.url = "http://" + net.JoinHostPort(svc.Spec.ClusterIP, "80") + "/"
-	for _, variant := range l.Spec.Variants {
-		if variant.Name == a.Variant {
-			if err := l.createWorkload(ctx, variant.Workload.ConfigMap); err != nil {
-				return err
-			}
-			return wait.PollUntilContextCancel(ctx, time.Second, true, l.available)
-		}
+	variant, err := l.variant(a)
+	if err != nil {
+		return err
 	}
-	return fmt.Errorf("unknown variant %s", a.Variant)
+	if err := l.createWorkload(ctx, variant.Workload.ConfigMap); err != nil {
+		return err
+	}
+	return wait.PollUntilContextCancel(ctx, time.Second, true, l.available)
 }
 
 func (l *Lab) createWorkload(ctx context.Context, name string) error {
@@ -127,7 +126,25 @@ func (l *Lab) onePerNode(pods []v1.Pod, valid func(*v1.Pod) bool) bool {
 	return true
 }
 
+func (l *Lab) reach(ctx context.Context, a engine.Attempt) error {
+	if l.Reach == nil {
+		return nil
+	}
+	var last error
+	err := wait.PollUntilContextCancel(ctx, time.Second, true, func(ctx context.Context) (bool, error) {
+		last = l.Reach(ctx, a)
+		return last == nil, nil
+	})
+	if err != nil {
+		return fmt.Errorf("routers did not reach the service: %w", errors.Join(last, err))
+	}
+	return nil
+}
+
 func (l *Lab) startClients(ctx context.Context, a engine.Attempt, c *engine.StartClients) error {
+	if err := l.reach(ctx, a); err != nil {
+		return err
+	}
 	for _, node := range l.Nodes {
 		pod := l.clientPod(node, a, c)
 		if _, err := l.API.CoreV1().Pods(namespace).Create(ctx, pod, meta.CreateOptions{}); err != nil {
