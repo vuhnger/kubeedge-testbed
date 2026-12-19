@@ -39,13 +39,13 @@ func (l *Lab) switchMesh(ctx context.Context, a engine.Attempt) error {
 	if err != nil || v.EdgeMesh == "" {
 		return err
 	}
-	if err := l.keepMesh(ctx); err != nil {
+	if err := l.saveMeshImage(ctx); err != nil {
 		return err
 	}
 	return l.setMesh(ctx, l.Mesh[v.EdgeMesh], fmt.Sprintf("%s-%d", l.UID, a.Number))
 }
 
-func (l *Lab) keepMesh(ctx context.Context) error {
+func (l *Lab) saveMeshImage(ctx context.Context) error {
 	if _, err := os.Stat(l.meshFile()); !errors.Is(err, os.ErrNotExist) {
 		return err
 	}

@@ -11,6 +11,7 @@ import (
 	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/wait"
@@ -217,6 +218,9 @@ func TestAccessPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = file.Close() }()
+	if err := api.Create(ctx, &core.Namespace{ObjectMeta: meta.ObjectMeta{Name: "kubeedge"}}); err != nil && !apierrors.IsAlreadyExists(err) {
+		t.Fatal(err)
+	}
 	decoder := yaml.NewYAMLOrJSONDecoder(file, 4096)
 	for {
 		obj := &unstructured.Unstructured{}
@@ -273,10 +277,18 @@ func TestAccessPolicy(t *testing.T) {
 		executor.Get(ctx, key, &core.ConfigMap{}),
 		executor.Get(ctx, key, &apps.Deployment{}),
 		executor.Get(ctx, client.ObjectKey{Namespace: "testbed", Name: "web"}, &core.Service{}),
+		executor.Get(ctx, client.ObjectKey{Namespace: "kubeedge", Name: "cloud-iptables-manager"}, &apps.DaemonSet{}),
+		executor.Get(ctx, client.ObjectKey{Namespace: "kubeedge", Name: "cloudcore"}, &apps.Deployment{}),
+		executor.Get(ctx, client.ObjectKey{Namespace: "kubeedge", Name: "edgemesh-agent-cfg"}, &core.ConfigMap{}),
+		executor.List(ctx, &apps.DaemonSetList{}, client.InNamespace("kubeedge")),
+		executor.Delete(ctx, &apps.DaemonSet{ObjectMeta: meta.ObjectMeta{Namespace: "kubeedge", Name: "edgemesh-agent"}}),
 	} {
 		if !apierrors.IsForbidden(err) {
 			t.Fatalf("operator expected forbidden, got %v", err)
 		}
+	}
+	if err := executor.Get(ctx, client.ObjectKey{Namespace: "kubeedge", Name: "edgemesh-agent"}, &apps.DaemonSet{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("operator reading the EdgeMesh DaemonSet got %v, want not found", err)
 	}
 }
 

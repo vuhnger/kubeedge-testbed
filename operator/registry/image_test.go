@@ -1,8 +1,8 @@
 package registry_test
 
 import (
+	"net"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"github.com/google/go-containerregistry/pkg/name"
@@ -15,7 +15,10 @@ import (
 func TestPin(t *testing.T) {
 	server := httptest.NewServer(served.New())
 	defer server.Close()
-	port := server.URL[strings.LastIndex(server.URL, ":")+1:]
+	_, port, err := net.SplitHostPort(server.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
 	index, err := random.Index(64, 2, 2)
 	if err != nil {
 		t.Fatal(err)
