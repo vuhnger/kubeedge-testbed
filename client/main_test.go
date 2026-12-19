@@ -135,6 +135,32 @@ func TestProbeConnections(t *testing.T) {
 	})
 }
 
+func TestProbeDial(t *testing.T) {
+	deadlines := make(chan time.Time, 1)
+	client := newTestProbe("http://192.0.2.1/", 200*time.Millisecond)
+	client.dial = func(ctx context.Context, _, _ string) (net.Conn, error) {
+		deadline, _ := ctx.Deadline()
+		deadlines <- deadline
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+
+	record := client.send(0, time.Now(), time.Now())
+	returned := time.Now()
+
+	if record.Outcome != "timeout" {
+		t.Fatalf("record %+v, want timeout", record)
+	}
+	select {
+	case deadline := <-deadlines:
+		if deadline.IsZero() || deadline.After(returned) {
+			t.Fatalf("dial deadline %v, want one no later than the request's end %v", deadline, returned)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("dial did not start within a second of the deadline")
+	}
+}
+
 func TestProbeTiming(t *testing.T) {
 	t.Run("deadline timeout", func(t *testing.T) {
 		release := make(chan struct{})

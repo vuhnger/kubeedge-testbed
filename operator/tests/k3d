@@ -25,7 +25,7 @@ case "$(docker info --format '{{.Architecture}}')" in
   x86_64|amd64) arch=amd64 ;;
   *) exit 1 ;;
 esac
-for tag in web:v1 web:v2 client:1; do
+for tag in web:v1 web:v2 client:2; do
   module=${tag%:*}
   version=${tag#*:}
   (cd "$module"; CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -ldflags "-X main.version=$version" -o "$work/$module" .)

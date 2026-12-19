@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
@@ -56,6 +57,8 @@ type finalRecord struct {
 	Dropped   int64  `json:"dropped"`
 }
 
+type deadlineKey struct{}
+
 type webAnswer struct {
 	Version string `json:"version"`
 	Node    string `json:"node"`
@@ -66,26 +69,40 @@ type probe struct {
 	url                string
 	deadline           time.Duration
 	http               *http.Client
+	dial               func(context.Context, string, string) (net.Conn, error)
 	log                io.Writer
 	pendingRecordLimit int
 	logDrainLimit      time.Duration
 }
 
 func newProbe(client, url string, deadline time.Duration, log io.Writer) *probe {
-	return &probe{
-		client:   client,
-		url:      url,
-		deadline: deadline,
-		http: &http.Client{
-			Transport: &http.Transport{DisableKeepAlives: true},
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		},
+	p := &probe{
+		client:             client,
+		url:                url,
+		deadline:           deadline,
+		dial:               (&net.Dialer{}).DialContext,
 		log:                log,
 		pendingRecordLimit: pendingRecordLimit,
 		logDrainLimit:      logDrainLimit,
 	}
+	p.http = &http.Client{
+		Transport: &http.Transport{
+			DisableKeepAlives: true,
+			DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+				deadline, ok := ctx.Value(deadlineKey{}).(time.Time)
+				if !ok {
+					return nil, errors.New("dial without a request deadline")
+				}
+				ctx, cancel := context.WithDeadline(ctx, deadline)
+				defer cancel()
+				return p.dial(ctx, network, address)
+			},
+		},
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	return p
 }
 
 func (p *probe) send(seq int64, due, origin time.Time) requestRecord {
@@ -97,7 +114,8 @@ func (p *probe) send(seq int64, due, origin time.Time) requestRecord {
 		Sent:   start.UTC().Format("2006-01-02T15:04:05.000Z"),
 		LagMs:  milliseconds(start.Sub(due)),
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), p.deadline)
+	deadline := start.Add(p.deadline)
+	ctx, cancel := context.WithDeadline(context.WithValue(context.Background(), deadlineKey{}, deadline), deadline)
 	defer cancel()
 	var connected atomic.Bool
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
