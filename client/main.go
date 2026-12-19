@@ -57,7 +57,7 @@ type finalRecord struct {
 	Dropped   int64  `json:"dropped"`
 }
 
-type requestDeadline struct{}
+type deadlineKey struct{}
 
 type webAnswer struct {
 	Version string `json:"version"`
@@ -89,7 +89,11 @@ func newProbe(client, url string, deadline time.Duration, log io.Writer) *probe 
 		Transport: &http.Transport{
 			DisableKeepAlives: true,
 			DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-				ctx, cancel := context.WithDeadline(ctx, ctx.Value(requestDeadline{}).(time.Time))
+				deadline, ok := ctx.Value(deadlineKey{}).(time.Time)
+				if !ok {
+					return nil, errors.New("dial without a request deadline")
+				}
+				ctx, cancel := context.WithDeadline(ctx, deadline)
 				defer cancel()
 				return p.dial(ctx, network, address)
 			},
@@ -111,7 +115,7 @@ func (p *probe) send(seq int64, due, origin time.Time) requestRecord {
 		LagMs:  milliseconds(start.Sub(due)),
 	}
 	deadline := start.Add(p.deadline)
-	ctx, cancel := context.WithDeadline(context.WithValue(context.Background(), requestDeadline{}, deadline), deadline)
+	ctx, cancel := context.WithDeadline(context.WithValue(context.Background(), deadlineKey{}, deadline), deadline)
 	defer cancel()
 	var connected atomic.Bool
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
