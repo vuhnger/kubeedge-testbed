@@ -11,7 +11,12 @@ import (
 )
 
 func TestReach(t *testing.T) {
-	const web = `-A KUBE-PORTALS-HOST -d 10.43.245.161/32 -p tcp -m comment --comment "default/web:http-web" -m tcp --dport 80 -j DNAT --to-destination 169.254.96.16:39777`
+	const (
+		host  = `-A KUBE-PORTALS-HOST -d 10.43.245.161/32 -p tcp -m comment --comment "default/web:http-web" -m tcp --dport 80 -j DNAT --to-destination 169.254.96.16:39777`
+		pod   = `-A KUBE-PORTALS-CONTAINER -d 10.43.245.161/32 -p tcp -m comment --comment "default/web:http-web" -m tcp --dport 80 -j DNAT --to-destination 169.254.96.16:39777`
+		stale = `-A KUBE-PORTALS-HOST -d 10.43.7.9/32 -p tcp -m comment --comment "default/web:http-web" -m tcp --dport 80 -j DNAT --to-destination 169.254.96.16:41000`
+		web   = host + "\n" + pod
+	)
 	newReachRouter := func(name, rules, curl string) *router {
 		r := newRouter(t, name)
 		for file, contents := range map[string]string{"nat-rules": rules + "\n", "curl": curl} {
@@ -26,16 +31,19 @@ func TestReach(t *testing.T) {
 		rules, curl string
 		failing     string
 	}{
-		"answer":    {web, answers, ""},
-		"no rule":   {"", answers, "edge-2: "},
-		"no answer": {web, "#!/bin/sh\nexit 28", "edge-2: "},
+		"answer":      {web, answers, ""},
+		"stale rule":  {stale + "\n" + web, answers, ""},
+		"only stale":  {stale, answers, "edge-2: "},
+		"no pod rule": {host, answers, "edge-2: "},
+		"no rule":     {"", answers, "edge-2: "},
+		"no answer":   {web, "#!/bin/sh\nexit 28", "edge-2: "},
 	} {
 		t.Run(name, func(t *testing.T) {
 			first := newReachRouter("edge-1", web, answers)
 			second := newReachRouter("edge-2", tc.rules, tc.curl)
 			lab := routers.NewLab(t.TempDir(), "uid", []string{"api"}, map[string]routers.Router{"edge-1": first, "edge-2": second})
 
-			err := lab.Reach(t.Context(), engine.Attempt{Number: 1})
+			err := lab.Reach(t.Context(), engine.Attempt{Number: 1}, "10.43.245.161")
 
 			if tc.failing == "" && err != nil {
 				t.Fatalf("Reach = %v, want nil", err)

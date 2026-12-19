@@ -24,6 +24,7 @@ type manifest struct {
 type inputs struct {
 	Manifests map[string]manifest
 	Images    map[string]registry.Image
+	Mesh      map[string]string
 }
 
 func (l *Lab) manifest(ctx context.Context, name string) (manifest, error) {
@@ -99,13 +100,16 @@ func (l *Lab) freeze(ctx context.Context) error {
 			}
 			in.Manifests[name] = m
 		}
-		tags := slices.Concat(l.Spec.Images.Present, l.Spec.Images.Absent)
+		in.Mesh = map[string]string{}
 		for _, v := range l.Spec.Variants {
-			if v.EdgeMesh != "" && !slices.Contains(tags, v.EdgeMesh) {
-				tags = append(tags, v.EdgeMesh)
+			if v.EdgeMesh == "" || in.Mesh[v.EdgeMesh] != "" {
+				continue
+			}
+			if in.Mesh[v.EdgeMesh], err = l.Pin(ctx, v.EdgeMesh); err != nil {
+				return err
 			}
 		}
-		for _, tag := range tags {
+		for _, tag := range slices.Concat(l.Spec.Images.Present, l.Spec.Images.Absent) {
 			image, err := l.Resolve(ctx, tag)
 			if err != nil {
 				return err

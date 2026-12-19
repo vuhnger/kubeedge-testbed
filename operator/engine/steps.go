@@ -139,6 +139,9 @@ func (s Spec) validateRun() error {
 	if slices.ContainsFunc(s.Variants, func(v Variant) bool { return v.EdgeMesh == "" }) && slices.ContainsFunc(s.Variants, func(v Variant) bool { return v.EdgeMesh != "" }) {
 		return errors.New("name an EdgeMesh image in every variant or in none")
 	}
+	if !deployed && slices.ContainsFunc(s.Variants, func(v Variant) bool { return v.EdgeMesh != "" }) {
+		return errors.New("an EdgeMesh image needs a deploy step")
+	}
 	for _, v := range s.Variants {
 		length, err := time.ParseDuration(v.Cut)
 		invalidLength := cut && (err != nil || length < 0 || length > 10*time.Minute || length%time.Second != 0)

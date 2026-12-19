@@ -24,10 +24,12 @@ type Lab struct {
 	Resolve                  func(context.Context, string) (registry.Image, error)
 	Prepare                  func(context.Context, engine.Attempt, map[string]registry.Image) error
 	Cut                      func(context.Context, engine.Attempt, time.Duration) error
-	Reach                    func(context.Context, engine.Attempt) error
+	Pin                      func(context.Context, string) (string, error)
+	Reach                    func(context.Context, engine.Attempt, string) error
 	*inputs
 	recorder      *apiRecorder
 	resource, url string
+	address       string
 	workload      types.UID
 	applied       time.Time
 }
@@ -110,10 +112,7 @@ func (l *Lab) cut(ctx context.Context, a engine.Attempt) error {
 }
 
 func (l *Lab) Close(ctx context.Context) error {
-	if err := l.restoreMesh(ctx); err != nil {
-		return err
-	}
-	return l.Lab.Close(ctx)
+	return errors.Join(l.Lab.Close(ctx), l.restoreMesh(ctx))
 }
 
 func sendPatch(ctx context.Context, api kubernetes.Interface, dir, resource string, uid types.UID, image string) (time.Time, error) {

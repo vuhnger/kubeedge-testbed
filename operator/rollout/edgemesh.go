@@ -39,7 +39,25 @@ func (l *Lab) switchMesh(ctx context.Context, a engine.Attempt) error {
 	if err != nil || v.EdgeMesh == "" {
 		return err
 	}
-	return l.setMesh(ctx, l.Images[v.EdgeMesh].Reference, fmt.Sprintf("%s-%d", l.UID, a.Number))
+	if err := l.keepMesh(ctx); err != nil {
+		return err
+	}
+	return l.setMesh(ctx, l.Mesh[v.EdgeMesh], fmt.Sprintf("%s-%d", l.UID, a.Number))
+}
+
+func (l *Lab) keepMesh(ctx context.Context) error {
+	if _, err := os.Stat(l.meshFile()); !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	ds, err := l.API.AppsV1().DaemonSets(meshNamespace).Get(ctx, meshName, meta.GetOptions{})
+	if err != nil {
+		return err
+	}
+	current, err := meshContainer(ds.Spec.Template.Spec)
+	if err != nil {
+		return err
+	}
+	return engine.SaveJSON(l.meshFile(), meshState{Original: current.Image})
 }
 
 func (l *Lab) restoreMesh(ctx context.Context) error {
@@ -77,11 +95,6 @@ func (l *Lab) setMesh(ctx context.Context, image, mark string) error {
 	current, err := meshContainer(ds.Spec.Template.Spec)
 	if err != nil {
 		return err
-	}
-	if _, err := os.Stat(l.meshFile()); errors.Is(err, os.ErrNotExist) {
-		if err := engine.SaveJSON(l.meshFile(), meshState{Original: current.Image}); err != nil {
-			return err
-		}
 	}
 	if ds.Spec.Template.Annotations[restartMark] != mark || current.Image != image {
 		patch, err := json.Marshal(map[string]any{"spec": map[string]any{"template": map[string]any{

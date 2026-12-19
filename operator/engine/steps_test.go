@@ -100,7 +100,11 @@ func TestEdgeMesh(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	for name, spec := range map[string]engine.Spec{"some": withImages(stock, ""), "first only": withImages("", patched)} {
+	for name, spec := range map[string]engine.Spec{"some": withImages(stock, ""), "first only": withImages("", patched), "no deploy": func() engine.Spec {
+		s := withImages(stock, patched)
+		s.Run = []engine.StepSpec{{Wait: "1s"}}
+		return s
+	}()} {
 		if spec.Validate() == nil {
 			t.Errorf("accepted %s", name)
 		}

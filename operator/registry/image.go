@@ -24,6 +24,18 @@ type Image struct {
 	Snapshot  string
 }
 
+func Pin(ctx context.Context, tag string) (string, error) {
+	ref, err := name.NewTag(strings.Replace(tag, "registry.cloud:", "127.0.0.1:", 1), name.Insecure)
+	if err != nil {
+		return "", err
+	}
+	descriptor, err := remote.Head(ref, remote.WithContext(ctx))
+	if err != nil {
+		return "", err
+	}
+	return tag[:strings.LastIndex(tag, ":")] + "@" + descriptor.Digest.String(), nil
+}
+
 func Resolve(ctx context.Context, tag string) (Image, error) {
 	ref, err := name.NewTag(strings.Replace(tag, "registry.cloud:", "127.0.0.1:", 1), name.Insecure)
 	if err != nil {

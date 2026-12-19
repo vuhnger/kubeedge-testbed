@@ -35,18 +35,20 @@ reach() {
 
 printf '%s\n%s\n%s\n' "${dns}" "${pod}" "${web}" > "${work}/nat"
 echo 0 > "${work}/curl-exit"
-reach reach || fail "failed with a rule that answers: $(cat "${work}/stderr")"
+reach "reach 10-43-245-161" || fail "failed with a rule that answers: $(cat "${work}/stderr")"
 grep -q 'http://10.43.245.161:80/' "${work}/curl-args" || fail "requested $(cat "${work}/curl-args")"
 
 echo 22 > "${work}/curl-exit"
-if reach reach; then fail "passed when the request failed"; fi
+if reach "reach 10-43-245-161"; then fail "passed when the request failed"; fi
 
 printf '%s\n%s\n' "${dns}" "${pod}" > "${work}/nat"
 rm -f "${work}/curl-args"
 echo 0 > "${work}/curl-exit"
-if reach reach; then fail "passed without a host rule for default/web"; fi
+if reach "reach 10-43-245-161"; then fail "passed without a host rule for default/web"; fi
 [ ! -e "${work}/curl-args" ] || fail "sent a request without a rule"
 
-status=0
-reach "reach web" || status=$?
-[ "${status}" -eq 2 ] || fail "accepted an argument, exit ${status}"
+for command in reach "reach web" "reach 10.43.245.161" "reach 10-43-245-161 80"; do
+	status=0
+	reach "${command}" || status=$?
+	[ "${status}" -eq 2 ] || fail "accepted '${command}', exit ${status}"
+done

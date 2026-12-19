@@ -37,6 +37,7 @@ func (l *Lab) deploy(ctx context.Context, a engine.Attempt) error {
 	if err != nil {
 		return err
 	}
+	l.address = svc.Spec.ClusterIP
 	l.url = "http://" + net.JoinHostPort(svc.Spec.ClusterIP, "80") + "/"
 	variant, err := l.variant(a)
 	if err != nil {
@@ -131,8 +132,8 @@ func (l *Lab) reach(ctx context.Context, a engine.Attempt) error {
 		return nil
 	}
 	var last error
-	err := wait.PollUntilContextCancel(ctx, time.Second, true, func(ctx context.Context) (bool, error) {
-		last = l.Reach(ctx, a)
+	err := wait.PollUntilContextCancel(ctx, 5*time.Second, true, func(ctx context.Context) (bool, error) {
+		last = l.Reach(ctx, a, l.address)
 		return last == nil, nil
 	})
 	if err != nil {

@@ -76,9 +76,11 @@ func meshLab(t *testing.T) (*Lab, *fake.Clientset) {
 	api := fake.NewClientset(meshSet())
 	lab := &Lab{API: api, UID: "uid", Folder: t.TempDir(), Nodes: []string{"edge-1", "edge-2"},
 		Spec: engine.Spec{Variants: []engine.Variant{{Name: "stock", EdgeMesh: stockMesh}, {Name: "dial", EdgeMesh: patchedMesh}}},
-		inputs: &inputs{Images: map[string]registry.Image{
-			stockMesh: {Reference: stockDigest}, patchedMesh: {Reference: patchDigest}, registry.Client: {Reference: "registry.cloud:5000/client@sha256:cccc"},
-		}},
+		inputs: &inputs{
+			Images: map[string]registry.Image{registry.Client: {Reference: "registry.cloud:5000/client@sha256:cccc"}},
+			Mesh:   map[string]string{stockMesh: stockDigest, patchedMesh: patchDigest},
+		},
+		address: "10.43.245.161",
 	}
 	var names atomic.Int32
 	api.PrependReactor("create", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
@@ -173,7 +175,10 @@ func TestEdgeMesh(t *testing.T) {
 	t.Run("reach", func(t *testing.T) {
 		lab, api := meshLab(t)
 		var calls atomic.Int32
-		lab.Reach = func(ctx context.Context, _ engine.Attempt) error {
+		lab.Reach = func(ctx context.Context, _ engine.Attempt, address string) error {
+			if address != "10.43.245.161" {
+				t.Errorf("reach asked for %q, want the service address", address)
+			}
 			clients, err := api.CoreV1().Pods(namespace).List(ctx, meta.ListOptions{})
 			if err != nil || len(clients.Items) > 0 {
 				t.Errorf("reach checked after %d clients started, %v", len(clients.Items), err)
@@ -183,7 +188,7 @@ func TestEdgeMesh(t *testing.T) {
 			}
 			return nil
 		}
-		ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 		defer cancel()
 
 		_ = lab.startClients(ctx, engine.Attempt{Number: 1, Variant: "stock"}, &engine.StartClients{Image: registry.Client, Interval: "100ms", Deadline: "2s"})
@@ -196,7 +201,7 @@ func TestEdgeMesh(t *testing.T) {
 
 	t.Run("unreachable", func(t *testing.T) {
 		lab, api := meshLab(t)
-		lab.Reach = func(context.Context, engine.Attempt) error {
+		lab.Reach = func(context.Context, engine.Attempt, string) error {
 			return errors.New("edge-2: EdgeMesh has no rule for default/web")
 		}
 		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)

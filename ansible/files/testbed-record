@@ -39,7 +39,11 @@ absent)
 	digest "$offset"
 	digest "$length"
 	;;
-inventory|ready|boot|clock|reach) [ -z "$id" ] || exit 2 ;;
+inventory|ready|boot|clock) [ -z "$id" ] || exit 2 ;;
+reach)
+	echo "$id" | grep -Eq '^[0-9]{1,3}(-[0-9]{1,3}){3}$' || exit 2
+	[ -z "$offset" ] || exit 2
+	;;
 clocklog)
 	number "$id"
 	[ -z "$offset" ] || exit 2
@@ -294,17 +298,20 @@ ready)
 	fi
 	;;
 reach)
-	portal="$(iptables-save -t nat | awk '$1 == "-A" && $2 == "KUBE-PORTALS-HOST" && / --comment "default\/web(:[^"]*)?" / {
+	address="$(echo "$id" | tr - .)"
+	port="$(iptables-save -t nat | awk -v address="$address/32" '$1 == "-A" && / --comment "default\/web(:[^"]*)?" / {
+		destination = ""
 		for (i = 3; i < NF; i++) {
-			if ($i == "-d") address = $(i + 1)
-			if ($i == "--dport") port = $(i + 1)
+			if ($i == "-d") destination = $(i + 1)
+			if ($i == "--dport") ports[$2] = $(i + 1)
 		}
-		sub(/\/32$/, "", address)
-		print address ":" port
-		exit
+		if (destination == address) found[$2] = ports[$2]
+	}
+	END {
+		if (found["KUBE-PORTALS-HOST"] != "" && found["KUBE-PORTALS-HOST"] == found["KUBE-PORTALS-CONTAINER"]) print found["KUBE-PORTALS-HOST"]
 	}')"
-	[ -n "$portal" ] || { echo "EdgeMesh has no rule for default/web" >&2; exit 1; }
-	curl -fsS -m 2 -o /dev/null "http://$portal/"
+	[ -n "$port" ] || { echo "EdgeMesh has no host and pod rules for default/web at $address" >&2; exit 1; }
+	curl -fsS -m 2 -o /dev/null "http://$address:$port/"
 	;;
 inventory)
 	echo "$node"
