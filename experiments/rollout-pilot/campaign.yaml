@@ -17,7 +17,7 @@ spec:
   images:
     present:
       - registry.cloud:5000/web:v1
-      - registry.cloud:5000/client:1
+      - registry.cloud:5000/client:2
     absent:
       - registry.cloud:5000/web:v2
   record:
@@ -28,7 +28,7 @@ spec:
   run:
     - deploy: {}
     - startClients:
-        image: registry.cloud:5000/client:1
+        image: registry.cloud:5000/client:2
         interval: 100ms
         deadline: 2s
     - wait: 60s
