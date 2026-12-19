@@ -24,7 +24,14 @@ uv run ansible-playbook cloud.yaml -e ansible_host=cloud.local -e ansible_user=v
 ssh -t root@cloud.local tailscale up
 ```
 
-A Pi that joins Tailscale again gets a new address, which `tailscale ip -4` prints. Replace $TESTBED_CLOUD in `ansible/inventory.yaml`, this file and `README.md` with it. Later runs need no options. They build and push `web` and `client` again, so they always report at least that change.
+Store the address that `tailscale ip -4` prints on the Pi in Keychain, where `ansible/inventory.yaml` reads it. A Pi that joins Tailscale again gets a new address, so store it again with `-U`.
+
+```sh
+security add-generic-password -U -s testbed-cloud -a address -w <address>
+TESTBED_CLOUD="$(security find-generic-password -s testbed-cloud -a address -w)" && export TESTBED_CLOUD
+```
+
+Later runs need no options. They build and push `web` and `client` again, so they always report at least that change.
 
 ```sh
 uv run ansible-playbook cloud.yaml
@@ -40,9 +47,12 @@ The routers reach the access point over Wi-Fi and need only power once they have
    networksetup -setmanual "USB 10/100/1000 LAN" 192.168.1.50 255.255.255.0
    ```
 
-   Open the access point's admin page. Its address and password are on its label. Under the WiFi settings, untick the shared settings for 2.4 GHz and 5 GHz and select the 5 GHz band. Set the SSID `testbed` with WPA2-PSK, channel 48 at 20 MHz and the key that this command prints.
+   Open the access point's admin page. Its address and password are on its label. Under the WiFi settings, untick the shared settings for 2.4 GHz and 5 GHz and select the 5 GHz band. Set the SSID and key that these commands print, with WPA2-PSK and channel 48 at 20 MHz. `edges.yaml` reads both from Keychain. A Mac without them needs them stored first, the SSID as the access point broadcasts it. The second command prompts for the key without echoing it, and fails without a change if Keychain already has one. WPA2-PSK takes 8 to 63 printable ASCII characters. Neither the SSID nor the key may start or end with whitespace of any kind, because the Keychain lookup in `ansible/inventory.yaml` strips it. A random one of 32 characters, as `openssl rand -base64 24` prints, works.
 
    ```sh
+   security add-generic-password -U -s testbed-wifi -a ssid -w '<SSID>'
+   security add-generic-password -s testbed-wifi -a testbed -w
+   security find-generic-password -s testbed-wifi -a ssid -w
    security find-generic-password -s testbed-wifi -a testbed -w
    ```
 

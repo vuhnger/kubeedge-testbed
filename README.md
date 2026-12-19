@@ -6,7 +6,7 @@ A KubeEdge and EdgeMesh testbed that measures the footprint of KubeEdge on edge 
 
 | Node | Machine | Address |
 | --- | --- | --- |
-| `cloud` | Raspberry Pi 5 | 10.10.0.10, Tailscale $TESTBED_CLOUD |
+| `cloud` | Raspberry Pi 5 | 10.10.0.10, Tailscale address in Keychain |
 | `edge-1` | APU2 router `replicator02` | 10.10.0.11 |
 | `edge-2` | APU2 router `replicator04` | 10.10.0.12 |
 | `edge-3` | APU2 router `replicator05` | 10.10.0.13 |
@@ -15,7 +15,10 @@ The Pi has a cable to the access point and the address 192.168.1.10 on its netwo
 
 ## Log in
 
+The Pi's Tailscale address is in Keychain. Export it in each shell that runs the commands below. If Keychain has no such item, the lookup fails and nothing is exported.
+
 ```sh
+TESTBED_CLOUD="$(security find-generic-password -s testbed-cloud -a address -w)" && export TESTBED_CLOUD
 ssh root@$TESTBED_CLOUD
 ssh -J root@$TESTBED_CLOUD root@10.10.0.11
 ssh -J root@$TESTBED_CLOUD root@10.10.0.12
@@ -155,5 +158,5 @@ ssh root@$TESTBED_CLOUD kubectl -n testbed create token viewer
 - `manifests/` has the Kubernetes manifests.
 - `web/` is the test service that the routers run.
 - `collector/` is the measurement collector on the routers, and `operator/` runs campaigns on the Pi.
-- `results/` has the soak data scripts and the analysis notebook.
+- `tools/` has the soak data scripts. The analysis notebooks and their data are in a separate private repository.
 - `docs/` has the lab setup.
