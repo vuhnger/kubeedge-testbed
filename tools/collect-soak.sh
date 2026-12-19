@@ -1,10 +1,10 @@
 #!/bin/sh
 set -eu
 
-[ "$#" -eq 1 ] || { echo "usage: results/collect-soak.sh <run folder>" >&2; exit 2; }
+[ "$#" -eq 1 ] || { echo "usage: tools/collect-soak.sh <run folder>" >&2; exit 2; }
 
 run_dir=$1
-cloud=root@$TESTBED_CLOUD
+cloud=root@${TESTBED_CLOUD:?set TESTBED_CLOUD to the Tailscale address of the Pi}
 
 on_router() {
 	ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -o StrictHostKeyChecking=accept-new \

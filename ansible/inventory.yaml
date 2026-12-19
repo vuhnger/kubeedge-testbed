@@ -1,15 +1,16 @@
 ungrouped:
   hosts:
     cloud:
-      ansible_host: $TESTBED_CLOUD
+      ansible_host: "{{ lookup('ansible.builtin.pipe', 'security find-generic-password -s testbed-cloud -a address -w') }}"
       ansible_user: root
 
 edges:
   vars:
     ansible_user: root
     ansible_host: "{{ router if over_cable | default(false) | bool else '10.10.0.1' ~ edge_number }}"
-    ansible_ssh_common_args: "{{ '' if over_cable | default(false) | bool else '-J root@$TESTBED_CLOUD' }}"
+    ansible_ssh_common_args: "{{ '' if over_cable | default(false) | bool else '-J root@' ~ hostvars['cloud'].ansible_host }}"
     openwrt_install_recommended_packages: false
+    testbed_wifi_ssid: "{{ lookup('ansible.builtin.pipe', 'security find-generic-password -s testbed-wifi -a ssid -w') }}"
     testbed_wifi_key: "{{ lookup('ansible.builtin.pipe', 'security find-generic-password -s testbed-wifi -a testbed -w') }}"
     operator_public_key: "{{ hostvars['cloud'].operator_key.stdout | b64decode | trim }}"
     cloudcore_token: "{{ hostvars['cloud'].cloudcore_token }}"

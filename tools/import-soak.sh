@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-[ "$#" -eq 1 ] || { echo "usage: results/import-soak.sh <collected run directory>" >&2; exit 2; }
+[ "$#" -eq 1 ] || { echo "usage: tools/import-soak.sh <collected run directory>" >&2; exit 2; }
 
 run_dir="$1"
 database="${run_dir}/soak.db"
