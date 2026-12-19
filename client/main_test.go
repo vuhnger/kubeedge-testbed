@@ -146,15 +146,15 @@ func TestProbeDial(t *testing.T) {
 	}
 
 	record := client.send(0, time.Now(), time.Now())
-	returned := time.Now()
+	sendEnd := time.Now()
 
 	if record.Outcome != "timeout" {
 		t.Fatalf("record %+v, want timeout", record)
 	}
 	select {
 	case deadline := <-deadlines:
-		if deadline.IsZero() || deadline.After(returned) {
-			t.Fatalf("dial deadline %v, want one no later than the request's end %v", deadline, returned)
+		if deadline.IsZero() || deadline.After(sendEnd) {
+			t.Fatalf("dial deadline %v, want one no later than the request's end %v", deadline, sendEnd)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("dial did not start within a second of the deadline")
