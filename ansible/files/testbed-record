@@ -299,19 +299,20 @@ ready)
 	;;
 reach)
 	address="$(echo "$id" | tr - .)"
-	port="$(iptables-save -t nat | awk -v address="$address/32" '$1 == "-A" && / --comment "default\/web(:[^"]*)?" / {
+	listener="$(iptables-save -t nat | awk -v address="$address/32" '$1 == "-A" && $2 == "KUBE-PORTALS-CONTAINER" && / --comment "default\/web(:[^"]*)?" / {
 		destination = ""
+		target = ""
 		for (i = 3; i < NF; i++) {
 			if ($i == "-d") destination = $(i + 1)
-			if ($i == "--dport") ports[$2] = $(i + 1)
+			if ($i == "--to-destination") target = $(i + 1)
 		}
-		if (destination == address) found[$2] = ports[$2]
-	}
-	END {
-		if (found["KUBE-PORTALS-HOST"] != "" && found["KUBE-PORTALS-HOST"] == found["KUBE-PORTALS-CONTAINER"]) print found["KUBE-PORTALS-HOST"]
+		if (destination == address && target != "") {
+			print target
+			exit
+		}
 	}')"
-	[ -n "$port" ] || { echo "EdgeMesh has no host and pod rules for default/web at $address" >&2; exit 1; }
-	curl -fsS -m 2 -o /dev/null "http://$address:$port/"
+	[ -n "$listener" ] || { echo "EdgeMesh has no pod rule for default/web at $address" >&2; exit 1; }
+	curl -fsS -m 2 -o /dev/null "http://$listener/"
 	;;
 inventory)
 	echo "$node"

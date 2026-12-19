@@ -36,15 +36,15 @@ reach() {
 printf '%s\n%s\n%s\n' "${dns}" "${pod}" "${web}" > "${work}/nat"
 echo 0 > "${work}/curl-exit"
 reach "reach 10-43-245-161" || fail "failed with a rule that answers: $(cat "${work}/stderr")"
-grep -q 'http://10.43.245.161:80/' "${work}/curl-args" || fail "requested $(cat "${work}/curl-args")"
+grep -q 'http://169.254.96.16:39777/' "${work}/curl-args" || fail "requested $(cat "${work}/curl-args")"
 
 echo 22 > "${work}/curl-exit"
 if reach "reach 10-43-245-161"; then fail "passed when the request failed"; fi
 
-printf '%s\n%s\n' "${dns}" "${pod}" > "${work}/nat"
+printf '%s\n%s\n' "${dns}" "${web}" > "${work}/nat"
 rm -f "${work}/curl-args"
 echo 0 > "${work}/curl-exit"
-if reach "reach 10-43-245-161"; then fail "passed without a host rule for default/web"; fi
+if reach "reach 10-43-245-161"; then fail "passed without a pod rule for default/web"; fi
 [ ! -e "${work}/curl-args" ] || fail "sent a request without a rule"
 
 for command in reach "reach web" "reach 10.43.245.161" "reach 10-43-245-161 80"; do
