@@ -109,30 +109,6 @@ func TestProbeConnections(t *testing.T) {
 		}
 	})
 
-	t.Run("hanging dial", func(t *testing.T) {
-		started := make(chan struct{})
-		ended := make(chan struct{})
-		client := newTestProbe("http://192.0.2.1/", 200*time.Millisecond)
-		client.dial = func(ctx context.Context, _, _ string) (net.Conn, error) {
-			close(started)
-			defer close(ended)
-			<-ctx.Done()
-			return nil, ctx.Err()
-		}
-
-		record := client.send(0, time.Now(), time.Now())
-
-		if record.Outcome != "timeout" {
-			t.Fatalf("record %+v, want timeout", record)
-		}
-		<-started
-		select {
-		case <-ended:
-		case <-time.After(time.Second):
-			t.Fatal("dial still open a second after the deadline")
-		}
-	})
-
 	t.Run("new connection", func(t *testing.T) {
 		var connections atomic.Int64
 		server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -157,6 +133,34 @@ func TestProbeConnections(t *testing.T) {
 			t.Fatalf("%d connections for 3 requests, want 3", got)
 		}
 	})
+}
+
+func TestProbeDial(t *testing.T) {
+	started := make(chan struct{})
+	ended := make(chan struct{})
+	client := newTestProbe("http://192.0.2.1/", 200*time.Millisecond)
+	client.dial = func(ctx context.Context, _, _ string) (net.Conn, error) {
+		close(started)
+		defer close(ended)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+
+	record := client.send(0, time.Now(), time.Now())
+
+	if record.Outcome != "timeout" {
+		t.Fatalf("record %+v, want timeout", record)
+	}
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("dial did not start within a second of the deadline")
+	}
+	select {
+	case <-ended:
+	case <-time.After(time.Second):
+		t.Fatal("dial still open a second after the deadline")
+	}
 }
 
 func TestProbeTiming(t *testing.T) {
