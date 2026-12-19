@@ -29,6 +29,8 @@ jobs:
       - run: kubectl kustomize experiments/rollout-cut-diagnostic
       - run: kubectl kustomize experiments/rollout-cut-fix
       - run: kubectl kustomize experiments/rollout-cut-mix
+      - run: kubectl kustomize experiments/rollout-cut-age
+      - run: kubectl kustomize experiments/rollout-cut-age-2
       - run: router/tests/edgecore-log-switch
       - run: router/tests/testbed-record-reach
       - name: install duckdb
