@@ -48,11 +48,14 @@ func (meshLog) collect(ctx context.Context, r recording) error {
 	if _, err := r.Command(ctx, "meshlog "+r.run+" "+string(since)); err != nil {
 		return err
 	}
-	local := r.path("edgemesh") + ".log"
-	if err := r.fetch(ctx, "mesh-"+r.run, 0, local); err != nil {
+	return r.take(ctx, "mesh-"+r.run, r.path("edgemesh")+".log")
+}
+
+func (r recording) take(ctx context.Context, remote, local string) error {
+	if err := r.fetch(ctx, remote, 0, local); err != nil {
 		return err
 	}
-	if _, err := r.Command(ctx, "remove mesh-"+r.run); err != nil {
+	if _, err := r.Command(ctx, "remove "+remote); err != nil {
 		return engine.Unaccounted{Err: err}
 	}
 	return engine.WriteFile(local+".verified", nil)
@@ -67,21 +70,10 @@ func (hubTrace) collect(ctx context.Context, r recording) error {
 	if _, err := r.Command(ctx, "release "+r.run); err != nil {
 		return engine.Unaccounted{Err: err}
 	}
-	for _, file := range []struct{ remote, local string }{
-		{"capture-" + r.run, r.path("capture") + ".pcap"},
-		{"sockets-" + r.run, r.path("sockets") + ".log"},
-	} {
-		if err := r.fetch(ctx, file.remote, 0, file.local); err != nil {
-			return err
-		}
-		if _, err := r.Command(ctx, "remove "+file.remote); err != nil {
-			return engine.Unaccounted{Err: err}
-		}
-		if err := engine.WriteFile(file.local+".verified", nil); err != nil {
-			return err
-		}
+	if err := r.take(ctx, "capture-"+r.run, r.path("capture")+".pcap"); err != nil {
+		return err
 	}
-	return nil
+	return r.take(ctx, "sockets-"+r.run, r.path("sockets")+".log")
 }
 
 func (cutTimes) start(context.Context, recording) error { return nil }

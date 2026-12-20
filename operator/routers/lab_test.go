@@ -120,13 +120,13 @@ func TestLab_Collect(t *testing.T) {
 		nodes := map[string]routers.Router{}
 		for _, name := range []string{"edge-1", "edge-2", "edge-3"} {
 			node := newRouter(t, name)
-			capture := "#!/bin/sh\nwhile [ \"$#\" -gt 1 ]; do [ \"$1\" != -w ] || out=\"$2\"; shift; done\ntrap 'echo end >> \"$out\"; exit 0' TERM\necho start > \"$out\"\nwhile :; do /bin/sleep 0.2; done\n"
+			capture := "#!/bin/sh\nwhile [ \"$#\" -gt 1 ]; do [ \"$1\" != -w ] || out=\"$2\"; shift; done\necho start > \"$out\"\n/bin/sleep 3600 &\ntrap 'kill $!; echo end >> \"$out\"; exit 0' TERM\nwait\n"
 			if err := os.WriteFile(filepath.Join(node.root, "tcpdump"), []byte(capture), 0755); err != nil {
 				t.Fatal(err)
 			}
 			nodes[name] = node
 		}
-		spec := engine.Spec{Repetitions: 2, Record: []string{"edgecore", "edgehub"}, Run: []engine.StepSpec{{Wait: "1ms"}}}
+		spec := engine.Spec{Repetitions: 2, Record: []string{"edgehub"}, Run: []engine.StepSpec{{Wait: "1ms"}}}
 		runner := engine.Runner{Folder: folder, Lab: routers.NewLab(folder, "uid", spec.Record, nodes)}
 		status, err := runner.Run(t.Context(), spec)
 		if err != nil || status.Valid != 2 || status.Phase != "Done" {

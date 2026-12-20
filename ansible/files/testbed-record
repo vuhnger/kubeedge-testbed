@@ -120,7 +120,7 @@ capture_started() {
 	[ -s "$capture_file" ] || { kill -0 "$capture" 2>/dev/null || { echo "tcpdump did not start" >&2; exit 1; }; false; }
 }
 
-traced_stopped() {
+trace_stopped() {
 	! kill -0 "$capture" 2>/dev/null && ! kill -0 "$sampler" 2>/dev/null
 }
 
@@ -383,24 +383,35 @@ remove)
 trace)
 	[ ! -e trace ] || exit 1
 	echo edgehub=4,process=4,websocket=4 > edgecore-vmodule
-	tcpdump -i any -nn -s 128 -B 256 -U -w "capture-$id-$node.pcap" tcp port 10000 < /dev/null > /dev/null 2>&1 &
+	tcpdump -i any -nn -s 128 -B 256 -U -c 200000 -G 3600 -W 1 -w "capture-$id-$node.pcap" \
+		host 10.10.0.10 and tcp port 10000 < /dev/null > /dev/null 2>&1 &
 	capture=$!
-	while :; do
+	samples=0
+	while [ "$samples" -lt 3600 ]; do
 		printf '%s %s\n' "$(wall_time)" "$(grep ' 0A000A0A:2710 ' /proc/net/tcp)"
+		samples=$((samples + 1))
 		sleep 1
 	done < /dev/null > "sockets-$id-$node.log" 2>/dev/null &
-	echo "$id $capture $!" > trace
+	echo "$id $capture $! $(cat /proc/sys/kernel/random/boot_id)" > trace
 	capture_file="capture-$id-$node.pcap"
 	wait_limit=10 wait_for_state capture_started
 	;;
 release)
 	[ -f trace ] || exit 0
-	read -r owner capture sampler < trace
+	read -r owner capture sampler boot < trace
 	[ "$owner" = "$id" ] || exit 0
+	if [ "$boot" != "$(cat /proc/sys/kernel/random/boot_id)" ]; then
+		rm -f trace
+		echo "router rebooted during the trace" >&2
+		exit 1
+	fi
+	early=""
+	kill -0 "$capture" 2>/dev/null || early=1
 	kill "$capture" 2>/dev/null || :
 	kill "$sampler" 2>/dev/null || :
-	wait_for_state traced_stopped
+	wait_for_state trace_stopped
 	rm -f trace
+	[ -z "$early" ] || { echo "tcpdump stopped before release" >&2; exit 1; }
 	;;
 meshlog)
 	if [ ! -e "$file" ]; then
