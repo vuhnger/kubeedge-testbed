@@ -1,0 +1,67 @@
+#!/bin/sh
+set -eu
+
+repo="$(cd "$(dirname "$0")/../.." && pwd)"
+work="$(mktemp -d "${TMPDIR:-/tmp}/trace.XXXXXX")"
+trap 'pkill -f "${work}/bin/tcpdump" 2>/dev/null || :; rm -rf "${work}"' EXIT
+
+fail() {
+	echo "trace: $1" >&2
+	exit 1
+}
+
+mkdir "${work}/bin"
+echo edge-1 > "${work}/hostname"
+sed -e "s|/root/measure|${work}|g" -e "s|/proc/sys/kernel/hostname|${work}/hostname|g" \
+	"${repo}/ansible/files/testbed-record" > "${work}/testbed-record"
+cat > "${work}/bin/tcpdump" <<END
+#!/bin/sh
+echo "\$@" > "${work}/tcpdump-args"
+out=""
+while [ "\$#" -gt 0 ]; do
+	[ "\$1" != -w ] || out="\$2"
+	shift
+done
+trap 'echo stopped >> "\${out}"; exit 0' TERM
+echo packets > "\${out}"
+while :; do sleep 1; done
+END
+chmod 755 "${work}/bin/tcpdump"
+
+record() {
+	PATH="${work}/bin:${PATH}" SSH_ORIGINAL_COMMAND="$1" sh "${work}/testbed-record" 2> "${work}/stderr"
+}
+
+record "trace uid-1" || fail "trace failed: $(cat "${work}/stderr")"
+[ -s "${work}/capture-uid-1-edge-1.pcap" ] || fail "trace did not start tcpdump"
+args="$(cat "${work}/tcpdump-args")"
+for want in "-s 128" "-B 256" "-U" "-w capture-uid-1-edge-1.pcap" "tcp port 10000"; do
+	case "${args}" in *"${want}"*) ;; *) fail "tcpdump lacks ${want}: ${args}" ;; esac
+done
+[ "$(cat "${work}/edgecore-vmodule")" = "edgehub=4,process=4,websocket=4" ] || fail "no vmodule file"
+
+if record "trace uid-2"; then fail "started a second trace"; fi
+
+record "release uid-2" || fail "release of another run failed"
+grep -q stopped "${work}/capture-uid-1-edge-1.pcap" && fail "released another run's trace"
+record "release uid-1" || fail "release failed: $(cat "${work}/stderr")"
+grep -q stopped "${work}/capture-uid-1-edge-1.pcap" || fail "release did not stop tcpdump"
+pgrep -f "${work}/bin/tcpdump" > /dev/null && fail "tcpdump still runs"
+
+description="$(record "describe capture-uid-1 0")" || fail "describe failed: $(cat "${work}/stderr")"
+[ "$(echo "${description}" | head -n 1)" = "$(wc -c < "${work}/capture-uid-1-edge-1.pcap" | tr -d ' ')" ] || fail "describe gave ${description}"
+[ -e "${work}/sockets-uid-1-edge-1.log" ] || fail "trace did not sample the socket"
+record "describe sockets-uid-1 0" > /dev/null || fail "describe of the socket samples failed"
+record "remove sockets-uid-1" || fail "remove of the socket samples failed"
+record "remove capture-uid-1" || fail "remove failed"
+[ ! -e "${work}/capture-uid-1-edge-1.pcap" ] || fail "remove left the capture"
+
+echo uid > "${work}/edgecore-logging"
+record "disable uid" 2>/dev/null || :
+[ ! -e "${work}/edgecore-vmodule" ] || fail "disable left the vmodule file"
+
+for command in "trace" "trace uid" "trace uid-1 extra" "release" "capture uid-1"; do
+	status=0
+	record "${command}" || status=$?
+	[ "${status}" -eq 2 ] || fail "accepted '${command}', exit ${status}"
+done

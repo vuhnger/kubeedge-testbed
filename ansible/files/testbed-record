@@ -52,7 +52,7 @@ enable|disable)
 	echo "$id" | grep -Eq '^[a-z0-9][a-z0-9-]{0,62}$' || exit 2
 	[ -z "$offset" ] || exit 2
 	;;
-start|stop|remove|cutlog)
+start|stop|remove|cutlog|trace|release)
 	run_id
 	[ -z "$offset" ] || exit 2
 	;;
@@ -114,6 +114,10 @@ duplicate_service_rules() {
 
 tracking_rows_since() {
 	awk -v since="$1" 'NF == 14 && $1 " " $2 >= since' "$2"
+}
+
+traced_stopped() {
+	! kill -0 "$capture" 2>/dev/null && ! kill -0 "$sampler" 2>/dev/null
 }
 
 collector_stopped() {
@@ -191,6 +195,11 @@ client-*)
 mesh-*)
 	case "$action" in describe|copy|remove) ;; *) exit 2 ;; esac
 	file="$id-$node.log"
+	;;
+capture-*|sockets-*)
+	case "$action" in describe|copy|remove) ;; *) exit 2 ;; esac
+	file="$id-$node.log"
+	[ "${id%%-*}" = sockets ] || file="$id-$node.pcap"
 	;;
 esac
 [ "$action" != meshlog ] || file="mesh-$id-$node.log"
@@ -338,6 +347,7 @@ enable)
 disable)
 	if [ -f edgecore-logging ] && [ "$(cat edgecore-logging)" = "$id" ]; then
 		mv edgecore-logging edgecore-logging-stopping
+		rm -f edgecore-vmodule
 	fi
 	if [ -f edgecore-logging-stopping ] && [ "$(cat edgecore-logging-stopping)" = "$id" ]; then
 		if ! logging_disabled; then /etc/init.d/edgecore restart; fi
@@ -361,9 +371,32 @@ stop)
 remove)
 	case "$id" in
 	mesh-*) ;;
+	capture-*|sockets-*) [ ! -e trace ] || exit 1 ;;
 	*) if pidof collector >/dev/null; then exit 1; fi ;;
 	esac
 	rm -f "$file"
+	;;
+trace)
+	[ ! -e trace ] || exit 1
+	echo edgehub=4,process=4,websocket=4 > edgecore-vmodule
+	tcpdump -i any -nn -s 128 -B 256 -U -w "capture-$id-$node.pcap" tcp port 10000 < /dev/null > /dev/null 2>&1 &
+	capture=$!
+	while :; do
+		printf '%s %s\n' "$(wall_time)" "$(grep ' 0A000A0A:2710 ' /proc/net/tcp)"
+		sleep 1
+	done < /dev/null > "sockets-$id-$node.log" 2>/dev/null &
+	echo "$id $capture $!" > trace
+	sleep 1
+	[ -s "capture-$id-$node.pcap" ] || { echo "tcpdump did not start" >&2; exit 1; }
+	;;
+release)
+	[ -f trace ] || exit 0
+	read -r owner capture sampler < trace
+	[ "$owner" = "$id" ] || exit 0
+	kill "$capture" 2>/dev/null || :
+	kill "$sampler" 2>/dev/null || :
+	wait_for_state traced_stopped
+	rm -f trace
 	;;
 meshlog)
 	if [ ! -e "$file" ]; then
