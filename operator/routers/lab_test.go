@@ -290,22 +290,48 @@ func TestLab_Start(t *testing.T) {
 }
 
 func TestLab_Restart(t *testing.T) {
-	nodes := map[string]routers.Router{}
-	for _, name := range []string{"edge-1", "edge-2"} {
-		nodes[name] = newRouter(t, name)
+	const vmodule = "edgehub=4,process=4,websocket=4\n"
+	cases := []struct {
+		record             []string
+		restarts, vmodules string
+		logging            bool
+	}{
+		{record: []string{"clients"}, restarts: "restart\nrestart\n"},
+		{record: []string{"edgecore"}, restarts: "restart\nrestart\nrestart\n", logging: true},
+		{record: []string{"edgehub"}, restarts: "restart\nrestart\nrestart\n", vmodules: vmodule + vmodule + vmodule, logging: true},
 	}
-	lab := routers.NewLab(t.TempDir(), "uid", []string{"edgecore"}, nodes)
-	if err := lab.Restart(t.Context(), engine.Attempt{Number: 2}); err != nil {
-		t.Fatal(err)
+	for _, c := range cases {
+		t.Run(c.record[0], func(t *testing.T) {
+			nodes := map[string]routers.Router{}
+			for _, name := range []string{"edge-1", "edge-2"} {
+				nodes[name] = newRouter(t, name)
+			}
+			lab := routers.NewLab(t.TempDir(), "uid", c.record, nodes)
+			for number := range 2 {
+				if err := lab.Restart(t.Context(), engine.Attempt{Number: number + 1}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for name, node := range nodes {
+				root := node.(*router).root
+				restarts, err := os.ReadFile(filepath.Join(root, "restarts"))
+				if err != nil || string(restarts) != c.restarts {
+					t.Errorf("%s: restarts %q, want %q, %v", name, restarts, c.restarts, err)
+				}
+				if vmodules, _ := os.ReadFile(filepath.Join(root, "vmodules")); string(vmodules) != c.vmodules {
+					t.Errorf("%s: vmodules %q, want %q", name, vmodules, c.vmodules)
+				}
+				if _, err := os.Stat(filepath.Join(root, "logging")); (err == nil) != c.logging {
+					t.Errorf("%s: logging %v, want %v", name, err == nil, c.logging)
+				}
+			}
+		})
 	}
-	for name, node := range nodes {
-		restarts, err := os.ReadFile(filepath.Join(node.(*router).root, "restarts"))
-		if err != nil || string(restarts) != "restart\n" {
-			t.Errorf("%s: restarts %q, %v", name, restarts, err)
+	node := newRouter(t, "edge-1")
+	for _, command := range []string{"restart", "enable uid other", "enable uid trace extra"} {
+		if _, err := node.Command(t.Context(), command); err == nil {
+			t.Errorf("accepted %q", command)
 		}
-	}
-	if _, err := nodes["edge-1"].Command(t.Context(), "restart"); err == nil {
-		t.Error("accepted a restart without a run")
 	}
 }
 

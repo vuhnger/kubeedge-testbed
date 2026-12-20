@@ -25,7 +25,7 @@ import (
 //go:embed *.sql
 var scripts embed.FS
 
-type edgecore struct{}
+type edgecore struct{ trace bool }
 type resources struct{}
 type cutTimes struct{}
 type meshLog struct{}
@@ -95,8 +95,15 @@ func (cutTimes) collect(ctx context.Context, r recording) error {
 
 const edgeLog = "edgecore"
 
-func (edgecore) start(ctx context.Context, r recording) error {
-	offset, err := r.Command(ctx, "enable "+r.owner)
+func (e edgecore) enable(ctx context.Context, r recording) (string, error) {
+	if e.trace {
+		return r.Command(ctx, "enable "+r.owner+" trace")
+	}
+	return r.Command(ctx, "enable "+r.owner)
+}
+
+func (e edgecore) start(ctx context.Context, r recording) error {
+	offset, err := e.enable(ctx, r)
 	if err != nil {
 		return err
 	}

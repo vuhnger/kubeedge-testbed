@@ -41,7 +41,6 @@ args="$(cat "${work}/tcpdump-args")"
 for want in "-s 128" "-B 256" "-U" "-w capture-uid-1-edge-1.pcap" "-c 200000" "host 10.10.0.10 and tcp port 10000"; do
 	case "${args}" in *"${want}"*) ;; *) fail "tcpdump lacks ${want}: ${args}" ;; esac
 done
-[ "$(cat "${work}/edgecore-vmodule")" = "edgehub=4,process=4,websocket=4" ] || fail "no vmodule file"
 
 if record "trace uid-2"; then fail "started a second trace"; fi
 
@@ -60,6 +59,7 @@ record "remove capture-uid-1" || fail "remove failed"
 [ ! -e "${work}/capture-uid-1-edge-1.pcap" ] || fail "remove left the capture"
 
 echo uid > "${work}/edgecore-logging"
+echo edgehub=4,process=4,websocket=4 > "${work}/edgecore-vmodule"
 record "disable uid" 2>/dev/null || :
 [ ! -e "${work}/edgecore-vmodule" ] || fail "disable left the vmodule file"
 
