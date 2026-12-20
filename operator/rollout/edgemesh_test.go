@@ -222,16 +222,21 @@ func TestEdgeMesh(t *testing.T) {
 
 	t.Run("unreachable", func(t *testing.T) {
 		lab, api := meshLab(t)
-		lab.Reach = func(context.Context, engine.Attempt, string) error {
+		var calls atomic.Int32
+		lab.Reach = func(ctx context.Context, _ engine.Attempt, _ string) error {
+			if calls.Add(1) > 1 {
+				<-ctx.Done()
+				return errors.New("edge-2: dial tcp 10.10.0.12:22: i/o timeout")
+			}
 			return errors.New("edge-2: EdgeMesh has no rule for default/web")
 		}
-		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(t.Context(), 7*time.Second)
 		defer cancel()
 
 		err := lab.startClients(ctx, engine.Attempt{Number: 1, Variant: "stock"}, &engine.StartClients{Image: registry.Client, Interval: "100ms", Deadline: "2s"})
 
 		clients, _ := api.CoreV1().Pods(namespace).List(t.Context(), meta.ListOptions{})
-		if err == nil || !strings.Contains(err.Error(), "reach") || len(clients.Items) != 0 {
+		if err == nil || !strings.Contains(err.Error(), "no rule for default/web") || strings.Contains(err.Error(), "i/o timeout") || len(clients.Items) != 0 {
 			t.Fatalf("startClients = %v with %d clients, want a reach error and none", err, len(clients.Items))
 		}
 	})

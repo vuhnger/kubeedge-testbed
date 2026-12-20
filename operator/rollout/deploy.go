@@ -133,8 +133,11 @@ func (l *Lab) reach(ctx context.Context, a engine.Attempt) error {
 	}
 	var last error
 	err := wait.PollUntilContextCancel(ctx, 5*time.Second, true, func(ctx context.Context) (bool, error) {
-		last = l.Reach(ctx, a, l.address)
-		return last == nil, nil
+		err := l.Reach(ctx, a, l.address)
+		if ctx.Err() == nil {
+			last = err
+		}
+		return err == nil, nil
 	})
 	if err != nil {
 		return fmt.Errorf("routers did not reach the service: %w", errors.Join(last, err))
