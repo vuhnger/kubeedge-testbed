@@ -29,6 +29,7 @@ type edgecore struct{}
 type resources struct{}
 type cutTimes struct{}
 type meshLog struct{}
+type hubTrace struct{}
 
 const meshSince = "20060102150405"
 
@@ -47,14 +48,32 @@ func (meshLog) collect(ctx context.Context, r recording) error {
 	if _, err := r.Command(ctx, "meshlog "+r.run+" "+string(since)); err != nil {
 		return err
 	}
-	local := r.path("edgemesh") + ".log"
-	if err := r.fetch(ctx, "mesh-"+r.run, 0, local); err != nil {
+	return r.move(ctx, "mesh-"+r.run, r.path("edgemesh")+".log")
+}
+
+func (r recording) move(ctx context.Context, remote, local string) error {
+	if err := r.fetch(ctx, remote, 0, local); err != nil {
 		return err
 	}
-	if _, err := r.Command(ctx, "remove mesh-"+r.run); err != nil {
+	if _, err := r.Command(ctx, "remove "+remote); err != nil {
 		return engine.Unaccounted{Err: err}
 	}
 	return engine.WriteFile(local+".verified", nil)
+}
+
+func (hubTrace) start(ctx context.Context, r recording) error {
+	_, err := r.Command(ctx, "trace "+r.run)
+	return err
+}
+
+func (hubTrace) collect(ctx context.Context, r recording) error {
+	if _, err := r.Command(ctx, "release "+r.run); err != nil {
+		return engine.Unaccounted{Err: err}
+	}
+	if err := r.move(ctx, "capture-"+r.run, r.path("capture")+".pcap"); err != nil {
+		return err
+	}
+	return r.move(ctx, "sockets-"+r.run, r.path("sockets")+".log")
 }
 
 func (cutTimes) start(context.Context, recording) error { return nil }

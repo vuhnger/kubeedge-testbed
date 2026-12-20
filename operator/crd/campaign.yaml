@@ -129,6 +129,7 @@ spec:
                       - resources
                       - edgecore
                       - edgemesh
+                      - edgehub
                       - api
                       - clients
                       - cut

@@ -45,7 +45,7 @@ type Lab struct {
 
 func NewLab(folder, uid string, record []string, nodes map[string]Router) *Lab {
 	lab := &Lab{folder: folder, uid: uid, nodes: nodes, measurements: slices.Contains(record, "api") || slices.Contains(record, "clients") || slices.Contains(record, "cut")}
-	if slices.Contains(record, "edgecore") {
+	if slices.Contains(record, "edgecore") || slices.Contains(record, "edgehub") {
 		lab.logging = true
 		lab.recorders = append(lab.recorders, edgecore{})
 	}
@@ -57,6 +57,9 @@ func NewLab(folder, uid string, record []string, nodes map[string]Router) *Lab {
 	}
 	if slices.Contains(record, "edgemesh") {
 		lab.recorders = slices.Insert(lab.recorders, 0, recorder(meshLog{}))
+	}
+	if slices.Contains(record, "edgehub") {
+		lab.recorders = slices.Insert(lab.recorders, 0, recorder(hubTrace{}))
 	}
 	if slices.Contains(record, "cut") {
 		lab.recorders = slices.Insert(lab.recorders, 0, recorder(cutTimes{}))

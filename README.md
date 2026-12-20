@@ -141,6 +141,8 @@ kubectl apply -k experiments/rollout-cut-age
 
 [The second block](experiments/rollout-cut-age-2/kustomization.yaml) is the same campaign under another name. Wait until `rollout-cut-age` is `Done`, then check the image, restart the agents and wait for the rollout again before applying it.
 
+[The trace campaign](experiments/rollout-cut-trace/kustomization.yaml) is the aging campaign with six runs and the `edgehub` recorder. Restart the agents once before it, as before an aging block. `edgehub` makes each router capture the packet headers of its EdgeCore link to the cloud (TCP port 10000) to `capture-<router>.pcap` in each run folder. It samples that socket's line in `/proc/net/tcp` every second to `sockets-<router>.log`. It also turns on the `edgecore` recorder and starts EdgeCore with `--vmodule=edgehub=4,process=4,websocket=4`. tcpdump keeps 128 bytes of each packet, writes them straight to disk and stops after 200,000 packets or an hour. A run whose tcpdump stopped before the end is invalid.
+
 ### Headlamp
 
 To view campaigns in Headlamp, forward the service through SSH and sign in with a short-lived viewer token. Run these commands on the Mac in separate terminals and open http://localhost:4466.

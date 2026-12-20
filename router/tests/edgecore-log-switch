@@ -43,3 +43,13 @@ echo "earlier line" > "${work}/edgecore.log"
 start_edgecore
 [ "$(cat "${work}/edgecore.log")" = "earlier line
 edgecore line" ] || fail "EdgeCore does not append to its log while logging is on: $(cat "${work}/edgecore.log")"
+grep -q -- '--vmodule' "${work}/command" && fail "EdgeCore starts with a vmodule without a vmodule file"
+
+echo "edgehub=4,process=4,websocket=4" > "${work}/edgecore-vmodule"
+start_edgecore
+grep -q -- '--vmodule=edgehub=4,process=4,websocket=4' "${work}/command" || fail "EdgeCore starts without the vmodule: $(cat "${work}/command")"
+
+rm "${work}/edgecore-logging"
+start_edgecore
+grep -q -- '--vmodule' "${work}/command" && fail "EdgeCore starts with the vmodule while logging is off"
+exit 0
