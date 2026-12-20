@@ -143,6 +143,8 @@ kubectl apply -k experiments/rollout-cut-age
 
 [The trace campaign](experiments/rollout-cut-trace/kustomization.yaml) is the aging campaign with six runs and the `edgehub` recorder. Restart the agents once before it, as before an aging block. `edgehub` makes each router capture the packet headers of its EdgeCore link to the cloud (TCP port 10000) to `capture-<router>.pcap` in each run folder. It samples that socket's line in `/proc/net/tcp` every second to `sockets-<router>.log`. It also turns on the `edgecore` recorder and starts EdgeCore with `--vmodule=edgehub=4,process=4,websocket=4`. tcpdump keeps 128 bytes of each packet, writes them straight to disk and stops after 200,000 packets or an hour. A run whose tcpdump stopped before the end is invalid.
 
+[The staggered-restore campaign](experiments/rollout-cut-lag/kustomization.yaml) is the mixed campaign with the release image in both variants and the `edgehub` recorder. A variant's `lag` holds one router's cut that much longer than the others', so that router reconnects later. The held router rotates through the routers in name order by attempt number, edge-1 in attempt 1, edge-2 in attempt 2 and so on, and each router's `cut-<router>.jsonl` records its own restore. `daemonset-150s-lag15` holds one router 15 s, one keepalive period, and `daemonset-150s-even` restores all three together. The operator restarts the agents before every run, as in the mixed campaign.
+
 ### Headlamp
 
 To view campaigns in Headlamp, forward the service through SSH and sign in with a short-lived viewer token. Run these commands on the Mac in separate terminals and open http://localhost:4466.

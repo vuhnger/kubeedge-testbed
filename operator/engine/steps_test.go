@@ -61,9 +61,19 @@ func TestCut(t *testing.T) {
 		spec.Run = append(spec.Run[:position], append([]engine.StepSpec{{Cut: &engine.Cut{}}}, spec.Run[position:]...)...)
 		return spec
 	}
+	lagged := func(cut, lag string) engine.Spec {
+		spec := withCut(cut, 3)
+		spec.Variants[0].Lag = lag
+		return spec
+	}
 	for _, length := range []string{"150s", "0s"} {
 		if err := withCut(length, 3).Validate(); err != nil {
 			t.Fatal(length, err)
+		}
+	}
+	for _, lag := range []string{"15s", "0s"} {
+		if err := lagged("150s", lag).Validate(); err != nil {
+			t.Fatal(lag, err)
 		}
 	}
 	unrecorded := withCut("150s", 3)
@@ -78,6 +88,13 @@ func TestCut(t *testing.T) {
 		"length, no step":   func() engine.Spec { s := rollout(); s.Variants[0].Cut = "150s"; return s }(),
 		"invalid, no step":  func() engine.Spec { s := rollout(); s.Variants[0].Cut = "601s"; return s }(),
 		"cut after waiting": withCut("150s", 4),
+		"negative lag":      lagged("150s", "-1s"),
+		"partial lag":       lagged("150s", "1500ms"),
+		"lag past limit":    lagged("590s", "11s"),
+		"lag, no cut":       lagged("0s", "15s"),
+		"invalid lag":       lagged("150s", "soon"),
+		"overflowing lag":   lagged("150s", "2562047h"),
+		"lag, no step":      func() engine.Spec { s := rollout(); s.Variants[0].Lag = "15s"; return s }(),
 	} {
 		if spec.Validate() == nil {
 			t.Errorf("accepted %s", name)

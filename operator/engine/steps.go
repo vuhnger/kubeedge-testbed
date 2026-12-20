@@ -143,15 +143,29 @@ func (s Spec) validateRun() error {
 		return errors.New("an EdgeMesh image needs a deploy step")
 	}
 	for _, v := range s.Variants {
-		length, err := time.ParseDuration(v.Cut)
-		invalidLength := cut && (err != nil || length < 0 || length > 10*time.Minute || length%time.Second != 0)
-		unexpectedLength := !cut && v.Cut != ""
-		if invalidLength || unexpectedLength {
-			return fmt.Errorf("variant %s: give a cut length of whole seconds up to 10m, or 0s for no cut, exactly when the run has a cut step", v.Name)
+		if err := v.validateCut(cut); err != nil {
+			return err
 		}
 	}
 	if deployed {
 		return s.validateDeploy()
+	}
+	return nil
+}
+
+func (v Variant) validateCut(cut bool) error {
+	length, err := time.ParseDuration(v.Cut)
+	invalidLength := cut && (err != nil || length < 0 || length > 10*time.Minute || length%time.Second != 0)
+	unexpectedLength := !cut && v.Cut != ""
+	if invalidLength || unexpectedLength {
+		return fmt.Errorf("variant %s: give a cut length of whole seconds up to 10m, or 0s for no cut, exactly when the run has a cut step", v.Name)
+	}
+	if v.Lag == "" {
+		return nil
+	}
+	lag, err := time.ParseDuration(v.Lag)
+	if err != nil || lag < 0 || lag%time.Second != 0 || length == 0 || lag > 10*time.Minute-length {
+		return fmt.Errorf("variant %s: give a lag of whole seconds only with a cut, and keep the cut and lag within 10m", v.Name)
 	}
 	return nil
 }
