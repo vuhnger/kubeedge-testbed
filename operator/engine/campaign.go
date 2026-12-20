@@ -20,6 +20,7 @@ type Spec struct {
 	StepTimeout     string     `json:"stepTimeout"`
 	Rest            string     `json:"rest,omitempty"`
 	ReplaceInvalid  bool       `json:"replaceInvalid"`
+	RestartEdgeCore bool       `json:"restartEdgeCore,omitempty"`
 }
 
 type Variant struct {

@@ -26,6 +26,7 @@ type Lab struct {
 	Cut                      func(context.Context, engine.Attempt, time.Duration, time.Duration) error
 	Pin                      func(context.Context, string) (string, error)
 	Reach                    func(context.Context, engine.Attempt, string) error
+	Restart                  func(context.Context, engine.Attempt) error
 	*inputs
 	recorder      *apiRecorder
 	resource, url string

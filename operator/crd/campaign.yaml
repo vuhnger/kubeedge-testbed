@@ -211,6 +211,8 @@ spec:
                 replaceInvalid:
                   type: boolean
                   default: false
+                restartEdgeCore:
+                  type: boolean
             status:
               type: object
               properties:

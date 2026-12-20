@@ -52,7 +52,7 @@ enable|disable)
 	echo "$id" | grep -Eq '^[a-z0-9][a-z0-9-]{0,62}$' || exit 2
 	[ -z "$offset" ] || exit 2
 	;;
-start|stop|remove|cutlog|trace|release)
+start|stop|remove|cutlog|trace|release|restart)
 	run_id
 	[ -z "$offset" ] || exit 2
 	;;
@@ -118,6 +118,10 @@ tracking_rows_since() {
 
 capture_started() {
 	[ -s "$capture_file" ] || { kill -0 "$capture" 2>/dev/null || { echo "tcpdump did not start" >&2; exit 1; }; false; }
+}
+
+edgecore_restarted() {
+	pid="$(pidof edgecore)" && [ "$pid" != "$old_edgecore" ] && connected
 }
 
 trace_stopped() {
@@ -395,6 +399,11 @@ trace)
 	echo "$id $capture $! $(cat /proc/sys/kernel/random/boot_id)" > trace
 	capture_file="capture-$id-$node.pcap"
 	wait_limit=10 wait_for_state capture_started
+	;;
+restart)
+	old_edgecore="$(pidof edgecore)" || old_edgecore=""
+	/etc/init.d/edgecore restart >&2
+	wait_for_state edgecore_restarted
 	;;
 release)
 	[ -f trace ] || exit 0

@@ -98,6 +98,13 @@ func (l *Lab) Reset(ctx context.Context, a engine.Attempt) error {
 	})
 }
 
+func (l *Lab) Restart(ctx context.Context, a engine.Attempt) error {
+	return l.each(a, func(r recording) error {
+		_, err := r.Command(ctx, "restart "+r.run)
+		return err
+	})
+}
+
 func (l *Lab) Reach(ctx context.Context, a engine.Attempt, address string) error {
 	return l.each(a, func(r recording) error {
 		_, err := r.Command(ctx, "reach "+strings.ReplaceAll(address, ".", "-"))

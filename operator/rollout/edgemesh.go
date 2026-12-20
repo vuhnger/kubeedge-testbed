@@ -42,7 +42,11 @@ func (l *Lab) switchMesh(ctx context.Context, a engine.Attempt) error {
 	if err := l.saveMeshImage(ctx); err != nil {
 		return err
 	}
-	return l.setMesh(ctx, l.Mesh[v.EdgeMesh], fmt.Sprintf("%s-%d", l.UID, a.Number))
+	var restart func(context.Context) error
+	if l.Spec.RestartEdgeCore {
+		restart = func(ctx context.Context) error { return l.Restart(ctx, a) }
+	}
+	return l.setMesh(ctx, l.Mesh[v.EdgeMesh], fmt.Sprintf("%s-%d", l.UID, a.Number), restart)
 }
 
 func (l *Lab) saveMeshImage(ctx context.Context) error {
@@ -72,7 +76,7 @@ func (l *Lab) restoreMesh(ctx context.Context) error {
 	if err := json.Unmarshal(data, &state); err != nil {
 		return err
 	}
-	return l.setMesh(ctx, state.Original, l.UID+"-restore")
+	return l.setMesh(ctx, state.Original, l.UID+"-restore", nil)
 }
 
 func (l *Lab) meshFile() string { return filepath.Join(l.Folder, "edgemesh.json") }
@@ -86,7 +90,7 @@ func meshContainer(spec v1.PodSpec) (v1.Container, error) {
 	return v1.Container{}, errors.New("no edgemesh-agent container")
 }
 
-func (l *Lab) setMesh(ctx context.Context, image, mark string) error {
+func (l *Lab) setMesh(ctx context.Context, image, mark string, restart func(context.Context) error) error {
 	sets := l.API.AppsV1().DaemonSets(meshNamespace)
 	ds, err := sets.Get(ctx, meshName, meta.GetOptions{})
 	if err != nil {
@@ -97,6 +101,11 @@ func (l *Lab) setMesh(ctx context.Context, image, mark string) error {
 		return err
 	}
 	if ds.Spec.Template.Annotations[restartMark] != mark || current.Image != image {
+		if restart != nil {
+			if err := restart(ctx); err != nil {
+				return err
+			}
+		}
 		patch, err := json.Marshal(map[string]any{"spec": map[string]any{"template": map[string]any{
 			"metadata": map[string]any{"annotations": map[string]string{restartMark: mark}},
 			"spec":     map[string]any{"containers": []map[string]string{{"name": meshName, "image": image}}},

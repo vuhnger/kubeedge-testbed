@@ -153,6 +153,28 @@ func TestEdgeMesh(t *testing.T) {
 		}
 	})
 
+	t.Run("edgecore", func(t *testing.T) {
+		lab, api := meshLab(t)
+		lab.Spec.RestartEdgeCore = true
+		var restarts []string
+		lab.Restart = func(_ context.Context, a engine.Attempt) error {
+			restarts = append(restarts, fmt.Sprint(a.Number, " ", meshWrites(api)))
+			return nil
+		}
+		run := engine.Attempt{Number: 3, Variant: "stock"}
+		for range 2 {
+			if err := lab.switchMesh(t.Context(), run); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := lab.restoreMesh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if want := []string{"3 0"}; fmt.Sprint(restarts) != fmt.Sprint(want) {
+			t.Fatalf("EdgeCore restarts %q, want %q: once, before the agents restart, and not on a retry or at close", restarts, want)
+		}
+	})
+
 	t.Run("close", func(t *testing.T) {
 		lab, api := meshLab(t)
 		if err := lab.switchMesh(t.Context(), engine.Attempt{Number: 1, Variant: "dial"}); err != nil {
