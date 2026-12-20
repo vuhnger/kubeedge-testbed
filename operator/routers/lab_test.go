@@ -30,6 +30,7 @@ func newRouter(t *testing.T, name string) *router {
 		"tcp":      "0: 0B000A0A:9352 0A000A0A:2710 01 00000000\n",
 		"edgecore": `#!/bin/sh
 echo restart >> restarts
+cat edgecore-vmodule >> vmodules 2>/dev/null || :
 if [ -f edgecore-logging ]; then touch logging; else rm -f logging; fi
 echo "Websocket connect to cloud access successful" >> edgecore.log
 `,
@@ -112,6 +113,48 @@ func TestLab_Collect(t *testing.T) {
 		rows, err := exec.Command("duckdb", "-no-agent", "-csv", "-noheader", filepath.Join(folder, "campaign.duckdb"), "select count(*), count(distinct run), count(distinct node) from collector").CombinedOutput()
 		if err != nil || strings.TrimSpace(string(rows)) != "6,2,3" {
 			t.Fatalf("%s %v", rows, err)
+		}
+	})
+	t.Run("edgehub", func(t *testing.T) {
+		folder := t.TempDir()
+		nodes := map[string]routers.Router{}
+		for _, name := range []string{"edge-1", "edge-2", "edge-3"} {
+			node := newRouter(t, name)
+			capture := "#!/bin/sh\nwhile [ \"$#\" -gt 1 ]; do [ \"$1\" != -w ] || out=\"$2\"; shift; done\ntrap 'echo end >> \"$out\"; exit 0' TERM\necho start > \"$out\"\nwhile :; do /bin/sleep 0.2; done\n"
+			if err := os.WriteFile(filepath.Join(node.root, "tcpdump"), []byte(capture), 0755); err != nil {
+				t.Fatal(err)
+			}
+			nodes[name] = node
+		}
+		spec := engine.Spec{Repetitions: 2, Record: []string{"edgecore", "edgehub"}, Run: []engine.StepSpec{{Wait: "1ms"}}}
+		runner := engine.Runner{Folder: folder, Lab: routers.NewLab(folder, "uid", spec.Record, nodes)}
+		status, err := runner.Run(t.Context(), spec)
+		if err != nil || status.Valid != 2 || status.Phase != "Done" {
+			t.Fatalf("%+v %v", status, err)
+		}
+		for name, node := range nodes {
+			root := node.(*router).root
+			for _, run := range []string{"uid-1", "uid-2"} {
+				for _, file := range []string{"capture-" + name + ".pcap", "sockets-" + name + ".log"} {
+					if _, err := os.Stat(filepath.Join(folder, run, file+".verified")); err != nil {
+						t.Fatalf("%s %s: %v", run, file, err)
+					}
+				}
+				capture, err := os.ReadFile(filepath.Join(folder, run, "capture-"+name+".pcap"))
+				if err != nil || string(capture) != "start\nend\n" {
+					t.Fatalf("%s %s: %q %v", run, name, capture, err)
+				}
+			}
+			vmodules, err := os.ReadFile(filepath.Join(root, "vmodules"))
+			if err != nil || !strings.HasPrefix(string(vmodules), "edgehub=4,process=4,websocket=4\n") {
+				t.Fatalf("%s: EdgeCore restarted without the vmodule: %q %v", name, vmodules, err)
+			}
+			left, _ := filepath.Glob(filepath.Join(root, "*-uid-*"))
+			for _, path := range append(left, filepath.Join(root, "trace"), filepath.Join(root, "edgecore-vmodule")) {
+				if _, err := os.Stat(path); !os.IsNotExist(err) {
+					t.Fatalf("%s: left %s", name, filepath.Base(path))
+				}
+			}
 		}
 	})
 	t.Run("mesh log", func(t *testing.T) {

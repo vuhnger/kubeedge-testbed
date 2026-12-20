@@ -29,6 +29,7 @@ type edgecore struct{}
 type resources struct{}
 type cutTimes struct{}
 type meshLog struct{}
+type hubTrace struct{}
 
 const meshSince = "20060102150405"
 
@@ -55,6 +56,32 @@ func (meshLog) collect(ctx context.Context, r recording) error {
 		return engine.Unaccounted{Err: err}
 	}
 	return engine.WriteFile(local+".verified", nil)
+}
+
+func (hubTrace) start(ctx context.Context, r recording) error {
+	_, err := r.Command(ctx, "trace "+r.run)
+	return err
+}
+
+func (hubTrace) collect(ctx context.Context, r recording) error {
+	if _, err := r.Command(ctx, "release "+r.run); err != nil {
+		return engine.Unaccounted{Err: err}
+	}
+	for _, file := range []struct{ remote, local string }{
+		{"capture-" + r.run, r.path("capture") + ".pcap"},
+		{"sockets-" + r.run, r.path("sockets") + ".log"},
+	} {
+		if err := r.fetch(ctx, file.remote, 0, file.local); err != nil {
+			return err
+		}
+		if _, err := r.Command(ctx, "remove "+file.remote); err != nil {
+			return engine.Unaccounted{Err: err}
+		}
+		if err := engine.WriteFile(file.local+".verified", nil); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (cutTimes) start(context.Context, recording) error { return nil }

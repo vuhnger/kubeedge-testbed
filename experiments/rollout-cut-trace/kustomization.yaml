@@ -1,0 +1,18 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../rollout-cut-age
+patches:
+  - target:
+      kind: Campaign
+      name: rollout-cut-age
+    patch: |-
+      - op: replace
+        path: /metadata/name
+        value: rollout-cut-trace
+      - op: replace
+        path: /spec/repetitions
+        value: 6
+      - op: add
+        path: /spec/record/-
+        value: edgehub

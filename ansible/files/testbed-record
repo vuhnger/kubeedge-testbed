@@ -116,6 +116,10 @@ tracking_rows_since() {
 	awk -v since="$1" 'NF == 14 && $1 " " $2 >= since' "$2"
 }
 
+capture_started() {
+	[ -s "$capture_file" ] || { kill -0 "$capture" 2>/dev/null || { echo "tcpdump did not start" >&2; exit 1; }; false; }
+}
+
 traced_stopped() {
 	! kill -0 "$capture" 2>/dev/null && ! kill -0 "$sampler" 2>/dev/null
 }
@@ -386,8 +390,8 @@ trace)
 		sleep 1
 	done < /dev/null > "sockets-$id-$node.log" 2>/dev/null &
 	echo "$id $capture $!" > trace
-	sleep 1
-	[ -s "capture-$id-$node.pcap" ] || { echo "tcpdump did not start" >&2; exit 1; }
+	capture_file="capture-$id-$node.pcap"
+	wait_limit=10 wait_for_state capture_started
 	;;
 release)
 	[ -f trace ] || exit 0
