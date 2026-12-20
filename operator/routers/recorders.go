@@ -48,10 +48,10 @@ func (meshLog) collect(ctx context.Context, r recording) error {
 	if _, err := r.Command(ctx, "meshlog "+r.run+" "+string(since)); err != nil {
 		return err
 	}
-	return r.take(ctx, "mesh-"+r.run, r.path("edgemesh")+".log")
+	return r.move(ctx, "mesh-"+r.run, r.path("edgemesh")+".log")
 }
 
-func (r recording) take(ctx context.Context, remote, local string) error {
+func (r recording) move(ctx context.Context, remote, local string) error {
 	if err := r.fetch(ctx, remote, 0, local); err != nil {
 		return err
 	}
@@ -70,10 +70,10 @@ func (hubTrace) collect(ctx context.Context, r recording) error {
 	if _, err := r.Command(ctx, "release "+r.run); err != nil {
 		return engine.Unaccounted{Err: err}
 	}
-	if err := r.take(ctx, "capture-"+r.run, r.path("capture")+".pcap"); err != nil {
+	if err := r.move(ctx, "capture-"+r.run, r.path("capture")+".pcap"); err != nil {
 		return err
 	}
-	return r.take(ctx, "sockets-"+r.run, r.path("sockets")+".log")
+	return r.move(ctx, "sockets-"+r.run, r.path("sockets")+".log")
 }
 
 func (cutTimes) start(context.Context, recording) error { return nil }

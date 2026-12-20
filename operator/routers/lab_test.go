@@ -120,7 +120,18 @@ func TestLab_Collect(t *testing.T) {
 		nodes := map[string]routers.Router{}
 		for _, name := range []string{"edge-1", "edge-2", "edge-3"} {
 			node := newRouter(t, name)
-			capture := "#!/bin/sh\nwhile [ \"$#\" -gt 1 ]; do [ \"$1\" != -w ] || out=\"$2\"; shift; done\necho start > \"$out\"\n/bin/sleep 3600 &\ntrap 'kill $!; echo end >> \"$out\"; exit 0' TERM\nwait\n"
+			capture := `#!/bin/sh
+out=""
+while [ "$#" -gt 1 ]; do
+	if [ "$1" = -w ]; then out="$2"; fi
+	shift
+done
+trap 'kill "$pid"; echo end >> "$out"; exit 0' TERM
+/bin/sleep 3600 &
+pid=$!
+echo start > "$out"
+wait
+`
 			if err := os.WriteFile(filepath.Join(node.root, "tcpdump"), []byte(capture), 0755); err != nil {
 				t.Fatal(err)
 			}
