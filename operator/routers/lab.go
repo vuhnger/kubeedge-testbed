@@ -99,12 +99,15 @@ func (l *Lab) Reset(ctx context.Context, a engine.Attempt) error {
 }
 
 func (l *Lab) Restart(ctx context.Context, a engine.Attempt) error {
-	return l.each(a, func(r recording) error {
-		if l.logging != nil {
-			if _, err := l.logging.enable(ctx, r); err != nil {
-				return err
-			}
+	if l.logging != nil {
+		if err := l.each(a, func(r recording) error {
+			_, err := l.logging.enableLogging(ctx, r)
+			return err
+		}); err != nil {
+			return err
 		}
+	}
+	return l.each(a, func(r recording) error {
 		_, err := r.Command(ctx, "restart "+r.run)
 		return err
 	})

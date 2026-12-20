@@ -95,7 +95,7 @@ func (cutTimes) collect(ctx context.Context, r recording) error {
 
 const edgeLog = "edgecore"
 
-func (e edgecore) enable(ctx context.Context, r recording) (string, error) {
+func (e edgecore) enableLogging(ctx context.Context, r recording) (string, error) {
 	if e.trace {
 		return r.Command(ctx, "enable "+r.owner+" trace")
 	}
@@ -103,7 +103,7 @@ func (e edgecore) enable(ctx context.Context, r recording) (string, error) {
 }
 
 func (e edgecore) start(ctx context.Context, r recording) error {
-	offset, err := e.enable(ctx, r)
+	offset, err := e.enableLogging(ctx, r)
 	if err != nil {
 		return err
 	}

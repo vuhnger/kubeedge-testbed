@@ -327,6 +327,9 @@ func TestLab_Restart(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCommands(t *testing.T) {
 	node := newRouter(t, "edge-1")
 	for _, command := range []string{"restart", "enable uid other", "enable uid trace extra"} {
 		if _, err := node.Command(t.Context(), command); err == nil {
