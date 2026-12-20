@@ -147,6 +147,8 @@ kubectl apply -k experiments/rollout-cut-age
 
 [The aligned staggered-restore campaign](experiments/rollout-cut-lag-aligned/kustomization.yaml) adds `restartEdgeCore: true`. Before it restarts the agents for a run, the operator then restarts EdgeCore on all routers at once and waits until each has a new connection to the cloud. When the campaign records EdgeCore logs, it switches logging on before that restart, so the logging switch never restarts EdgeCore under the new agents. EdgeHub's 15 s keepalive starts at that connection, so every run begins with the routers' keepalives in step. The restart comes before the agents', and not on a retry that finds the agents already switched, because an EdgeCore restart under running agents would leave their MetaServer watches to the cloud.
 
+[The lag dose campaign](experiments/rollout-cut-lag-dose/kustomization.yaml) is the aligned campaign with five variants that hold one router back 0, 2, 4, 6 or 8 s, six runs each. It measures how the chance of a timeout outage grows with the reconnect spread between 0 and about 10 s.
+
 ### Headlamp
 
 To view campaigns in Headlamp, forward the service through SSH and sign in with a short-lived viewer token. Run these commands on the Mac in separate terminals and open http://localhost:4466.
