@@ -43,7 +43,7 @@ fi`,
 		"iptables-save": "#!/bin/sh\ncat nat-rules",
 		"nat-rules":     "-A KUBE-PORTALS-CONTAINER -d 10.43.30.12/32 -p tcp -m tcp --dport 80 -j DNAT --to-destination 169.254.96.16:46755\n-A KUBE-PORTALS-HOST -d 10.43.30.12/32 -p tcp -m tcp --dport 80 -j DNAT --to-destination 169.254.96.16:46755\n",
 		"readlink":      "#!/bin/sh\nif [ -e logging ]; then echo ./edgecore.log; else echo /dev/null; fi",
-		"pidof":         "#!/bin/sh\n[ \"$1\" = edgecore ] && echo 1",
+		"pidof":         "#!/bin/sh\n[ \"$1\" = edgecore ] && echo $(($(cat restarts 2>/dev/null | wc -l) + 1))",
 		"sleep":         "#!/bin/sh\nexit 0",
 	} {
 		if err := os.WriteFile(filepath.Join(r.root, file), []byte(contents), 0755); err != nil {
@@ -287,6 +287,55 @@ func TestLab_Start(t *testing.T) {
 			t.Fatalf("%+v %v", status, err)
 		}
 	})
+}
+
+func TestLab_Restart(t *testing.T) {
+	const vmodule = "edgehub=4,process=4,websocket=4\n"
+	cases := []struct {
+		record             []string
+		restarts, vmodules string
+		logging            bool
+	}{
+		{record: []string{"clients"}, restarts: "restart\nrestart\n"},
+		{record: []string{"edgecore"}, restarts: "restart\nrestart\nrestart\n", logging: true},
+		{record: []string{"edgehub"}, restarts: "restart\nrestart\nrestart\n", vmodules: vmodule + vmodule + vmodule, logging: true},
+	}
+	for _, c := range cases {
+		t.Run(c.record[0], func(t *testing.T) {
+			nodes := map[string]routers.Router{}
+			for _, name := range []string{"edge-1", "edge-2"} {
+				nodes[name] = newRouter(t, name)
+			}
+			lab := routers.NewLab(t.TempDir(), "uid", c.record, nodes)
+			for number := range 2 {
+				if err := lab.Restart(t.Context(), engine.Attempt{Number: number + 1}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for name, node := range nodes {
+				root := node.(*router).root
+				restarts, err := os.ReadFile(filepath.Join(root, "restarts"))
+				if err != nil || string(restarts) != c.restarts {
+					t.Errorf("%s: restarts %q, want %q, %v", name, restarts, c.restarts, err)
+				}
+				if vmodules, _ := os.ReadFile(filepath.Join(root, "vmodules")); string(vmodules) != c.vmodules {
+					t.Errorf("%s: vmodules %q, want %q", name, vmodules, c.vmodules)
+				}
+				if _, err := os.Stat(filepath.Join(root, "logging")); (err == nil) != c.logging {
+					t.Errorf("%s: logging %v, want %v", name, err == nil, c.logging)
+				}
+			}
+		})
+	}
+}
+
+func TestCommands(t *testing.T) {
+	node := newRouter(t, "edge-1")
+	for _, command := range []string{"restart", "enable uid other", "enable uid trace extra"} {
+		if _, err := node.Command(t.Context(), command); err == nil {
+			t.Errorf("accepted %q", command)
+		}
+	}
 }
 
 func TestLab_Reset(t *testing.T) {

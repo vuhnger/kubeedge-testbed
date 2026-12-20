@@ -117,7 +117,15 @@ func TestEdgeMesh(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	for name, spec := range map[string]engine.Spec{"some": withImages(stock, ""), "first only": withImages("", patched), "no deploy": func() engine.Spec {
+	withRestart := func(images ...string) engine.Spec {
+		spec := withImages(images...)
+		spec.RestartEdgeCore = true
+		return spec
+	}
+	if err := withRestart(stock, patched).Validate(); err != nil {
+		t.Errorf("restart with images: %v", err)
+	}
+	for name, spec := range map[string]engine.Spec{"restart, no image": withRestart("", ""), "some": withImages(stock, ""), "first only": withImages("", patched), "no deploy": func() engine.Spec {
 		s := withImages(stock, patched)
 		s.Run = []engine.StepSpec{{Wait: "1s"}}
 		return s

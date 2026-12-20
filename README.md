@@ -145,6 +145,8 @@ kubectl apply -k experiments/rollout-cut-age
 
 [The staggered-restore campaign](experiments/rollout-cut-lag/kustomization.yaml) is the mixed campaign with the release image in both variants and the `edgehub` recorder. A variant's `lag` holds one router's cut that much longer than the others', so that router reconnects later. The held router rotates through the routers in name order by attempt number, edge-1 in attempt 1, edge-2 in attempt 2 and so on, and each router's `cut-<router>.jsonl` records its own restore. `daemonset-150s-lag15` holds one router 15 s, one keepalive period, and `daemonset-150s-even` restores all three together. The operator restarts the agents before every run, as in the mixed campaign.
 
+[The aligned staggered-restore campaign](experiments/rollout-cut-lag-aligned/kustomization.yaml) adds `restartEdgeCore: true`. Before it restarts the agents for a run, the operator then restarts EdgeCore on all routers at once and waits until each has a new connection to the cloud. When the campaign records EdgeCore logs, it switches logging on before that restart, so the logging switch never restarts EdgeCore under the new agents. EdgeHub's 15 s keepalive starts at that connection, so every run begins with the routers' keepalives in step. The restart comes before the agents', and not on a retry that finds the agents already switched, because an EdgeCore restart under running agents would leave their MetaServer watches to the cloud.
+
 ### Headlamp
 
 To view campaigns in Headlamp, forward the service through SSH and sign in with a short-lived viewer token. Run these commands on the Mac in separate terminals and open http://localhost:4466.

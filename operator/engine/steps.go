@@ -139,6 +139,9 @@ func (s Spec) validateRun() error {
 	if slices.ContainsFunc(s.Variants, func(v Variant) bool { return v.EdgeMesh == "" }) && slices.ContainsFunc(s.Variants, func(v Variant) bool { return v.EdgeMesh != "" }) {
 		return errors.New("name an EdgeMesh image in every variant or in none")
 	}
+	if s.RestartEdgeCore && !slices.ContainsFunc(s.Variants, func(v Variant) bool { return v.EdgeMesh != "" }) {
+		return errors.New("restartEdgeCore restarts EdgeCore before the agents, so name an EdgeMesh image in the variants")
+	}
 	if !deployed && slices.ContainsFunc(s.Variants, func(v Variant) bool { return v.EdgeMesh != "" }) {
 		return errors.New("an EdgeMesh image needs a deploy step")
 	}

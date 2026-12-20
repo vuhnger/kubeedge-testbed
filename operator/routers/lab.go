@@ -37,7 +37,7 @@ type Lab struct {
 	folder, uid          string
 	nodes                map[string]Router
 	recorders            []recorder
-	logging              bool
+	logging              *edgecore
 	ReadClock            func(context.Context) (string, error)
 	ReadCloudTrackingLog func() (string, error)
 	measurements         bool
@@ -47,8 +47,8 @@ type Lab struct {
 func NewLab(folder, uid string, record []string, nodes map[string]Router) *Lab {
 	lab := &Lab{folder: folder, uid: uid, nodes: nodes, measurements: slices.Contains(record, "api") || slices.Contains(record, "clients") || slices.Contains(record, "cut")}
 	if slices.Contains(record, "edgecore") || slices.Contains(record, "edgehub") {
-		lab.logging = true
-		lab.recorders = append(lab.recorders, edgecore{})
+		lab.logging = &edgecore{trace: slices.Contains(record, "edgehub")}
+		lab.recorders = append(lab.recorders, *lab.logging)
 	}
 	if slices.Contains(record, "clients") {
 		lab.recorders = append(lab.recorders, clients{})
@@ -94,6 +94,21 @@ func (l *Lab) each(a engine.Attempt, work func(recording) error) error {
 func (l *Lab) Reset(ctx context.Context, a engine.Attempt) error {
 	return l.each(a, func(r recording) error {
 		_, err := r.Command(ctx, "ready")
+		return err
+	})
+}
+
+func (l *Lab) Restart(ctx context.Context, a engine.Attempt) error {
+	if l.logging != nil {
+		if err := l.each(a, func(r recording) error {
+			_, err := l.logging.enableLogging(ctx, r)
+			return err
+		}); err != nil {
+			return err
+		}
+	}
+	return l.each(a, func(r recording) error {
+		_, err := r.Command(ctx, "restart "+r.run)
 		return err
 	})
 }
@@ -180,7 +195,7 @@ func (l *Lab) Collect(ctx context.Context, a engine.Attempt) error {
 
 func (l *Lab) Close(ctx context.Context) error {
 	var stopErr error
-	if l.logging {
+	if l.logging != nil {
 		stopErr = l.each(engine.Attempt{}, func(r recording) error {
 			_, err := r.Command(ctx, "disable "+r.owner)
 			return err

@@ -50,9 +50,10 @@ clocklog)
 	;;
 enable|disable)
 	echo "$id" | grep -Eq '^[a-z0-9][a-z0-9-]{0,62}$' || exit 2
-	[ -z "$offset" ] || exit 2
+	[ -z "$offset" ] || { [ "$action" = enable ] && [ "$offset" = trace ]; } || exit 2
+	[ -z "$length" ] || exit 2
 	;;
-start|stop|remove|cutlog|trace|release)
+start|stop|remove|cutlog|trace|release|restart)
 	run_id
 	[ -z "$offset" ] || exit 2
 	;;
@@ -118,6 +119,10 @@ tracking_rows_since() {
 
 capture_started() {
 	[ -s "$capture_file" ] || { kill -0 "$capture" 2>/dev/null || { echo "tcpdump did not start" >&2; exit 1; }; false; }
+}
+
+edgecore_restarted() {
+	pid="$(pidof edgecore)" && [ "$pid" != "$old_edgecore" ] && connected
 }
 
 trace_stopped() {
@@ -344,6 +349,7 @@ enable)
 	else
 		echo "$id" > edgecore-logging
 	fi
+	[ -z "$offset" ] || echo edgehub=4,process=4,websocket=4 > edgecore-vmodule
 	if [ "$(edgecore_stderr)" != /root/measure/edgecore.log ]; then /etc/init.d/edgecore restart >&2; fi
 	wait_for_state logging_enabled
 	wc -c < edgecore.log
@@ -382,7 +388,6 @@ remove)
 	;;
 trace)
 	[ ! -e trace ] || exit 1
-	echo edgehub=4,process=4,websocket=4 > edgecore-vmodule
 	tcpdump -i any -nn -s 128 -B 256 -U -c 200000 -G 3600 -W 1 -w "capture-$id-$node.pcap" \
 		host 10.10.0.10 and tcp port 10000 < /dev/null > /dev/null 2>&1 &
 	capture=$!
@@ -395,6 +400,11 @@ trace)
 	echo "$id $capture $! $(cat /proc/sys/kernel/random/boot_id)" > trace
 	capture_file="capture-$id-$node.pcap"
 	wait_limit=10 wait_for_state capture_started
+	;;
+restart)
+	old_edgecore="$(pidof edgecore)" || old_edgecore=""
+	/etc/init.d/edgecore restart >&2
+	wait_for_state edgecore_restarted
 	;;
 release)
 	[ -f trace ] || exit 0
