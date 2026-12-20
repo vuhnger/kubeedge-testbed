@@ -149,6 +149,8 @@ kubectl apply -k experiments/rollout-cut-age
 
 [The lag dose campaign](experiments/rollout-cut-lag-dose/kustomization.yaml) is the aligned campaign with five variants that hold one router back 0, 2, 4, 6 or 8 s, six runs each. It measures how the chance of a timeout outage grows with the reconnect spread between 0 and about 10 s.
 
+[The image campaign under a lag](experiments/rollout-cut-lag-image/kustomization.yaml) is the aligned campaign with one router held back 8 s in every run, ten runs with the release image and ten with the dial patch, in seeded order. It tests whether the patch removes the timeout outages that a late router causes.
+
 ### Headlamp
 
 To view campaigns in Headlamp, forward the service through SSH and sign in with a short-lived viewer token. Run these commands on the Mac in separate terminals and open http://localhost:4466.

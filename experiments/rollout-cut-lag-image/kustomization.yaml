@@ -1,0 +1,30 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../rollout-cut-lag-aligned
+patches:
+  - target:
+      kind: Campaign
+      name: rollout-cut-lag-aligned
+    patch: |-
+      - op: replace
+        path: /metadata/name
+        value: rollout-cut-lag-image
+      - op: replace
+        path: /spec/repetitions
+        value: 10
+      - op: replace
+        path: /spec/variants
+        value:
+          - name: daemonset-150s-lag8-stock
+            cut: 150s
+            lag: 8s
+            edgemesh: registry.cloud:5000/edgemesh-agent:v1.17.0
+            workload:
+              configMap: web-daemonset
+          - name: daemonset-150s-lag8-dial
+            cut: 150s
+            lag: 8s
+            edgemesh: registry.cloud:5000/edgemesh-agent:v1.17.0-dial
+            workload:
+              configMap: web-daemonset
