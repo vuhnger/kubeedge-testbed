@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -135,10 +136,15 @@ func (l *Lab) Start(ctx context.Context, a engine.Attempt) error {
 	})
 }
 
-func (l *Lab) Cut(ctx context.Context, a engine.Attempt, length time.Duration) error {
-	seconds := int(length / time.Second)
+func (l *Lab) Cut(ctx context.Context, a engine.Attempt, length, lag time.Duration) error {
+	names := slices.Sorted(maps.Keys(l.nodes))
+	lagging := names[(a.Number-1)%len(names)]
 	return l.each(a, func(r recording) error {
-		_, err := r.Command(ctx, fmt.Sprintf("cut %s %d", r.run, seconds))
+		held := length
+		if r.name == lagging {
+			held += lag
+		}
+		_, err := r.Command(ctx, fmt.Sprintf("cut %s %d", r.run, int(held/time.Second)))
 		return err
 	})
 }

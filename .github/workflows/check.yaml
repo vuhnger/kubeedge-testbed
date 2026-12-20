@@ -32,6 +32,7 @@ jobs:
       - run: kubectl kustomize experiments/rollout-cut-age
       - run: kubectl kustomize experiments/rollout-cut-age-2
       - run: kubectl kustomize experiments/rollout-cut-trace
+      - run: kubectl kustomize experiments/rollout-cut-lag
       - run: router/tests/edgecore-log-switch
       - run: router/tests/testbed-record-reach
       - run: router/tests/testbed-record-trace

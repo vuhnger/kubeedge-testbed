@@ -218,7 +218,7 @@ func (l cuttingLab) RunStep(ctx context.Context, a engine.Attempt, step engine.S
 	if step.Cut == nil {
 		return "", nil
 	}
-	if err := l.Cut(ctx, a, 2*time.Second); err != nil {
+	if err := l.Cut(ctx, a, 2*time.Second, 0); err != nil {
 		return "", err
 	}
 	for _, node := range l.nodes {

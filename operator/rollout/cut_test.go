@@ -43,6 +43,7 @@ func TestCut(t *testing.T) {
 		{Name: "deployment-150s", Cut: "150s"},
 		{Name: "deployment"},
 		{Name: "deployment-control", Cut: "0s"},
+		{Name: "daemonset-150s-lag15", Cut: "150s", Lag: "15s"},
 	}}}
 	cut := engine.StepSpec{Cut: &engine.Cut{}}
 	if _, err := lab.RunStep(t.Context(), engine.Attempt{Number: 4, Variant: "deployment-150s"}, cut); err != nil {
@@ -59,5 +60,19 @@ func TestCut(t *testing.T) {
 	}
 	if _, err := lab.RunStep(t.Context(), engine.Attempt{Number: 6, Variant: "deployment-control"}, cut); err != nil || len(log.commands) > 0 {
 		t.Fatalf("cut a control: %v %q", err, log.commands)
+	}
+	for number, want := range map[int][]string{
+		7: {"edge-1: cut uid-7 165", "edge-2: cut uid-7 150", "edge-3: cut uid-7 150"},
+		8: {"edge-1: cut uid-8 150", "edge-2: cut uid-8 165", "edge-3: cut uid-8 150"},
+		9: {"edge-1: cut uid-9 150", "edge-2: cut uid-9 150", "edge-3: cut uid-9 165"},
+	} {
+		log.commands = nil
+		if _, err := lab.RunStep(t.Context(), engine.Attempt{Number: number, Variant: "daemonset-150s-lag15"}, cut); err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(log.commands)
+		if !slices.Equal(log.commands, want) {
+			t.Errorf("attempt %d: cut commands %q, want %q", number, log.commands, want)
+		}
 	}
 }

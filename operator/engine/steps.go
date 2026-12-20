@@ -149,6 +149,13 @@ func (s Spec) validateRun() error {
 		if invalidLength || unexpectedLength {
 			return fmt.Errorf("variant %s: give a cut length of whole seconds up to 10m, or 0s for no cut, exactly when the run has a cut step", v.Name)
 		}
+		if v.Lag == "" {
+			continue
+		}
+		lag, err := time.ParseDuration(v.Lag)
+		if err != nil || lag < 0 || lag%time.Second != 0 || length == 0 || length+lag > 10*time.Minute {
+			return fmt.Errorf("variant %s: give a lag of whole seconds only with a cut, and keep the cut and lag within 10m", v.Name)
+		}
 	}
 	if deployed {
 		return s.validateDeploy()

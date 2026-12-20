@@ -23,7 +23,7 @@ type Lab struct {
 	Folder, UID, ManifestDir string
 	Resolve                  func(context.Context, string) (registry.Image, error)
 	Prepare                  func(context.Context, engine.Attempt, map[string]registry.Image) error
-	Cut                      func(context.Context, engine.Attempt, time.Duration) error
+	Cut                      func(context.Context, engine.Attempt, time.Duration, time.Duration) error
 	Pin                      func(context.Context, string) (string, error)
 	Reach                    func(context.Context, engine.Attempt, string) error
 	*inputs
@@ -108,7 +108,13 @@ func (l *Lab) cut(ctx context.Context, a engine.Attempt) error {
 	if length == 0 {
 		return nil
 	}
-	return l.Cut(ctx, a, length)
+	var lag time.Duration
+	if v.Lag != "" {
+		if lag, err = time.ParseDuration(v.Lag); err != nil {
+			return fmt.Errorf("variant %s has an invalid lag: %w", v.Name, err)
+		}
+	}
+	return l.Cut(ctx, a, length, lag)
 }
 
 func (l *Lab) Close(ctx context.Context) error {
