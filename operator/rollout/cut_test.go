@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/vuhnger/kubeedge-testbed/operator/engine"
 	"github.com/vuhnger/kubeedge-testbed/operator/routers"
@@ -60,6 +61,9 @@ func TestCut(t *testing.T) {
 	}
 	if _, err := lab.RunStep(t.Context(), engine.Attempt{Number: 6, Variant: "deployment-control"}, cut); err != nil || len(log.commands) > 0 {
 		t.Fatalf("cut a control: %v %q", err, log.commands)
+	}
+	if err := (&routers.Lab{}).Cut(t.Context(), engine.Attempt{Number: 1}, time.Second, time.Second); err != nil {
+		t.Fatalf("cut without routers: %v", err)
 	}
 	for number, want := range map[int][]string{
 		7: {"edge-1: cut uid-7 165", "edge-2: cut uid-7 150", "edge-3: cut uid-7 150"},

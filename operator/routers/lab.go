@@ -138,13 +138,16 @@ func (l *Lab) Start(ctx context.Context, a engine.Attempt) error {
 
 func (l *Lab) Cut(ctx context.Context, a engine.Attempt, length, lag time.Duration) error {
 	names := slices.Sorted(maps.Keys(l.nodes))
-	lagging := names[(a.Number-1)%len(names)]
+	if len(names) == 0 {
+		return nil
+	}
+	held := names[(a.Number-1)%len(names)]
 	return l.each(a, func(r recording) error {
-		held := length
-		if r.name == lagging {
-			held += lag
+		cut := length
+		if r.name == held {
+			cut += lag
 		}
-		_, err := r.Command(ctx, fmt.Sprintf("cut %s %d", r.run, int(held/time.Second)))
+		_, err := r.Command(ctx, fmt.Sprintf("cut %s %d", r.run, int(cut/time.Second)))
 		return err
 	})
 }

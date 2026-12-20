@@ -93,6 +93,7 @@ func TestCut(t *testing.T) {
 		"lag past limit":    lagged("590s", "11s"),
 		"lag, no cut":       lagged("0s", "15s"),
 		"invalid lag":       lagged("150s", "soon"),
+		"overflowing lag":   lagged("150s", "2562047h"),
 		"lag, no step":      func() engine.Spec { s := rollout(); s.Variants[0].Lag = "15s"; return s }(),
 	} {
 		if spec.Validate() == nil {
