@@ -75,6 +75,7 @@ type fileSystem struct {
 type fileSystems struct {
 	Root fileSystem `json:"root"`
 	Logs fileSystem `json:"logs"`
+	Tmp  fileSystem `json:"tmp"`
 }
 
 type record struct {
@@ -97,6 +98,7 @@ type source struct {
 	diskName string
 	rootPath string
 	logsPath string
+	tmpPath  string
 }
 
 func parseCPU(stat string) (cpuCounters, error) {
@@ -305,7 +307,11 @@ func (s source) readFileSystems() (fileSystems, error) {
 		return fileSystems{}, err
 	}
 	logs, err := readFileSystem(s.logsPath)
-	return fileSystems{Root: root, Logs: logs}, err
+	if err != nil {
+		return fileSystems{}, err
+	}
+	tmp, err := readFileSystem(s.tmpPath)
+	return fileSystems{Root: root, Logs: logs, Tmp: tmp}, err
 }
 
 func (s source) readRecord() (record, error) {
@@ -386,9 +392,10 @@ func main() {
 	diskName := flag.String("disk", "", "name of the whole disk in /proc/diskstats")
 	rootPath := flag.String("root", "", "path on the root file system")
 	logsPath := flag.String("logs", "", "directory for the collector log")
+	tmpPath := flag.String("tmp", "", "path on the RAM-backed file system")
 	interval := flag.Duration("interval", 5*time.Second, "time between two records")
 	flag.Parse()
-	if *run == "" || *diskName == "" || *rootPath == "" || *logsPath == "" || *interval <= 0 || flag.NArg() != 0 {
+	if *run == "" || *diskName == "" || *rootPath == "" || *logsPath == "" || *tmpPath == "" || *interval <= 0 || flag.NArg() != 0 {
 		flag.Usage()
 		os.Exit(2)
 	}
@@ -403,7 +410,7 @@ func main() {
 	}
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
-	procSource := source{procDir: "/proc", diskName: *diskName, rootPath: *rootPath, logsPath: *logsPath}
+	procSource := source{procDir: "/proc", diskName: *diskName, rootPath: *rootPath, logsPath: *logsPath, tmpPath: *tmpPath}
 	if err := procSource.collectUntilStopped(logFile, *run, node, *interval, stop); err != nil {
 		log.Fatal(err)
 	}

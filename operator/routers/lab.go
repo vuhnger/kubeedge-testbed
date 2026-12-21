@@ -93,6 +93,9 @@ func (l *Lab) each(a engine.Attempt, work func(recording) error) error {
 
 func (l *Lab) Reset(ctx context.Context, a engine.Attempt) error {
 	return l.each(a, func(r recording) error {
+		if _, err := r.Command(ctx, "clean"); err != nil {
+			return engine.Unaccounted{Err: err}
+		}
 		_, err := r.Command(ctx, "ready")
 		return err
 	})

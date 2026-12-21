@@ -45,6 +45,9 @@ fi`,
 		"readlink":      "#!/bin/sh\nif [ -e logging ]; then echo ./edgecore.log; else echo /dev/null; fi",
 		"pidof":         "#!/bin/sh\n[ \"$1\" = edgecore ] && echo $(($(cat restarts 2>/dev/null | wc -l) + 1))",
 		"sleep":         "#!/bin/sh\nexit 0",
+		"df":            "#!/bin/sh\nif [ \"$2\" = /tmp ]; then printf 'Filesystem 1K-blocks Used Available Use%% Mounted on\\ntmpfs 2008580 %s 2008032 0%% /tmp\\n' \"$(cat tmp-used)\"; else exec /bin/df \"$@\"; fi",
+		"tmp-used":      "548\n",
+		"meminfo":       "MemTotal:        4017164 kB\nMemFree:         3152800 kB\nMemAvailable:    3744144 kB\n",
 	} {
 		if err := os.WriteFile(filepath.Join(r.root, file), []byte(contents), 0755); err != nil {
 			t.Fatal(err)
@@ -64,7 +67,7 @@ func (r *router) execute(ctx context.Context, script string) ([]byte, error) {
 		return nil, err
 	}
 	action := script
-	script = strings.NewReplacer("/root/measure", ".", "/etc/init.d/", "./", "/proc/sys/kernel/random/", "./", "/proc/sys/kernel/", "./", "/proc/net/tcp", "./tcp", "/usr/bin/collector", "./collector", "/usr/bin/edgecore", "./edgecore", "/root/log/pods", "./pods").Replace(string(wrapper))
+	script = strings.NewReplacer("/root/measure", ".", "/etc/init.d/", "./", "/proc/sys/kernel/random/", "./", "/proc/sys/kernel/", "./", "/proc/net/tcp", "./tcp", "/usr/bin/collector", "./collector", "/usr/bin/edgecore", "./edgecore", "/root/log/pods", "./pods", "/proc/meminfo", "./meminfo", "/root/scratch", "./scratch").Replace(string(wrapper))
 	cmd := exec.CommandContext(ctx, "sh", "-c", script)
 	cmd.Dir = r.root
 	cmd.Env = append(os.Environ(), "SSH_ORIGINAL_COMMAND="+action, "PATH="+r.root+":"+os.Getenv("PATH"))
@@ -387,6 +390,42 @@ func TestLab_Reset(t *testing.T) {
 				}
 				if err == nil || !strings.Contains(err.Error(), c.wantErr) {
 					t.Fatalf("Reset() error = %v, want %q", err, c.wantErr)
+				}
+			})
+		}
+	})
+	t.Run("leftovers", func(t *testing.T) {
+		cases := []struct {
+			name, file, data, wantErr string
+		}{
+			{name: "clean"},
+			{name: "tmp", file: "tmp-used", data: "4097\n", wantErr: "/tmp holds 4097 KiB"},
+			{name: "scratch", file: "scratch/probe", data: "x", wantErr: "scratch"},
+			{name: "memory", file: "meminfo", data: "MemTotal:        4017164 kB\nMemAvailable:    3535100 kB\n", wantErr: "88% of memory"},
+		}
+		for _, c := range cases {
+			t.Run(c.name, func(t *testing.T) {
+				node := newRouter(t, "edge-1")
+				if c.file != "" {
+					path := filepath.Join(node.root, c.file)
+					if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(path, []byte(c.data), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				lab := routers.NewLab(t.TempDir(), "uid", []string{"resources"}, map[string]routers.Router{"edge-1": node})
+				err := lab.Reset(t.Context(), engine.Attempt{})
+				if c.wantErr == "" {
+					if err != nil {
+						t.Fatalf("Reset() error = %v", err)
+					}
+					return
+				}
+				var halt engine.Unaccounted
+				if !errors.As(err, &halt) || !strings.Contains(err.Error(), c.wantErr) {
+					t.Fatalf("Reset() error = %v, want Unaccounted %q", err, c.wantErr)
 				}
 			})
 		}
