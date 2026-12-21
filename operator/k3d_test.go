@@ -49,7 +49,7 @@ func (r k3dRouter) log(ctx context.Context, id string) ([]byte, error) {
 func (r k3dRouter) Command(ctx context.Context, cmd string) (string, error) {
 	fields := strings.Fields(cmd)
 	switch fields[0] {
-	case "ready", "remove":
+	case "ready", "clean", "remove":
 		return "", nil
 	case "boot":
 		return "boot", nil
