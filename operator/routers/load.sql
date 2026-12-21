@@ -10,7 +10,7 @@ SELECT * FROM read_json(getvariable('collector_files'), format = 'newline_delimi
 	proc: 'STRUCT(name VARCHAR, pid INTEGER, "start" BIGINT, utime BIGINT, stime BIGINT, rss_kb BIGINT)[]',
 	oom_kill: 'BIGINT',
 	disk: 'STRUCT(dev VARCHAR, sect_r BIGINT, sect_w BIGINT)',
-	fs: 'STRUCT(root STRUCT(total_b BIGINT, free_b BIGINT), logs STRUCT(total_b BIGINT, free_b BIGINT))',
+	fs: 'STRUCT(root STRUCT(total_b BIGINT, free_b BIGINT), logs STRUCT(total_b BIGINT, free_b BIGINT), tmp STRUCT(total_b BIGINT, free_b BIGINT))',
 	self: 'STRUCT(utime BIGINT, stime BIGINT, rss_kb BIGINT)'
 });
 

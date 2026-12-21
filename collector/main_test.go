@@ -167,11 +167,11 @@ func TestParseClockTicks(t *testing.T) {
 func TestSource_ReadRecord(t *testing.T) {
 	t.Run("processes", func(t *testing.T) {
 		procDir := buildProcDir(t)
-		got, err := source{procDir: procDir, diskName: "sda", rootPath: procDir, logsPath: procDir}.readRecord()
+		got, err := source{procDir: procDir, diskName: "sda", rootPath: procDir, logsPath: procDir, tmpPath: procDir}.readRecord()
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got.FS.Root.TotalB <= 0 || got.FS.Root.FreeB <= 0 || got.FS.Root.FreeB > got.FS.Root.TotalB || got.FS.Logs != got.FS.Root {
+		if got.FS.Root.TotalB <= 0 || got.FS.Root.FreeB <= 0 || got.FS.Root.FreeB > got.FS.Root.TotalB || got.FS.Logs != got.FS.Root || got.FS.Tmp != got.FS.Root {
 			t.Errorf("file systems = %+v", got.FS)
 		}
 		got.FS = fileSystems{}
@@ -192,7 +192,7 @@ func TestSource_ReadRecord(t *testing.T) {
 	})
 	t.Run("missing disk", func(t *testing.T) {
 		procDir := buildProcDir(t)
-		if _, err := (source{procDir: procDir, diskName: "nvme0n1", rootPath: procDir, logsPath: procDir}).readRecord(); err == nil {
+		if _, err := (source{procDir: procDir, diskName: "nvme0n1", rootPath: procDir, logsPath: procDir, tmpPath: procDir}).readRecord(); err == nil {
 			t.Error("a disk that is not in diskstats gave no error")
 		}
 	})
@@ -202,7 +202,7 @@ func TestSource_ReadRecord(t *testing.T) {
 			t.Fatal(err)
 		}
 		diskName := strings.Fields(string(diskstats))[2]
-		got, err := source{procDir: "/proc", diskName: diskName, rootPath: "/", logsPath: t.TempDir()}.readRecord()
+		got, err := source{procDir: "/proc", diskName: diskName, rootPath: "/", logsPath: t.TempDir(), tmpPath: os.TempDir()}.readRecord()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -225,7 +225,7 @@ func TestRecordMarshal(t *testing.T) {
 		`"proc":[{"name":"edgecore","pid":812,"start":1534,"utime":9120,"stime":3011,"rss_kb":61240},` +
 		`{"name":"containerd-shim","pid":1544,"start":31022,"utime":22,"stime":9,"rss_kb":9876}],` +
 		`"oom_kill":0,"disk":{"dev":"sda","sect_r":1811234,"sect_w":902211},` +
-		`"fs":{"root":{"total_b":57000000000,"free_b":54100000000},"logs":{"total_b":1980000000,"free_b":1978100000}},` +
+		`"fs":{"root":{"total_b":57000000000,"free_b":54100000000},"logs":{"total_b":1980000000,"free_b":1978100000},"tmp":{"total_b":2056785920,"free_b":2056224768}},` +
 		`"self":{"utime":4,"stime":2,"rss_kb":3100}}`
 	collected := record{
 		Run: "r017", Node: "edge-2", Seq: 12, MonoMS: 60004,
@@ -240,6 +240,7 @@ func TestRecordMarshal(t *testing.T) {
 		FS: fileSystems{
 			Root: fileSystem{TotalB: 57000000000, FreeB: 54100000000},
 			Logs: fileSystem{TotalB: 1980000000, FreeB: 1978100000},
+			Tmp:  fileSystem{TotalB: 2056785920, FreeB: 2056224768},
 		},
 		Self: processCounters{UTime: 4, STime: 2, RSSKB: 3100},
 	}

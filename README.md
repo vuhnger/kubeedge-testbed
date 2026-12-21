@@ -52,7 +52,7 @@ Grafana runs at http://$TESTBED_CLOUD:3000.
 
 ## Run a campaign
 
-Run campaigns on the Pi from the repository. Start with no web or client workloads. [Remove the demo](docs/setup.md) if you deployed it. Switch the dashboard to the Pi so node-exporter stops on the routers. The operator checks for one EdgeMesh agent and no other running containers on each router.
+Run campaigns on the Pi from the repository. Start with no web or client workloads. [Remove the demo](docs/setup.md) if you deployed it. Switch the dashboard to the Pi so node-exporter stops on the routers. The operator checks for one EdgeMesh agent and no other running containers on each router. It also stops the campaign when a router has leftover files: `/root/scratch` exists, `/tmp` holds more than 4 MiB, or less than 88% of memory is available. `/tmp` is RAM on the routers. Idle routers hold 0.5 MiB there and 94% of memory available, and no recorded run went below 91%. The collector records the `/tmp` file system every second next to memory.
 
 ### Idle baseline
 
