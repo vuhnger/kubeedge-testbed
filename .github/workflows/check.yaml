@@ -36,6 +36,7 @@ jobs:
       - run: kubectl kustomize experiments/rollout-cut-lag-aligned
       - run: kubectl kustomize experiments/rollout-cut-lag-dose
       - run: kubectl kustomize experiments/rollout-cut-lag-image
+      - run: kubectl kustomize experiments/rollout-cut-measured
       - run: router/tests/edgecore-log-switch
       - run: router/tests/testbed-record-reach
       - run: router/tests/testbed-record-trace
